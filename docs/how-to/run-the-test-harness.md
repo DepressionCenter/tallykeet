@@ -47,7 +47,7 @@ Correctness probes: 0 of 59 passed, 0 returned wrong rows, 58 ended with an erro
   58 probes ended with this error: Tallykeet cannot register a table yet. This part of the engine is not built.
 ```
 
-A probe does not apply when it needs a dialect profile that the engine does not have yet. A result row that lacks one of the requested columns counts as an error, even when the probe expects NULL in that column.
+A probe does not apply when it needs a dialect profile that the engine does not have yet. A result row that lacks one of the requested columns counts as an error, even when the probe expects NULL in that column. A number that is not finite, such as an infinity, never matches NULL.
 
 To run one set, add its name: `npm run probes -- --set analytical`. To save every outcome as a file, add `--out results.json`.
 
@@ -62,7 +62,7 @@ The file `tests/harness/expected-failures.json` lists the probes that the engine
 
 The benchmark generates a synthetic study of ten participants with one glucose reading and one heart rate reading per minute, and six events per participant per day. All values come from a fixed sequence of pseudo-random numbers. No real participant data is involved.
 
-Each statement runs twice: once as hand-written JavaScript over typed arrays, and once on the engine. The hand-written version shows how fast plain JavaScript can be for that operation. The command compares every result with a recorded row count and checksum. It fails when a result differs from the recorded values, or when the engine stops with an error. It does not fail while the engine reports that it cannot register a table yet.
+Each statement runs twice: once as hand-written JavaScript over typed arrays, and once on the engine. The hand-written version shows how fast plain JavaScript can be for that operation. The command runs each version three times and reports the fastest time. It compares the result of every one of those runs with a recorded row count and checksum. It fails when any result differs from the recorded values, or when the engine stops with an error. It does not fail while the engine reports that it cannot register a table yet.
 
 ### Fixture files
 

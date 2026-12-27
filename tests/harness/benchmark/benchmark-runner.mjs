@@ -30,20 +30,29 @@ export const RECORDED_SIZES_IN_DAYS = [2, FULL_SCALE_DAYS];
 const TIMED_RUNS = 3;
 
 /**
- * Times a function and keeps the fastest of several runs.
+ * Runs a function several times, checks the result of every run, and keeps the fastest time.
+ * A fast run that returned the wrong rows must not count, so the time of a run is kept
+ * only when its result is as expected. Checking a result is not part of the timed work.
  * @param {() => Promise<Array<Record<string, unknown>>>|Array<Record<string, unknown>>} run Produces the result rows.
- * @returns {Promise<{rows: Array<Record<string, unknown>>, bestMilliseconds: number}>} The last result and the fastest time.
+ * @param {(rows: Array<Record<string, unknown>>) => boolean} isExpected Says whether a result is the expected one.
+ * @returns {Promise<{bestMilliseconds: number, unexpectedRuns: number}>} The fastest time among the runs
+ *     with the expected result, which is Infinity when there was none, and the number of runs
+ *     whose result was not the expected one.
  */
-async function timeFastestRun(run) {
+async function timeFastestRun(run, isExpected) {
     let bestMilliseconds = Infinity;
-    /** @type {Array<Record<string, unknown>>} */
-    let rows = [];
+    let unexpectedRuns = 0;
     for (let attempt = 0; attempt < TIMED_RUNS; attempt += 1) {
         const start = performance.now();
-        rows = await run();
-        bestMilliseconds = Math.min(bestMilliseconds, performance.now() - start);
+        const rows = await run();
+        const elapsedMilliseconds = performance.now() - start;
+        if (isExpected(rows)) {
+            bestMilliseconds = Math.min(bestMilliseconds, elapsedMilliseconds);
+        } else {
+            unexpectedRuns += 1;
+        }
     }
-    return { rows, bestMilliseconds };
+    return { bestMilliseconds, unexpectedRuns };
 }
 
 /**
@@ -58,8 +67,9 @@ function resultIsExpected(query, rows, expected) {
 }
 
 /**
- * Runs the benchmark. The run fails when a result differs from the expectation, or when the
- * engine throws while it loads data or runs a statement. An engine that reports itself as
+ * Runs the benchmark. Each statement runs several times. The run fails when the result of
+ * any of those runs differs from the expectation, or when the engine throws while it loads
+ * data or runs a statement. An engine that reports itself as
  * not built yet, by throwing EngineUnavailableError, is the one case that does not fail the run.
  * @param {number} days Length of the synthetic study. Must be one of RECORDED_SIZES_IN_DAYS.
  * @param {import('../lib/probe-runner.mjs').Engine} engine The engine to measure.
@@ -100,24 +110,27 @@ export async function runBenchmark(days, engine, log) {
         const expected = query.expected[days];
         log(`\n${query.title}`);
 
-        const baseline = await timeFastestRun(() => baselineOperators[name](tables));
-        if (resultIsExpected(query, baseline.rows, expected)) {
+        /** @param {Array<Record<string, unknown>>} rows */
+        const isExpected = (rows) => resultIsExpected(query, rows, expected);
+
+        const baseline = await timeFastestRun(() => baselineOperators[name](tables), isExpected);
+        if (baseline.unexpectedRuns === 0) {
             log(`  Hand-written baseline: ${Math.round(baseline.bestMilliseconds)} ms, result as expected.`);
         } else {
-            failures.push(`The hand-written baseline gave an unexpected result for "${name}".`);
-            log('  Hand-written baseline: RESULT DIFFERS FROM THE EXPECTATION.');
+            failures.push(`The hand-written baseline gave an unexpected result for "${name}" in ${baseline.unexpectedRuns} of ${TIMED_RUNS} runs.`);
+            log(`  Hand-written baseline: RESULT DIFFERS FROM THE EXPECTATION in ${baseline.unexpectedRuns} of ${TIMED_RUNS} runs.`);
         }
 
         if (!engineUsable) {
             continue;
         }
         try {
-            const measured = await timeFastestRun(() => engine.query(query.sql, 'native'));
-            if (resultIsExpected(query, measured.rows, expected)) {
+            const measured = await timeFastestRun(() => engine.query(query.sql, 'native'), isExpected);
+            if (measured.unexpectedRuns === 0) {
                 log(`  ${engine.name}: ${Math.round(measured.bestMilliseconds)} ms, result as expected.`);
             } else {
-                failures.push(`The engine "${engine.name}" gave an unexpected result for "${name}".`);
-                log(`  ${engine.name}: RESULT DIFFERS FROM THE EXPECTATION.`);
+                failures.push(`The engine "${engine.name}" gave an unexpected result for "${name}" in ${measured.unexpectedRuns} of ${TIMED_RUNS} runs.`);
+                log(`  ${engine.name}: RESULT DIFFERS FROM THE EXPECTATION in ${measured.unexpectedRuns} of ${TIMED_RUNS} runs.`);
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
