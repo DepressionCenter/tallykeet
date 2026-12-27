@@ -70,6 +70,9 @@ test('normalizeValue turns missing values, bigints, and long decimals into compa
     assert.equal(normalizeValue(12n), 12);
     assert.equal(normalizeValue(0.1 + 0.2), 0.3);
     assert.equal(normalizeValue(NaN), 'NaN');
+    assert.equal(normalizeValue(Infinity), 'Infinity');
+    assert.equal(normalizeValue(-Infinity), '-Infinity');
+    assert.equal(normalizeValue({ toDouble: () => Infinity }), 'Infinity');
     assert.equal(normalizeValue(''), '');
     assert.equal(normalizeValue({ toDouble: () => 2.50004 }), 2.5);
 });
@@ -102,6 +105,21 @@ test('rowsMatch tells NULL from an empty text and respects row order', () => {
 });
 
 /* ### Probe runner ### */
+
+test('a number that is not finite never matches NULL', async () => {
+    for (const notFinite of [Infinity, -Infinity, NaN]) {
+        assert.equal(rowsMatch(normalizeRows([{ v: notFinite }], ['v']), [[null]]), false, String(notFinite));
+        assert.equal(rowsMatch([[notFinite]], [[null]]), false, String(notFinite));
+        assert.equal(rowsMatch([[null]], [[notFinite]]), false, String(notFinite));
+    }
+    assert.equal(rowsMatch(normalizeRows([{ v: Infinity }], ['v']), [[Infinity]]), true);
+    assert.equal(rowsMatch([[Infinity]], [[-Infinity]]), false);
+
+    const probe = { id: 't-null', category: 'test', title: 'A probe that expects NULL.', columns: ['v'], sql: 'SELECT NULL AS v', expected: [[null]] };
+    const engine = { name: 'test engine', profiles: ['native'], load() {}, query: () => [{ v: Infinity }] };
+    const [outcome] = await runProbes(engine, {}, [probe]);
+    assert.equal(outcome.status, STATUS.WRONG);
+});
 
 test('runProbes reports a pass, wrong rows, an error, and a probe that does not apply', async () => {
     const outcomes = await runProbes(createScriptedEngine(sampleAnswers), {}, sampleProbes);
@@ -255,6 +273,24 @@ test('the benchmark fails when the engine returns the wrong rows, and succeeds w
     const nameBySql = new Map(Object.entries(benchmarkQueries).map(([name, query]) => [query.sql, name]));
     const right = await runBenchmark(days, createBenchmarkEngine((sql) => baselineOperators[nameBySql.get(sql)](tables)), () => {});
     assert.deepEqual(right, { succeeded: true, engineMeasured: true, failures: [] });
+});
+
+test('the benchmark fails when only the first run of each statement returns the wrong rows', async () => {
+    const days = RECORDED_SIZES_IN_DAYS[0];
+    const tables = generateTables({ glucose: true, hr: true, events: true }, days);
+    const nameBySql = new Map(Object.entries(benchmarkQueries).map(([name, query]) => [query.sql, name]));
+    const seen = new Set();
+    const engine = createBenchmarkEngine((sql) => {
+        if (!seen.has(sql)) {
+            seen.add(sql);
+            return [];
+        }
+        return baselineOperators[nameBySql.get(sql)](tables);
+    });
+    const outcome = await runBenchmark(days, engine, () => {});
+    assert.equal(outcome.succeeded, false);
+    assert.equal(outcome.failures.length, Object.keys(benchmarkQueries).length);
+    assert.match(outcome.failures[0], /in 1 of 3 runs/);
 });
 
 test('the benchmark rejects a study length that has no recorded expectation', async () => {

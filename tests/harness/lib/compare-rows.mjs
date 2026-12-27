@@ -25,14 +25,25 @@
 export const COMPARED_DECIMAL_PLACES = 4;
 
 /**
+ * Rounds a number for comparison. NaN and the infinities become the texts "NaN",
+ * "Infinity", and "-Infinity". JSON writes all three as null, so a number that is not
+ * finite would otherwise look the same as an SQL NULL.
+ * @param {number} value A number from an engine's result row.
+ * @returns {number|string} The rounded number, or the text form of a number that is not finite.
+ */
+function normalizeNumber(value) {
+    const scale = 10 ** COMPARED_DECIMAL_PLACES;
+    return Number.isFinite(value) ? Math.round(value * scale) / scale : String(value);
+}
+
+/**
  * Turns one result value into the form that expected rows use.
  * @param {unknown} value A value from an engine's result row.
  * @returns {string|number|boolean|null} NULL and undefined become null. A bigint or a
- *     decimal object becomes a number. Numbers are rounded. NaN becomes the text "NaN",
- *     because JSON cannot hold it. Any other object becomes its text form.
+ *     decimal object becomes a number. Numbers are rounded. NaN and the infinities become
+ *     their text forms, so they never match a NULL. Any other object becomes its text form.
  */
 export function normalizeValue(value) {
-    const scale = 10 ** COMPARED_DECIMAL_PLACES;
     if (value === null || value === undefined) {
         return null;
     }
@@ -40,16 +51,16 @@ export function normalizeValue(value) {
         return Number(value);
     }
     if (typeof value === 'number') {
-        return Number.isNaN(value) ? 'NaN' : Math.round(value * scale) / scale;
+        return normalizeNumber(value);
     }
     if (typeof value === 'boolean' || typeof value === 'string') {
         return value;
     }
     if (typeof (/** @type {{toDouble?: unknown}} */ (value)).toDouble === 'function') {
-        return Math.round(/** @type {{toDouble: () => number}} */ (value).toDouble() * scale) / scale;
+        return normalizeNumber(/** @type {{toDouble: () => number}} */ (value).toDouble());
     }
     const asNumber = Number(String(value));
-    return Number.isFinite(asNumber) ? Math.round(asNumber * scale) / scale : String(value);
+    return Number.isFinite(asNumber) ? normalizeNumber(asNumber) : String(value);
 }
 
 /**
@@ -98,11 +109,21 @@ export function normalizeRows(resultRows, columns) {
 }
 
 /**
+ * Writes rows as text for comparison. A number that is not finite is written as its
+ * text form, because JSON would write it as null and it would then match an SQL NULL.
+ * @param {Array<Array<unknown>>} rows Rows of values.
+ * @returns {string} One text that is equal for equal rows.
+ */
+function rowsAsText(rows) {
+    return JSON.stringify(rows, (key, value) => (typeof value === 'number' && !Number.isFinite(value) ? String(value) : value));
+}
+
+/**
  * Compares two lists of normalized rows. Row order matters, because every probe fixes it.
  * @param {Array<Array<unknown>>} actual Rows from the engine.
  * @param {Array<Array<unknown>>} expected Rows the probe requires.
  * @returns {boolean} True when both lists hold the same values in the same order.
  */
 export function rowsMatch(actual, expected) {
-    return JSON.stringify(actual) === JSON.stringify(expected);
+    return rowsAsText(actual) === rowsAsText(expected);
 }
