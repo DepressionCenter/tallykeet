@@ -84,11 +84,11 @@ Sizes use KB for 1,024 bytes. "Gzipped" means gzip at level 9 of a minified brow
 | Other languages | R, Python, and Lua are not in version 1.0. Section 17 lists the hooks that the architecture reserves for them. |
 | First delivery | AlaSQL replaced in DataLaVista at the end of Phase 5. Time-series speed comes first, in Phase 3. |
 | Who builds it | Coding agents. Sonnet and Codex write most of the code, Fable or Opus orchestrates, and Fable writes the foundation. The plan has ten phases and roughly 170 to 220 work packages. Section 23. |
-| Size | No hard limit, and very lightweight as a rule. The target is 375 KB gzipped for every module together, with a review threshold of 555 KB. The core alone has a target of 150 KB. |
+| Size | No hard limit, and very lightweight as a rule. The target is 360 KB gzipped for every module together, with a review threshold of 530 KB. The core alone has a target of 150 KB. |
 | Formats | CSV, JSON, and XML are read natively, with no outside library. Excel and SQLite files are read by the host or by an add-in. Any JavaScript value can be queried as a table. |
 | Dates | Period functions such as `IN_PERIOD(d, 'this fiscal year')` for calendar, fiscal, and academic years, and a built-in date dimension. |
 | Lineage | Every result column reports the source columns behind it, and the catalog can produce a data dictionary. |
-| Remote data and plots | Connectors to hosted databases plug in later through the add-in interface, with SQL pass-through. The engine produces plot-ready data. Drawing SVG is an optional add-in for after version 1.0, and PNG is left to the host. |
+| Remote data and plots | Connectors to hosted databases plug in later through the add-in interface, with SQL pass-through. The engine produces plot-ready data. The library draws nothing and needs no document object, so drawing is left to the host. |
 | Home | The DepressionCenter organization on GitHub, starting from EFDC-Repo-Template. |
 
 ### 1. Purpose and scope
@@ -154,9 +154,11 @@ The engine should be judged by one hard case first. Given several million sensor
 
 14. Draft 3 was delivered with five questions. The reply confirmed that The Regents of the University of Michigan hold the copyright and that Apache-2.0 is approved, accepted the calendar defaults for now, named an Azure SQL database, MySQL, or PostgreSQL as the likely first remote targets, whichever is easy to test in a GitHub workflow, and named a Claude Max 5x subscription as the budget. It asked for an explanation of the plot-ready functions before deciding about the SVG add-in, and for the date filter finding as a separate issue file.
 
-15. A last reply set the maintainer's time at 10 hours per week at most, and decided that the SVG add-in is optional and comes much later.
+15. A last reply set the maintainer's time at 10 hours per week at most, and decided that the SVG add-in is optional and comes much later. A later message removed the add-in altogether.
 
 16. A further reply said that a statistician in the Data and Design Core may be willing to help and will be asked. The plan should assume a statistician's help, at least in part, and should label statistical functions as investigational or experimental for now.
+
+17. After the specification was added to the repository, a message asked whether the library is compliant with content security policies, because SharePoint would otherwise block it. A second message removed the SVG add-in and anything that needs a document object, so that the library runs in Node.js and Deno, and asked for an urgent look at what SharePoint might block, workers above all.
 
 #### 2.2 Requirements stated
 
@@ -209,7 +211,7 @@ The engine should be judged by one hard case first. Given several million sensor
 - The three target databases disagree with each other on basic semantics, such as whether an empty string is NULL. A query can match one of them at a time. Section 9 describes how the engine handles this.
 - In Privatium, the node answers SQL through SQLite inside a Rust program. A JavaScript engine can run only in the page. Section 19 describes the consequence.
 - Materialized views were requested for DataLaVista's SharePoint lists. A reading of the loading code suggests that they are needed in fewer places than expected, because the slow part today is AlaSQL computing every column of a view for every row. Section 18.8 explains.
-- A PNG image cannot be produced lightly without a canvas, because drawing text into pixels needs a rasterizer and font data. Section 14.10 proposes SVG as an optional add-in and leaves PNG to the host.
+- A PNG image cannot be produced lightly without a canvas, because drawing text into pixels needs a rasterizer and font data. Section 14.10 leaves all drawing to the host.
 
 #### 2.4 How the two drafts were merged
 
@@ -257,7 +259,7 @@ Draft 3 applies seven answers and eleven further requirements from 2026-12-27. T
 | Any JavaScript object as a table, or as JSON | A mapping for each shape, parameters as relations, and a tagged template | 14.6 |
 | A standard way to plug in adapters for hosted databases later, perhaps with SQL pass-through | The add-in interface, the connector interface, `REMOTE_QUERY`, and staged pushdown | 14.8 and 14.9 |
 | Custom importers and exporters as add-ins | The same add-in interface. The built-in readers and writers use it too. | 14.8 |
-| Basic plotting that returns PNG or SVG, if it makes sense | Plot-ready data in the engine, an optional SVG add-in after version 1.0, and no PNG | 14.10 |
+| Basic plotting that returns PNG or SVG, if it makes sense | Plot-ready data in the engine. Drawing is left to the calling application, as decided later the same day. | 14.10 |
 
 Draft 3 also reports one finding from reading DataLaVista's date filters, in section 8.5, and corrects the description of materialized views for SharePoint lists, in section 18.8.
 
@@ -608,7 +610,7 @@ Each criterion comes from a stated requirement.
 | 1 | No WebAssembly and no generated code | Met | Met |
 | 2 | A license that an Apache-2.0 project can use | Met. MIT. | Met. MIT. |
 | 3 | Correct answers on the probes | Met. 57 of 58 and 15 of 16. | Partly met. 54 of 58 and 14 of 16, with three of the misses being right values returned as text. |
-| 4 | Download near the size targets of section 20.3 for a complete configuration, whose review threshold is 555 KB | Met for one dialect without statistics, at 408 KB | Not met, at 1,202 KB |
+| 4 | Download near the size targets of section 20.3 for a complete configuration, whose review threshold is 530 KB | Met for one dialect without statistics, at 408 KB | Not met, at 1,202 KB |
 | 5 | SQL Server, Oracle, and PostgreSQL dialects | Not met. PostgreSQL style only. | Not met |
 | 6 | A synchronous call for DataLaVista's 54 call sites | Not met. Asynchronous only. | Not met |
 | 7 | Queries over the host's arrays and nested values without copying them into a separate store | Not met. Loading 2.6M rows took 2.7 s or more. | Not met. Loading took 1.2 s or more. |
@@ -672,7 +674,8 @@ Everything from this section to section 25 is proposed unless a sentence says ot
 - Network access by the library itself. A connector add-in may reach a remote database, as section 14.9 describes.
 - Outside packages as dependencies, in any module.
 - Symbolic mathematics, such as simplifying or differentiating a formula.
-- Charting, beyond plot-ready data. An optional SVG add-in may follow after version 1.0, as section 14.10 describes.
+- Charting and drawing. The engine returns plot-ready data and the host draws it, as section 14.10 describes.
+- Any use of the document object model.
 
 #### 6.3 Users and outcomes
 
@@ -776,10 +779,10 @@ Added in draft 3:
 | R-45 | The mathematics of section 11.6: elementary and special functions, numerical differentiation and integration, vectors, small matrices, and curve fits | 4, and 7 for matrices and fits |
 | R-46 | Column lineage through every layer, with roles and kinds, metadata that follows it, and the `LINEAGE` and `DATA_DICTIONARY` relations, as in section 13.5 | 2 for lineage, 5 for the dictionary |
 | R-47 | Any JavaScript value usable as a table, by registration, as a parameter, or through a tagged template, as in section 14.6 | 1 for arrays and column objects, 2 for the rest |
-| R-48 | One add-in interface with a version number for importers, exporters, connectors, function packs, and plot renderers, used by the built-in readers and writers too, as in section 14.8 | 1 for the registry, 8 for the frozen interface and the conformance kit |
+| R-48 | One add-in interface with a version number for importers, exporters, connectors, and function packs, used by the built-in readers and writers too, as in section 14.8 | 1 for the registry, 8 for the frozen interface and the conformance kit |
 | R-49 | A connector interface for remote databases with scan pushdown and SQL pass-through, tested against a mock, as in section 14.9. Real adapters are written outside the library. | 1 for the provisions, 8 for the interface |
 | R-50 | Plot-ready data functions, as in section 14.10 | 7 |
-| R-51 | An optional add-in that draws basic plots as SVG | After 1.0 |
+| R-51 | No module uses the document object model, so the library runs in web workers, Node.js, and Deno as well as in pages. The library draws nothing. Section 16.1. | 1 |
 
 ### 7. Architecture
 
@@ -1895,7 +1898,7 @@ ALTER TABLE readings SET TIMESERIES (
 
 The proposed method works per entity.
 
-1. Sort by time and take the differences between neighbors. A difference of zero is a duplicate and a negative one is out of order. Both are counted and left out.
+1. Count the rows that are out of order before sorting: a row is out of order when its time is earlier than the time of the row before it in the order the data arrived. Then sort by time and take the differences between neighbors. A difference of zero is a duplicate, which is counted and left out.
 2. Snap each difference to the nearest common interval when it lies within the tolerance, which is 5 percent by default. The common intervals are 1, 5, 10, 15, and 30 seconds, 1, 5, 10, 15, and 30 minutes, 1 hour, and 1 day. Other differences keep their value, rounded to the precision of the data.
 3. Take the most frequent value as the candidate cadence.
 4. Look at where the longer intervals fall in time. An isolated gap is a single long interval, or a few, between stretches at the cadence. A change of rate is a sustained run of neighboring intervals that share another value. A run counts as sustained when it is at least 20 intervals long or covers at least 10 percent of the series, and both limits are settings. This check also applies when the other value is a whole multiple of the candidate. A series that moves from one-minute to five-minute sampling is a change of rate, and it must not be read as a one-minute series that lost four of every five samples.
@@ -2185,7 +2188,7 @@ The XML reader cannot use the browser's `DOMParser`, because that interface does
 
 #### 14.8 Add-ins for importers, exporters, and connectors
 
-The library needs one standard way to plug in code that it does not ship: a connector to a hosted database, an importer for another file format, an exporter, a pack of functions, or a plot renderer. That way is the add-in.
+The library needs one standard way to plug in code that it does not ship: a connector to a hosted database, an importer for another file format, an exporter, or a pack of functions. That way is the add-in.
 
 An add-in is a plain object that the host passes to the database. SQL text can never install one.
 
@@ -2231,7 +2234,6 @@ export function edfImporter() {
 | Connector | The relation provider of section 14.9 | A schema name in SQL, such as `warehouse.visits`, and `REMOTE_QUERY` |
 | Function pack | Scalar, aggregate, and table functions with their signatures | Called by name, under the rules of section 10 |
 | Dialect | A profile | Selected by name |
-| Plot renderer | A function from a plot description to an image | Section 14.10 |
 
 Rules for every add-in:
 
@@ -2307,7 +2309,7 @@ The first real targets named on 2026-12-27 are an Azure SQL database, MySQL, and
 
 #### 14.10 Plotting
 
-The request asked whether basic plotting that returns PNG or SVG belongs in this library or in the application that calls it. The answer proposed here has three parts.
+The request asked whether basic plotting that returns PNG or SVG belongs in this library or in the application that calls it. The answer is that the engine prepares the data for a plot, and the calling application draws it.
 
 The engine should produce plot-ready data, because that work is analysis and it is where large datasets break charting code. DataLaVista issue #12 records that the glucose and violin chart prototypes did not work well with large datasets. A chart of 2.6 million points needs a few thousand numbers, and choosing them well is a query. These functions belong to the statistics and time-series modules.
 
@@ -2321,16 +2323,9 @@ The engine should produce plot-ready data, because that work is analysis and it 
 | `QUANTILE_BANDS(time_of_day, y, quantiles)` | Quantiles per time-of-day bin | The ambulatory glucose profile |
 | `ECDF(x)` and `QQ_POINTS(x [, distribution])` | Points of the empirical distribution and of a quantile plot | Distribution checks |
 
-A small plotting add-in that returns SVG makes sense as a later option. SVG is text, so a renderer needs no dependency and no canvas, and it runs in a web worker and in Node.js. It suits quick looks, data quality reports, exports, and Privatium apps that should not carry a chart library. It should stay small and plain: line, scatter, bar, histogram, box, heat map, and the coverage strip of the profiler, with axes, a legend, a title, and a text description for screen readers. It is built as an add-in under section 14.8 and is not part of the core. It does not try to replace ECharts in DataLaVista.
+The library draws nothing. The decision of 2026-12-27 is to leave out the SVG add-in that an earlier draft proposed, together with anything else that needs a document object, so that the library runs unchanged in Node.js, Deno, and web workers. PNG output was never in scope, because drawing text into pixels needs a canvas or a rasterizer with font data. The application that calls the library draws the chart with the tool it already has. DataLaVista uses ECharts, and a script in Node.js or Deno can pass the same rows to any charting package.
 
-```js
-import { plot } from 'tallykeet/plot';
-const svgText = plot(result, { type: 'line', x: 'day', y: 'mean_mg', series: 'participant_id' });
-```
-
-PNG output does not belong in the library. A PNG encoder is small, but drawing lines and above all text into pixels without a canvas needs a rasterizer and font data, and that is neither light nor in scope. In a browser the platform already converts SVG to PNG through a canvas, and a few lines of host code or a browser-only helper cover it. Node.js has no canvas of its own, so a server-side PNG is the calling application's job.
-
-The plot-ready functions are planned for Phase 7. The decision of 2026-12-27 is that the SVG add-in is optional and comes much later. It is listed with the work after version 1.0 in section 23.2, and nothing in the plan before that depends on it.
+The plot-ready functions are planned for Phase 7.
 
 ### 15. Public API
 
@@ -2449,6 +2444,48 @@ These are engineering requirements for the engine. A deployment that handles sen
 Limits are set by the host. The starting values for the library need to be calibrated in Phase 1 against the benchmark: 512 MiB of memory owned by the engine, 1,000 steps of recursion, 30 seconds for an interactive query, and a byte limit on collected results in place of a fixed row count. Two observations shape these values. Minnow's default budget of 64 MiB stopped two of the five benchmark queries, so a default that is too low makes the main workload fail out of the box. DataLaVista routinely holds results far above 10,000 rows, so the second draft's row ceiling would not suit it. A session opened for an untrusted report gets lower limits.
 
 The engine counts the memory it allocates. That count is lower than the memory the browser uses, because decoded input, strings, row objects, copies made for a worker, and the runtime itself come on top. A budget is not a guarantee about the whole tab.
+
+#### 16.1 Content security policy and environments without a DOM
+
+The library has to run in two kinds of restricted place: a page with a strict content security policy, such as a SharePoint page or a Privatium app, and a runtime with no document at all, such as Node.js, Deno, or a web worker. The rules below are requirements, and the last part of this section says how each one is tested.
+
+Rules for every module:
+
+- No `eval`, no `new Function`, no string passed to a timer, and no WebAssembly.
+- No inline script and no script element created at run time. The library never adds a script to a page.
+- No use of the document object model. The library does not touch `document`, `window`, `DOMParser`, `XMLSerializer`, elements, the canvas, storage, or `navigator`. It never builds HTML or SVG. Drawing is the host's job, as section 14.10 says.
+- No worker started from a `blob:` or `data:` address. The worker is a real script file that the host serves from its own origin, and the host passes its address to `connectWorker()`.
+- No network request by the library. A connector add-in makes its own requests, and the host's policy has to allow the address in `connect-src`.
+- The interfaces the library relies on are the ones that browsers, web workers, Node.js, and Deno share: typed arrays, `Intl`, `TextDecoder`, `AbortSignal`, and streams. Where the runtimes differ, as in how a worker is started, a small adapter per runtime hides the difference, and the same-thread path needs no adapter.
+
+What was found about SharePoint Online on 2026-12-27, from Microsoft's documentation and one independent article listed in section 26:
+
+- SharePoint Online applies a content security policy to scripts on modern pages. Classic pages are not covered. Microsoft's message to administrators set enforcement for March 1, 2026, and its documentation says a temporary deferral ended on June 1, 2026. The same page still contains an older sentence that says violations are only logged, so the state of a given tenant should be checked and not assumed.
+- The documented policy has one directive, `script-src`. It contains `'self'`, a list of Microsoft hosts, a nonce that custom code cannot use, the tenant's trusted script sources, and `'unsafe-eval'`. Microsoft's documentation says that `eval()` stays possible for that reason.
+- Inline script is blocked: a script element with code in it, an inline event handler, a `javascript:` address, and a script inserted with `innerHTML`.
+- An administrator cannot add `'unsafe-inline'`, `'strict-dynamic'`, or `'wasm-unsafe-eval'` as a trusted source.
+- Neither source mentions web workers, `worker-src`, `blob:` addresses, `style-src`, `connect-src`, or Trusted Types.
+- Adding `csp=report` to a page address switches that page to report-only mode, according to the independent article. Violations appear in the browser console and in the Microsoft Purview audit log.
+
+What follows for workers is a deduction and has not been tested in a tenant. When a policy has no `worker-src` directive, a browser checks a worker's address against `child-src`, then `script-src`, then `default-src`. Under the documented SharePoint policy that means `script-src`. A worker file stored in the same site, such as the Site Assets library where DataLaVista already keeps its script, has the site's own origin and matches `'self'`, so it should be allowed. A worker built from a `blob:` address should be refused, because `'self'` never matches `blob:` and the policy does not list it. This is the reason for the rule above.
+
+Two consequences are worth stating. SharePoint's policy does not forbid `eval`, which is why AlaSQL works there today, so the rule against generated code comes from Privatium's default policy of `script-src 'self'` and from good practice, and not from SharePoint. And the same-thread path stays required, because a tenant can differ from the documentation.
+
+These points cannot be settled from documentation and need a test in a real tenant in Phase 0:
+
+1. A worker started from a file in the Site Assets library, on a modern page with the policy enforced, from code loaded by the Modern Script Editor web part.
+2. The same with a module worker.
+3. The response headers that SharePoint sends with the worker file, since a worker takes its own policy from them, and whether the file is served as a script or offered as a download.
+4. A `blob:` worker, to confirm that it is refused.
+5. Whether the tenant sends any directive beyond `script-src`, and whether Trusted Types are enforced.
+6. A request from a worker to the SharePoint REST interface with the signed-in person's session.
+
+Tests in the library's own pipeline:
+
+- The scan of every built file covers `eval`, `new Function`, WebAssembly, `document`, `window`, `DOMParser`, `innerHTML`, `createObjectURL`, and `blob:`.
+- The full suite runs in Node.js and in Deno with no document object.
+- The browser suite runs under a strict policy header with `script-src 'self'`, `worker-src 'self'`, no `'unsafe-eval'`, no `'unsafe-inline'`, and Trusted Types required. A second run uses a policy that copies the documented SharePoint directive.
+- The worker tests start the worker from a file and fail if a `blob:` address appears.
 
 ### 17. Language bridges for R, Python, and Lua
 
@@ -2632,7 +2669,7 @@ A report-level option can keep the old join matching of numbers to text for repo
 
 #### 18.7 Packaging
 
-DataLaVista builds one script and one HTML file. Tallykeet's single-file build is added to `src/lib` with its license text and checksum, the same way the current libraries are, and its `NOTICE` text is added to DataLaVista's third-party notices. Both build scripts, the list in `src/lib/sha256sums.txt`, the start-up check in `src/90-init.js`, and the bundle guard test need matching changes. DataLaVista also runs inside SharePoint pages, where a page may not be allowed to start a worker from embedded code. The same-thread path is therefore required, and the worker path needs either a separate worker file that the site allows or cooperative execution on the main thread.
+DataLaVista builds one script and one HTML file. Tallykeet's single-file build is added to `src/lib` with its license text and checksum, the same way the current libraries are, and its `NOTICE` text is added to DataLaVista's third-party notices. Both build scripts, the list in `src/lib/sha256sums.txt`, the start-up check in `src/90-init.js`, and the bundle guard test need matching changes. DataLaVista also runs inside SharePoint pages. Section 16.1 reports what is documented about the policy there: a worker file stored in the same site should be allowed, and a worker built from a `blob:` address should not. Neither has been tested in a tenant, so the same-thread path is required, and the worker path uses a separate worker file next to the main script.
 
 #### 18.8 What loading and querying SharePoint lists needs from the engine
 
@@ -2747,9 +2784,8 @@ The decision of 2026-12-27 is that the library has no hard size limit and must s
 | Time series, periods, and profiling | 45 KB | 55 KB |
 | Readers and writers for CSV, JSON, and XML | 25 KB | 30 KB |
 | Legacy profile and shim | 10 KB | 15 KB |
-| Optional SVG plotting add-in, after version 1.0 | 15 KB | 25 KB |
-| Everything, with three vendor profiles | 375 KB | 555 KB |
-| The configuration DataLaVista needs, without vendor profiles and plotting | 285 KB | 440 KB |
+| Everything, with three vendor profiles | 360 KB | 530 KB |
+| The configuration DataLaVista needs, without vendor profiles | 285 KB | 440 KB |
 
 Size is controlled by habit instead of by a gate:
 
@@ -2772,8 +2808,8 @@ A production build from a warm cache should take under ten seconds, with no comp
 - Modules: ES modules with one entry point per part, so that bundlers drop unused parts.
 - Single-file build: one script that defines a global, for DataLaVista and for pages without a bundler.
 - Run-time dependencies: none, in any module. The readers for CSV, JSON, and XML are part of the library. Nothing is downloaded after installation.
-- Platforms: current versions of Chrome, Edge, Firefox, and Safari, and Node.js 20 or later.
-- Content security policy: `script-src 'self'` with no further allowances. A test scans the built files for `eval`, `new Function`, and WebAssembly calls.
+- Platforms: current versions of Chrome, Edge, Firefox, and Safari, web workers, Node.js 20 or later, and Deno. No module needs a document object, as section 16.1 requires.
+- Content security policy: `script-src 'self'` with no further allowances, and the other rules of section 16.1. A test scans the built files for the constructs listed there.
 - Source text: ASCII only in code and comments.
 - Versioning: semantic versioning for the API. Query semantics, saved settings, and the compatibility catalog carry their own versions. A changed default that can alter results needs migration notes and a visible warning.
 
@@ -2915,6 +2951,7 @@ Work:
 - Collect real query shapes from DataLaVista with synthetic data: the builder's output, the reports in `samples/reports`, and the correlated subqueries and CTEs that failed on AlaSQL. Choose one simple report, one report with several lookups, and one longitudinal report as migration fixtures.
 - Confirm the licenses of the sqllogictest corpus, the DuckDB tests, and the SQL Server and Oracle containers.
 - Set up continuous integration: tests, the benchmark, the scan for `eval`, `new Function`, WebAssembly, and imports of outside packages, and the size report.
+- Run the SharePoint tenant test of section 16.1 for workers and the content security policy, and record the result as a decision.
 - Write the two foundation pull requests of section 23.3.
 
 Exit criteria:
@@ -3114,7 +3151,6 @@ Exit criteria:
 - Real connectors to hosted databases, written outside the library, and pushdown of whole plan fragments as SQL.
 - Data larger than memory through a storage adapter that the host approves.
 - Survival functions and more vendor syntax.
-- The optional SVG plotting add-in of section 14.10.
 
 #### 23.3 Foundation pull requests
 
@@ -3200,6 +3236,7 @@ This list is adapted from the second draft. The foundation covers its original i
 | A query from an untrusted report uses too much memory or time | A frozen page | Limits, worker execution, and cancellation |
 | Privatium apps see different answers from the node and the page | Confusion | The recommendation in section 19.3, with the SQLite profile as the fallback |
 | The name is taken before the package is published | Renaming work | Reserve `tallykeet` on npm and on GitHub in Phase 0, and check trademarks |
+| SharePoint blocks the worker, or a tenant's policy is stricter than the documentation | Long queries freeze the page in DataLaVista | The same-thread path is built first and is always available. A tenant test in Phase 0 settles the question before the worker protocol is designed. |
 | Cheaper models produce code that passes review and still drifts from the design | Rework, and a codebase with several styles | The foundation fixes the patterns. Briefs are small. A package that fails review twice returns to the orchestrator. |
 | The cost of agent work is unknown | The budget runs out in the middle of a phase | Measure the foundation and the first ten packages, then project. Briefs cite sections of the specification and never load all of it. |
 | The add-in interface is frozen before a real connector has used it | Adapters need workarounds, or the interface breaks | The built-in readers and writers use the interface from Phase 1. It is frozen only in Phase 8, after a mock connector and one importer from outside the core have passed. |
@@ -3228,7 +3265,8 @@ These questions were open in draft 2, or were asked with draft 3, and are now cl
 | Which hosted databases will the first connectors reach? | An Azure SQL database, MySQL, or PostgreSQL, whichever is easy to test in a GitHub workflow. Section 14.9 proposes PostgreSQL first. |
 | What is the budget for agent work? | A Claude Max 5x subscription. Section 23.1 describes the consequences. |
 | How many hours per week can the maintainer give? | At most 10. Section 23.1 builds the review process around that limit. |
-| Is the SVG plotting add-in wanted? | It is optional and comes much later, after version 1.0. The plot-ready functions stay in Phase 7. |
+| Is the SVG plotting add-in wanted? | No. It was removed, together with anything that needs a document object. The plot-ready functions stay in Phase 7. |
+| Must the library run without a document object and under a strict content security policy? | Yes. Section 16.1 states the rules and the tests. |
 | Who reviews the statistical method sheets? | Assume part-time help from a statistician, who is still to be asked. Statistical functions are labeled experimental, and described as investigational, until each one is reviewed. Section 11.7. |
 | Which license covers the documentation? | The repository declares it: the GNU Free Documentation License, version 1.3 or later, for documentation, next to Apache-2.0 for code. |
 
@@ -3247,7 +3285,7 @@ Each row gives the assumption this draft works under, so that work can start wit
 | 7 | Are `UPDATE` and `DELETE` needed on session tables? | No | Phase 8 |
 | 8 | JavaScript with JSDoc, or TypeScript? | JavaScript with JSDoc | Phase 0 |
 | 9 | In which order should the language bridges come after 1.0? | Lua, then R, then Python | After 1.0 |
-| 10 | Can DataLaVista start a worker inside its SharePoint pages? | Not assumed. The same-thread path is built first. | Phase 5 |
+| 10 | Can DataLaVista start a worker inside its SharePoint pages? | Expected yes for a worker file stored in the same site, and no for a `blob:` address, from the documented policy. Not tested in a tenant. Section 16.1 lists the test, and the same-thread path is built first. | Phase 0 |
 | 11 | Who runs the SQL Server and Oracle reference databases for the tests, and under which licenses? | Containers in continuous integration, to be confirmed | Phase 0 |
 | 12 | Should a report-level option keep AlaSQL's matching of numbers to text in joins? | Yes, for migrated reports only | Phase 5 |
 | 13 | Is microsecond precision for timestamps enough? | Yes | Phase 0 |
@@ -3851,6 +3889,9 @@ References listed in the second draft and not opened here:
 - RFC 4180: https://www.rfc-editor.org/rfc/rfc4180
 - OWASP guidance on XML external entities: https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html
 - OWASP on CSV injection: https://owasp.org/www-community/attacks/CSV_Injection
+- Microsoft, Support for Content Security Policy in SharePoint Online: https://learn.microsoft.com/sharepoint/dev/spfx/content-securty-policy-trusted-script-sources
+- Andrew Connell, SharePoint Online's Support for Content Security Policy: https://www.andrewconnell.com/articles/sharepoint-online-content-security-policy-rollout-suggestions/
+- MDN, the worker-src directive: https://developer.mozilla.org/docs/Web/HTTP/Headers/Content-Security-Policy/worker-src
 
 ### Conclusion
 
