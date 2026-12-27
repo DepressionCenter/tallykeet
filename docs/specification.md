@@ -3730,8 +3730,8 @@ The reference date is Sunday 2026-12-27 unless a row says otherwise. The fiscal 
 | P06 | `STUDY_DAY` for the reference date, the day before, and the day after, under the `cdisc` convention | 1, -1, and 2 | By hand |
 | C01 | 2,000 samples every 300 seconds with 2 seconds of jitter and one gap of 40 minutes | A cadence of 5 minutes with the status `regular_with_gaps` | `verify-periods.mjs`, for the cadence |
 | C02 | 1,500 samples every minute followed by 1,500 samples every 5 minutes | The status `mixed`, and two segments | `verify-periods.mjs`, for the flag |
-| C04 | 1,600 samples every minute followed by 1,400 samples every 5 minutes | The status `mixed` and two segments, even though 5 minutes is a whole multiple of the more frequent interval. The status is not `regular_with_gaps`. | |
 | C03 | 40 events at uneven times | A NULL cadence with the status `irregular`, and completeness reported as unknown | |
+| C04 | 1,600 samples every minute followed by 1,400 samples every 5 minutes | The status `mixed` and two segments, even though 5 minutes is a whole multiple of the more frequent interval. The status is not `regular_with_gaps`. | |
 | Q01 | `CREATE QUERY q AS SELECT * FROM missing_table` | The statement succeeds. `SHOW QUERIES` reports `q` as broken and names the table. Using `q` raises an error that names both. | |
 | Q02 | A saved query over `t`, then `ALTER TABLE t DROP COLUMN b`, then the column added again | The `ALTER` succeeds. The query is broken, then valid again, with no statement in between. | |
 | Q03 | A view over `t`, then `ALTER TABLE t DROP COLUMN b` | The `ALTER` is refused and names the view. With `CASCADE` it succeeds and drops the view. | |
