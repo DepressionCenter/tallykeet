@@ -118,9 +118,12 @@
     }
 
     /**
-     * Shortens an address for the report so that no query text or page path is kept.
+     * Shortens an address for the report. The page can report a blocked address that this
+     * script did not cause, and such an address can hold a name or an identifier, so only
+     * the names of this check's own files are kept.
      * @param {string} address Address reported by the browser.
-     * @returns {string} The scheme for special addresses, or the origin and file name.
+     * @returns {string} The scheme for special addresses, one of this check's file names,
+     *     "another file on this site", or the origin alone for an address on another site.
      */
     function summarizeAddress(address) {
         if (!address) {
@@ -129,12 +132,18 @@
         if (/^(blob|data|inline|eval|wasm-eval|trusted-types-sink|trusted-types-policy)/.test(address)) {
             return address.split(':')[0];
         }
+        var parsed;
         try {
-            var parsed = new URL(address);
-            return parsed.origin + '/.../' + parsed.pathname.substring(parsed.pathname.lastIndexOf('/') + 1);
+            parsed = new URL(address, window.location.href);
         } catch (error) {
             return 'unreadable address';
         }
+        if (parsed.origin !== window.location.origin) {
+            return parsed.origin;
+        }
+        var fileName = parsed.pathname.substring(parsed.pathname.lastIndexOf('/') + 1);
+        var ownFileNames = [MAIN_FILE_NAME, CLASSIC_WORKER_FILE_NAME, MODULE_WORKER_FILE_NAME];
+        return ownFileNames.indexOf(fileName) !== -1 ? fileName : 'another file on this site';
     }
 
     /* ### Policy readings ### */

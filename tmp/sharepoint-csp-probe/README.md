@@ -39,7 +39,7 @@ This folder holds a small test page that shows what a SharePoint site lets a scr
 5. Save the code, then save or publish the page.
 6. Refresh the page. A table with six results appears after a few seconds.
 7. Select **Copy the report**, and paste the report into a text file.
-8. Read the report before you share it. It holds the site's host name and the site's policy. It holds no page address, no list data, and no names.
+8. Read the report before you share it. It holds the site's host name and the site's policy. It holds no page address, no list data, and no names. When the page reports a blocked address, the report keeps only the site it is on, or the name of one of the three script files.
 
 If your page is not in the `SitePages` library, or the scripts are in another folder, change the address in the second pasted line so that it points to `tallykeet-csp-probe.js`.
 
