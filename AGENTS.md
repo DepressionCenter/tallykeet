@@ -64,23 +64,23 @@ Every source file that supports comments starts with this, in the language's own
 
     Copyright © YYYY The Regents of the University of Michigan
 
-    This program is free software: you can redistribute it and/or modify
-    it under the terms of the GNU General Public License as published by
-    the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
 
-    This program is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of
-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-    GNU General Public License for more details.
+        https://www.apache.org/licenses/LICENSE-2.0
 
-    You should have received a copy of the GNU General Public License along
-    with this program. If not, see <https://www.gnu.org/licenses/>.
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
 
 Reference copies are in this repository under `src/` (`code-sample-generic.txt`, `code-sample-json.json`). Read the local file; do not fetch it from the internet. If `src/` is missing, use the text above verbatim.
 
 - Use the language's comment syntax. Never fabricate authors or dates; use obvious placeholders.
 - Update `Last Modified` on material changes.
-- **License authority:** default to GNU GPL v3.0 or later for code and GNU FDL v1.3 or later for data and documentation. Where the repository declares a different license, preserve it. Never select, change, or remove a declared license; ask only when the declaration is contradictory or ambiguous (for example, the LICENSE file and existing file headers disagree). Always link the full license text.
+- **License authority:** default to Apache License 2.0 for code and GNU FDL v1.3 or later for data and documentation. Where the repository declares a different license, preserve it. Never select, change, or remove a declared license; ask only when the declaration is contradictory or ambiguous (for example, the LICENSE file and existing file headers disagree). Always link the full license text.
 - **No comment syntax available:** JSON carries the notice in a leading `"_license"` string key, per `src/code-sample-json.json`. Use the same approach wherever an extra key is harmless. Never alter or break a machine-readable file to carry a license: where an added key would violate a schema, fail validation, or confuse a consumer, use a sibling `<filename>.LICENSE.txt` and note it in the README instead. The same caution applies to any format with strict structure.
 - **Markdown and docs:** hidden HTML comment at the top (section 16).
 

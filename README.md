@@ -9,56 +9,78 @@ Notes: See README file for documentation and full license information.
 
 Copyright © 2026-2027 The Regents of the University of Michigan
 
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU General Public License for more details.
-You should have received a copy of the GNU General Public License along
-with this program. If not, see <https://www.gnu.org/licenses/>.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 
 -->
 ![Eisenberg Family Depression Center](https://code.depressioncenter.org/images/EFDCLogo_375w.png "depressioncenter.org")
 
 # Tallykeet
 
+## Description
 **Small footprint. Powerful SQL analytics.**\
 **All in one browser tab.**
 
-## Description
+Tallykeet is a lightweight JavaScript SQL engine for advanced analytics and statistics, right in your browser. No server required.
 
-Tallykeet is a lightweight JavaScript SQL engine for advanced analytics and statistics in your browser. The goal is to help you explore local files, join tables, and calculate statistics without running a database server or uploading your data.
+![Preview Image](images/Repo-preview.png)
 
-## Project status
+Tallykeet is designed to let you query local files, join tables, and calculate statistics without uploading your data.
 
-Tallykeet is in early development. This repository contains project documentation and source file templates. There is no runnable engine or installation package yet.
 
-<!-- ![Tallykeet preview](images/Repo-preview.png) -->
+## Quick Start Guide
++ < Short compile/run instructions, without too much detail >
+
+
 
 ## Documentation
++ **Complete documentation:** See the [`/docs`](./docs) folder in this repository for setup guides, usage examples, architecture, and technical details.
++ **Overview for researchers and developers:** Visit the [Health Research Resource Library](https://michmed.org/efdc-kb) for a high-level summary, key features, and important assumptions.
 
-- [Project documentation](docs/README.md)
-- [GitHub issues](https://github.com/DepressionCenter/tallykeet/issues)
 
-## About the team
 
-The [Mobile Technologies Core](https://depressioncenter.org/mobiletech) helps University of Michigan researchers use mobile technologies and digital mental health measures in their studies.
+
+## Additional Resources
++ < Links to study website, related projects, etc. >
+
+
+
+## About the Team
+The [Mobile Technologies Core](https://depressioncenter.org/mobiletech) provides investigators across the University of Michigan the support and guidance needed to utilize mobile technologies and digital mental health measures in their studies. Experienced faculty and staff offer hands-on consultative services to researchers throughout the University – regardless of specialty or research focus.
+
+Learn more at: [https://depressioncenter.org/mobiletech](https://depressioncenter.org/mobiletech).
+
+
 
 ## Contact
+To get in touch, contact the project maintainers or the individual developers in the check-in history.
 
-For help reaching the project team, email the [Mobile Technologies Core](mailto:efdc-mobiletech@umich.edu).
+If you need assistance identifying a contact person, email the Mobile Technologies Core at: efdc-mobiletech@umich.edu
+
+
 
 ## Credits
+### Authors:
++ [Gabriel Mongefranco](https://gabriel.mongefranco.com) [(@gabrielmongefranco)](https://github.com/gabrielmongefranco)
 
-### Author
+### Contributors:
++ [Eisenberg Family Depression Center](https://depressioncenter.org) [(@DepressionCenter)](https://github.com/DepressionCenter)
 
-- [Gabriel Mongefranco](https://gabriel.mongefranco.com) ([@gabrielmongefranco](https://github.com/gabrielmongefranco))
 
-### Contributor
 
-- [Eisenberg Family Depression Center](https://depressioncenter.org) ([@DepressionCenter](https://github.com/DepressionCenter))
+#### This work is based in part on the following projects, libraries and/or studies:
++ None
+
+
 
 ## License
 ### Copyright Notice
@@ -66,29 +88,44 @@ Copyright © 2026-2027 The Regents of the University of Michigan
 
 
 ### Software and Library License Notice
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
 
-This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+<https://www.apache.org/licenses/LICENSE-2.0>
 
-You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/gpl-3.0-standalone.html>.
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 
 
 ### Documentation License Notice
-Permission is granted to copy, distribute and/or modify this document
-under the terms of the GNU Free Documentation License, Version 1.3
-or any later version published by the Free Software Foundation;
-with no Invariant Sections, no Front-Cover Texts, and no Back-Cover Texts.
-You should have received a copy of the license included in the section entitled "GNU
+Permission is granted to copy, distribute and/or modify this document 
+under the terms of the GNU Free Documentation License, Version 1.3 
+or any later version published by the Free Software Foundation; 
+with no Invariant Sections, no Front-Cover Texts, and no Back-Cover Texts. 
+You should have received a copy of the license included in the section entitled "GNU 
 Free Documentation License". If not, see <https://www.gnu.org/licenses/fdl-1.3-standalone.html>
 
+
+
 ## Citation
+If you find this repository, code or paper useful for your research, please cite it.
 
-If you use Tallykeet in your research, please cite the software using the details in [CITATION.cff](CITATION.cff).
-
-> Mongefranco, Gabriel. *Tallykeet* [Software]. Eisenberg Family Depression Center, University of Michigan. https://github.com/DepressionCenter/tallykeet
-
+#### Citation Example:
+>_Mongefranco, Gabriel (2026-2027). Tallykeet. Eisenberg Family Depression Center, University of Michigan. Software. https://github.com/DepressionCenter/tallykeet_  
 <!-- DOI: -->
 
----
+#### __OPTIONAL__ Release History and DOI #:
+<!--
+* 2026-01-01: v1.0. [< DOI # e.g. 10.6084/m9.figshare.xxxxxx.v1 >](https://doi.org/...)
+* 2026-06-30: v1.5. [< DOI # e.g. 10.6084/m9.figshare.xxxxxx.v1_5 >](https://doi.org/...)
+* 2026-12-01: v2.0. [< DOI # e.g. 10.6084/m9.figshare.xxxxxx.v2 >](https://doi.org/...)
+-->
+
+
+----
 
 Copyright © 2026-2027 The Regents of the University of Michigan
