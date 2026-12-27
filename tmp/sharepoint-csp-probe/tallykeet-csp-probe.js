@@ -514,7 +514,7 @@
         table.style.margin = '1em 0';
         addElement(table, 'caption', 'Results of each check');
         var headerRow = addElement(addElement(table, 'thead'), 'tr');
-        ['Check', 'Result', 'What it means'].forEach(function (heading) {
+        ['Check', 'Result', 'Meaning'].forEach(function (heading) {
             var cell = addElement(headerRow, 'th', heading);
             cell.scope = 'col';
             cell.style.border = '1px solid #595959';
