@@ -1,19 +1,17 @@
 <!--
-This file is part of YOUR_PROJECT_TITLE
-Copyright © YOUR_YEAR The Regents of the University of Michigan
+This file is part of Tallykeet
+Copyright © 2026-2027 The Regents of the University of Michigan
 Licensed under the GNU Free Documentation License v1.3 or later.
 See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license information.
 -->
 
-# YOUR_PROJECT_TITLE
+# Tallykeet
 
 ## Documentation
 
 [Back to project README](../README.md)
 
-Get started, learn how to use the project, and find solutions to common problems.
-For a closer look at how it works, explore the architecture and technical guides
-for developers and maintainers.
+These guides help contributors write documentation and prepare project instructions for Tallykeet.
 
 ### Guides
 
