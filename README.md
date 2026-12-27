@@ -118,14 +118,6 @@ If you find this repository, code or paper useful for your research, please cite
 >_Mongefranco, Gabriel (2026-2027). Tallykeet. Eisenberg Family Depression Center, University of Michigan. Software. https://github.com/DepressionCenter/tallykeet_  
 <!-- DOI: -->
 
-#### __OPTIONAL__ Release History and DOI #:
-<!--
-* 2026-01-01: v1.0. [< DOI # e.g. 10.6084/m9.figshare.xxxxxx.v1 >](https://doi.org/...)
-* 2026-06-30: v1.5. [< DOI # e.g. 10.6084/m9.figshare.xxxxxx.v1_5 >](https://doi.org/...)
-* 2026-12-01: v2.0. [< DOI # e.g. 10.6084/m9.figshare.xxxxxx.v2 >](https://doi.org/...)
--->
-
-
 ----
 
 Copyright © 2026-2027 The Regents of the University of Michigan
