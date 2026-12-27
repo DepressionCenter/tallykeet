@@ -23,16 +23,12 @@
 // Usage: node tests/harness/benchmark/run-benchmark.mjs [--days <number>]
 //   --days  Length of the synthetic study. 2 runs in about a second. 180 is the full
 //           size, with 2,592,000 readings per table, and needs about 1 GB of memory.
-// Exit codes: 0 when every result that was produced has the expected checksum, 1 when
-// one does not, 2 when the command line is wrong.
+// Exit codes: 0 when every result has the expected row count and checksum and the engine
+// either ran every statement or does not exist yet, 1 when a result differs or the engine
+// fails, 2 when the command line is wrong.
 
-import { createTallykeetEngine, EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
-import { baselineOperators } from './baseline-operators.mjs';
-import { benchmarkQueries, checksumOfResult } from './benchmark-queries.mjs';
-import { FULL_SCALE_DAYS, generateTables, toRowObjects } from './generate-data.mjs';
-
-const DEFAULT_DAYS = 2;
-const TIMED_RUNS = 3;
+import { createTallykeetEngine } from '../engines/tallykeet-engine.mjs';
+import { RECORDED_SIZES_IN_DAYS, runBenchmark } from './benchmark-runner.mjs';
 
 /**
  * Reads the command line.
@@ -42,82 +38,21 @@ const TIMED_RUNS = 3;
  */
 function readDays(args) {
     if (args.length === 0) {
-        return DEFAULT_DAYS;
+        return RECORDED_SIZES_IN_DAYS[0];
     }
     const days = Number(args[1]);
-    if (args.length !== 2 || args[0] !== '--days' || ![DEFAULT_DAYS, FULL_SCALE_DAYS].includes(days)) {
-        throw new Error(`Use --days ${DEFAULT_DAYS} or --days ${FULL_SCALE_DAYS}. Expected results are recorded for those two sizes only.`);
+    if (args.length !== 2 || args[0] !== '--days' || !RECORDED_SIZES_IN_DAYS.includes(days)) {
+        throw new Error(`Use --days ${RECORDED_SIZES_IN_DAYS.join(' or --days ')}. Expected results are recorded for those sizes only.`);
     }
     return days;
 }
 
-/**
- * Times a function and keeps the fastest of several runs.
- * @param {() => Promise<Array<Record<string, unknown>>>|Array<Record<string, unknown>>} run Produces the result rows.
- * @returns {Promise<{rows: Array<Record<string, unknown>>, bestMilliseconds: number}>} The last result and the fastest time.
- */
-async function timeFastestRun(run) {
-    let bestMilliseconds = Infinity;
-    let rows = [];
-    for (let attempt = 0; attempt < TIMED_RUNS; attempt += 1) {
-        const start = performance.now();
-        rows = await run();
-        bestMilliseconds = Math.min(bestMilliseconds, performance.now() - start);
-    }
-    return { rows, bestMilliseconds };
+let days;
+try {
+    days = readDays(process.argv.slice(2));
+} catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(2);
 }
-
-async function main() {
-    let days;
-    try {
-        days = readDays(process.argv.slice(2));
-    } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        process.exitCode = 2;
-        return;
-    }
-
-    /* ### Generate the data ### */
-    const tables = generateTables({ glucose: true, hr: true, events: true }, days);
-    console.log(`Synthetic study of ${days} days: ${tables.glucose.pid.length.toLocaleString('en-US')} readings per table and ${tables.events.pid.length.toLocaleString('en-US')} events.`);
-
-    /* ### Load the engine ### */
-    const engine = await createTallykeetEngine();
-    let engineReason = '';
-    try {
-        await engine.load({
-            glucose: { columns: [], rows: toRowObjects(tables.glucose) },
-            hr: { columns: [], rows: toRowObjects(tables.hr) },
-            events: { columns: [], rows: toRowObjects(tables.events) }
-        });
-    } catch (error) {
-        engineReason = error instanceof Error ? error.message : String(error);
-    }
-
-    /* ### Run and compare ### */
-    let allCorrect = true;
-    for (const [name, query] of Object.entries(benchmarkQueries)) {
-        const expected = query.expected[days];
-        console.log(`\n${query.title}`);
-
-        const baseline = await timeFastestRun(() => baselineOperators[name](tables));
-        const baselineCorrect = baseline.rows.length === expected.rows && checksumOfResult(query, baseline.rows) === expected.checksum;
-        console.log(`  Hand-written baseline: ${Math.round(baseline.bestMilliseconds)} ms, ${baselineCorrect ? 'result as expected' : 'RESULT DIFFERS FROM THE EXPECTATION'}.`);
-        allCorrect = allCorrect && baselineCorrect;
-
-        try {
-            if (engineReason) {
-                throw new EngineUnavailableError(engineReason);
-            }
-            const measured = await timeFastestRun(() => engine.query(query.sql, 'native'));
-            const correct = measured.rows.length === expected.rows && checksumOfResult(query, measured.rows) === expected.checksum;
-            console.log(`  Tallykeet: ${Math.round(measured.bestMilliseconds)} ms, ${correct ? 'result as expected' : 'RESULT DIFFERS FROM THE EXPECTATION'}.`);
-            allCorrect = allCorrect && correct;
-        } catch (error) {
-            console.log(`  Tallykeet: not measured. ${error instanceof Error ? error.message : String(error)}`);
-        }
-    }
-    process.exitCode = allCorrect ? 0 : 1;
-}
-
-await main();
+const outcome = await runBenchmark(days, await createTallykeetEngine(), (line) => console.log(line));
+process.exitCode = outcome.succeeded ? 0 : 1;

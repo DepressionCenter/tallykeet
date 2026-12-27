@@ -26,8 +26,9 @@ import { test } from 'node:test';
 import { baselineOperators } from './benchmark/baseline-operators.mjs';
 import { benchmarkQueries, checksumOfResult } from './benchmark/benchmark-queries.mjs';
 import { generateTables, toRowObjects } from './benchmark/generate-data.mjs';
-import { createTallykeetEngine } from './engines/tallykeet-engine.mjs';
-import { normalizeRows, normalizeValue, readColumn, rowsMatch } from './lib/compare-rows.mjs';
+import { RECORDED_SIZES_IN_DAYS, runBenchmark } from './benchmark/benchmark-runner.mjs';
+import { createTallykeetEngine, EngineUnavailableError } from './engines/tallykeet-engine.mjs';
+import { findColumnName, normalizeRows, normalizeValue, rowsMatch } from './lib/compare-rows.mjs';
 import { compareWithExpectedFailures, countByStatus, runProbes, STATUS, validateProbes } from './lib/probe-runner.mjs';
 import { probeSets } from './probe-sets.mjs';
 
@@ -73,16 +74,25 @@ test('normalizeValue turns missing values, bigints, and long decimals into compa
     assert.equal(normalizeValue({ toDouble: () => 2.50004 }), 2.5);
 });
 
-test('readColumn finds a column whatever its letter case, and treats a name such as __proto__ as data', () => {
-    assert.equal(readColumn({ Total: 4 }, 'total'), 4);
-    assert.equal(readColumn({ a: 1 }, 'b'), undefined);
-    assert.equal(readColumn({ a: 1 }, '__proto__'), undefined);
-    assert.equal(readColumn({ a: 1 }, 'constructor'), undefined);
+test('findColumnName finds a column whatever its letter case, and treats a name such as __proto__ as data', () => {
+    assert.equal(findColumnName({ Total: 4 }, 'total'), 'Total');
+    assert.equal(findColumnName({ a: 1 }, 'b'), undefined);
+    assert.equal(findColumnName({ a: 1 }, '__proto__'), undefined);
+    assert.equal(findColumnName({ a: 1 }, 'constructor'), undefined);
+    assert.equal(findColumnName(/** @type {any} */ (null), 'a'), undefined);
 });
 
 test('normalizeRows rejects a result that is not an array, and accepts an empty result', () => {
     assert.throws(() => normalizeRows(/** @type {any} */ ({ rows: [] }), ['a']), TypeError);
     assert.deepEqual(normalizeRows([], ['a']), []);
+});
+
+test('normalizeRows rejects a row that lacks a requested column, and keeps a NULL that the row does hold', () => {
+    assert.throws(() => normalizeRows([{}], ['v']), /no column named "v"/);
+    assert.throws(() => normalizeRows([{ a: 1 }], ['a', 'b']), /no column named "b"/);
+    assert.throws(() => normalizeRows(/** @type {any} */ ([null]), ['a']), /not an object/);
+    assert.deepEqual(normalizeRows([{ V: null }], ['v']), [[null]]);
+    assert.deepEqual(normalizeRows([{ v: undefined }], ['v']), [[null]]);
 });
 
 test('rowsMatch tells NULL from an empty text and respects row order', () => {
@@ -98,6 +108,15 @@ test('runProbes reports a pass, wrong rows, an error, and a probe that does not 
     assert.deepEqual(outcomes.map((outcome) => outcome.status), [STATUS.PASS, STATUS.WRONG, STATUS.ERROR, STATUS.NOT_APPLICABLE]);
     assert.equal(outcomes[2].detail, 'no such table');
     assert.deepEqual(countByStatus(outcomes), { pass: 1, wrong: 1, error: 1, 'not applicable': 1 });
+});
+
+test('a result without the requested column does not pass a probe that expects NULL', async () => {
+    const probe = { id: 'n', category: 'sample', title: 'NULL', columns: ['v'], sql: 'NULL_VALUE', expected: [[null]] };
+    const missingColumn = await runProbes(createScriptedEngine({ NULL_VALUE: [{}] }), {}, [probe]);
+    assert.equal(missingColumn[0].status, STATUS.ERROR);
+    assert.match(missingColumn[0].detail, /no column named "v"/);
+    const realNull = await runProbes(createScriptedEngine({ NULL_VALUE: [{ v: null }] }), {}, [probe]);
+    assert.equal(realNull[0].status, STATUS.PASS);
 });
 
 test('validateProbes rejects an empty set, a repeated identifier, and an expected row of the wrong width', () => {
@@ -190,4 +209,54 @@ test('the checksum ignores row order and notices a changed value', () => {
     const rows = [{ pid: 1, m: 3 }, { pid: 2, m: 4 }];
     assert.equal(checksumOfResult(query, rows), checksumOfResult(query, [rows[1], rows[0]]));
     assert.notEqual(checksumOfResult(query, rows), checksumOfResult(query, [{ pid: 1, m: 3 }, { pid: 2, m: 5 }]));
+});
+
+/**
+ * Creates an engine for the benchmark whose statements run a given function.
+ * @param {(sql: string) => Array<Record<string, unknown>>} answer Returns rows for a statement, or throws.
+ * @param {() => void} [load] Runs when the benchmark loads its tables.
+ * @returns {import('./lib/probe-runner.mjs').Engine} An engine for runBenchmark.
+ */
+function createBenchmarkEngine(answer, load = () => {}) {
+    return { name: 'test engine', profiles: ['native'], load, query: answer };
+}
+
+test('the benchmark succeeds when the engine does not exist yet, and reports that it was not measured', async () => {
+    const outcome = await runBenchmark(RECORDED_SIZES_IN_DAYS[0], createBenchmarkEngine(() => {
+        throw new EngineUnavailableError('The engine is not built yet.');
+    }), () => {});
+    assert.deepEqual(outcome, { succeeded: true, engineMeasured: false, failures: [] });
+});
+
+test('the benchmark fails when the engine throws on a statement', async () => {
+    const outcome = await runBenchmark(RECORDED_SIZES_IN_DAYS[0], createBenchmarkEngine(() => {
+        throw new Error('out of memory');
+    }), () => {});
+    assert.equal(outcome.succeeded, false);
+    assert.equal(outcome.failures.length, Object.keys(benchmarkQueries).length);
+    assert.match(outcome.failures[0], /out of memory/);
+});
+
+test('the benchmark fails when the engine cannot load the data', async () => {
+    const outcome = await runBenchmark(RECORDED_SIZES_IN_DAYS[0], createBenchmarkEngine(() => [], () => {
+        throw new Error('table is too large');
+    }), () => {});
+    assert.equal(outcome.succeeded, false);
+    assert.equal(outcome.failures.length, 1);
+    assert.match(outcome.failures[0], /could not load the data: table is too large/);
+});
+
+test('the benchmark fails when the engine returns the wrong rows, and succeeds when it returns the right ones', async () => {
+    const days = RECORDED_SIZES_IN_DAYS[0];
+    const wrong = await runBenchmark(days, createBenchmarkEngine(() => []), () => {});
+    assert.equal(wrong.succeeded, false);
+
+    const tables = generateTables({ glucose: true, hr: true, events: true }, days);
+    const nameBySql = new Map(Object.entries(benchmarkQueries).map(([name, query]) => [query.sql, name]));
+    const right = await runBenchmark(days, createBenchmarkEngine((sql) => baselineOperators[nameBySql.get(sql)](tables)), () => {});
+    assert.deepEqual(right, { succeeded: true, engineMeasured: true, failures: [] });
+});
+
+test('the benchmark rejects a study length that has no recorded expectation', async () => {
+    await assert.rejects(runBenchmark(5, createBenchmarkEngine(() => []), () => {}), RangeError);
 });

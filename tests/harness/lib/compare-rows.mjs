@@ -53,35 +53,48 @@ export function normalizeValue(value) {
 }
 
 /**
- * Reads one column from a result row. Engines differ in the letter case of column names.
+ * Finds the name under which a result row holds a column. Engines differ in the letter
+ * case of column names, so the match ignores case when no exact name exists.
  * @param {Record<string, unknown>} row A result row keyed by column name.
  * @param {string} column The column name the probe asked for.
- * @returns {unknown} The value, or undefined when the row has no such column.
+ * @returns {string|undefined} The row's own name for the column, or undefined when the
+ *     row is not an object or has no such column.
  */
-export function readColumn(row, column) {
+export function findColumnName(row, column) {
     if (row === null || typeof row !== 'object') {
         return undefined;
     }
     if (Object.prototype.hasOwnProperty.call(row, column)) {
-        return row[column];
+        return column;
     }
     const wanted = column.toLowerCase();
-    const match = Object.keys(row).find((name) => name.toLowerCase() === wanted);
-    return match === undefined ? undefined : row[match];
+    return Object.keys(row).find((name) => name.toLowerCase() === wanted);
 }
 
 /**
  * Turns an engine's result into rows of normalized values in the probe's column order.
+ * A row that lacks a requested column is an error. It must not count as a NULL,
+ * because a result with no columns at all would then pass every probe that expects NULL.
  * @param {Array<Record<string, unknown>>} resultRows Rows as the engine returned them.
  * @param {string[]} columns Column names in the order the expected rows list them.
  * @returns {Array<Array<string|number|boolean|null>>} Comparable rows.
- * @throws {TypeError} When the result is not an array.
+ * @throws {TypeError} When the result is not an array, a row is not an object, or a row
+ *     lacks one of the columns.
  */
 export function normalizeRows(resultRows, columns) {
     if (!Array.isArray(resultRows)) {
         throw new TypeError('The engine returned a result that is not an array of rows.');
     }
-    return resultRows.map((row) => columns.map((column) => normalizeValue(readColumn(row, column))));
+    return resultRows.map((row, rowIndex) => columns.map((column) => {
+        if (row === null || typeof row !== 'object') {
+            throw new TypeError(`Row ${rowIndex + 1} of the result is not an object keyed by column name.`);
+        }
+        const name = findColumnName(row, column);
+        if (name === undefined) {
+            throw new TypeError(`Row ${rowIndex + 1} of the result has no column named "${column}".`);
+        }
+        return normalizeValue(row[name]);
+    }));
 }
 
 /**
