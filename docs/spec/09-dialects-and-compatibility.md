@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 9: Dialects and compatibility
 
-[Back to the specification index](../specification.md) | [Previous: section 8](08-sql-language-scope.md) | [Next: section 10](10-user-defined-functions.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 8](08-sql-language-scope.md) | [Next: section 10](10-user-defined-functions.md)
 
 ### Summary
 
-This page is section 9 of the Tallykeet technical specification. It covers how the engine handles the differences between SQL Server, Oracle, and PostgreSQL.
+This page is section 9 of the Tallykeet technical specification. It covers how the engine handles the differences between SQL Server, Oracle, and PostgreSQL. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -200,9 +202,15 @@ Every profile has a catalog with one entry per feature: profile, version, featur
 
 Where no reference instance is available, the behavior is marked unverified and the gap is published. The licenses and practical limits of the SQL Server and Oracle containers need to be confirmed in Phase 0.
 
+### Conclusion
+
+This page described how the engine handles the differences between SQL Server, Oracle, and PostgreSQL. The next page is [section 10, User-defined functions](10-user-defined-functions.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 8, SQL language scope](08-sql-language-scope.md)
+- [Section 10, User-defined functions](10-user-defined-functions.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 8](08-sql-language-scope.md) | [Next: section 10](10-user-defined-functions.md)
+[Back to project README](../../README.md)

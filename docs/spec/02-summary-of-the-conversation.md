@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 2: Summary of the conversation
 
-[Back to the specification index](../specification.md) | [Previous: section 1](01-purpose-and-scope.md) | [Next: section 3](03-evidence-gathered.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 1](01-purpose-and-scope.md) | [Next: section 3](03-evidence-gathered.md)
 
 ### Summary
 
-This page is section 2 of the Tallykeet technical specification. It covers the requests, answers, and corrections that shaped the design, in the order they were made.
+This page is section 2 of the Tallykeet technical specification. It covers the requests, answers, and corrections that shaped the design, in the order they were made. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -122,7 +124,7 @@ This page is section 2 of the Tallykeet technical specification. It covers the r
 - Materialized views were requested for DataLaVista's SharePoint lists. A reading of the loading code suggests that they are needed in fewer places than expected, because the slow part today is AlaSQL computing every column of a view for every row. Section 18.8 explains.
 - A PNG image cannot be produced lightly without a canvas, because drawing text into pixels needs a rasterizer and font data. Section 14.10 leaves all drawing to the host.
 
-### 2.4 How the two drafts were merged
+### 2.4 Merging of the two drafts
 
 The two drafts agreed on the product: an independent, read-only analytical engine in pure JavaScript with typed columns, vectorized execution without generated code, dialect profiles, a statistics library, differential tests against real databases, and separate adapters for the two host applications. They differed on the points below.
 
@@ -145,7 +147,7 @@ Each draft also had material the other lacked. Draft 1 contributed the 59-query 
 
 The second draft's claims were checked where that was possible. Its 16-query comparison and its bundle sizes were reproduced. Its statements about DataLaVista and Privatium source code were checked against the repositories, and every statement checked was correct. Section 3 marks which results were reproduced and which were not.
 
-### 2.5 What changed in draft 3
+### 2.5 Changes in draft 3
 
 Draft 3 applies seven answers and eleven further requirements from 2026-12-27. The table says where each one landed.
 
@@ -172,9 +174,15 @@ Draft 3 applies seven answers and eleven further requirements from 2026-12-27. T
 
 Draft 3 also reports one finding from reading DataLaVista's date filters, in section 8.5, and corrects the description of materialized views for SharePoint lists, in section 18.8.
 
+### Conclusion
+
+This page described the requests, answers, and corrections that shaped the design, in the order they were made. The next page is [section 3, Evidence gathered](03-evidence-gathered.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 1, Purpose and scope](01-purpose-and-scope.md)
+- [Section 3, Evidence gathered](03-evidence-gathered.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 1](01-purpose-and-scope.md) | [Next: section 3](03-evidence-gathered.md)
+[Back to project README](../../README.md)

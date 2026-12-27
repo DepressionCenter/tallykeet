@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 19: Integration with Privatium
 
-[Back to the specification index](../specification.md) | [Previous: section 18](18-integration-with-datalavista.md) | [Next: section 20](20-performance-memory-and-size-targets.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 18](18-integration-with-datalavista.md) | [Next: section 20](20-performance-memory-and-size-targets.md)
 
 ### Summary
 
-This page is section 19 of the Tallykeet technical specification. It covers how Privatium apps would use the engine.
+This page is section 19 of the Tallykeet technical specification. It covers how Privatium apps would use the engine. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -50,9 +52,15 @@ This document recommends the first option until a Privatium app needs the second
 
 Phase 8 includes an example Privatium app that loads the engine from `static/`, passes the app linter, runs under the default content security policy, and analyzes a named view together with a file chosen in the browser. It needs no change to Privatium's storage, permissions, or Rust dependencies.
 
+### Conclusion
+
+This page described how Privatium apps would use the engine. The next page is [section 20, Performance, memory, and size targets](20-performance-memory-and-size-targets.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 18, Integration with DataLaVista](18-integration-with-datalavista.md)
+- [Section 20, Performance, memory, and size targets](20-performance-memory-and-size-targets.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 18](18-integration-with-datalavista.md) | [Next: section 20](20-performance-memory-and-size-targets.md)
+[Back to project README](../../README.md)

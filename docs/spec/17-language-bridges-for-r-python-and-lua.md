@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 17: Language bridges for R, Python, and Lua
 
-[Back to the specification index](../specification.md) | [Previous: section 16](16-security-and-resource-limits.md) | [Next: section 18](18-integration-with-datalavista.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 16](16-security-and-resource-limits.md) | [Next: section 18](18-integration-with-datalavista.md)
 
 ### Summary
 
-This page is section 17 of the Tallykeet technical specification. It covers how R, Python, and Lua could be connected later.
+This page is section 17 of the Tallykeet technical specification. It covers how R, Python, and Lua could be connected later. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -50,7 +52,7 @@ Lua can be embedded more closely than R and Python. Fengari is the Lua 5.3 virtu
 
 Lua is also easy to confine. A Lua state has only the libraries it is given, so a state created without the `os`, `io`, `package`, and `debug` libraries and without the JavaScript interop module cannot reach files, the network, or the page. Lua's count hook can stop a function after a set number of instructions, and Fengari implements it. JavaScript functions cannot be stopped that way.
 
-That makes sandboxed Lua the candidate for procedural functions written by report authors, which could travel inside a report as SQL functions do. JavaScript stays reserved for the host.
+That makes sandboxed Lua the candidate for procedural functions written by report authors, which could be stored inside a report as SQL functions are. JavaScript stays reserved for the host.
 
 Two points about Lua are still open. Fengari implements Lua 5.3 and Privatium's node runs 5.4, so shared functions would have to stay within the common subset, or use wasmoon, which is Lua 5.4 in WebAssembly and needs the `wasm` permission. The speed of Fengari on per-row calls has also not been measured.
 
@@ -86,7 +88,7 @@ Two points about Lua are still open. Fengari implements Lua 5.3 and Privatium's 
 
 - The engine's batch layout, which is typed arrays with validity bitmaps and dictionaries, is the neutral format. It is the same layout used for worker transfer.
 - An optional adapter converts batches to and from Arrow, for runtimes and libraries that read it.
-- Files in a virtual file system and JSON text are the fallback. ShareR uses both today.
+- Files in a virtual file system and JSON text are the alternative. ShareR uses both today.
 
 ### 17.7 Provisions in the core design
 
@@ -96,7 +98,7 @@ These are part of the core from Phase 1, so that the bridges can be added withou
 2. Table functions are plan nodes with declared output columns, a determinism flag, and no pushdown by default. Their schema may be discovered asynchronously during `prepare`.
 3. The batch layout is documented and versioned, and it is what crosses every boundary.
 4. Each registry entry records its language, its kind, whether it is asynchronous, and its trust level.
-5. A session carries a set of granted capabilities, such as JavaScript functions, Lua functions, the R bridge, the Python bridge, and network use. A statement that needs a capability the session lacks fails when it is bound.
+5. A session has a set of granted capabilities, such as JavaScript functions, Lua functions, the R bridge, the Python bridge, and network use. A statement that needs a capability the session lacks fails when it is bound.
 6. Table revisions give a script a consistent snapshot of its inputs.
 7. The lexer supports dollar-quoted strings, and the parser accepts `CREATE FUNCTION ... LANGUAGE name AS $$ ... $$` and rejects every language other than SQL in version 1.0.
 8. The reproducibility manifest has room for foreign steps: language, runtime version, package versions, and the hash of the script.
@@ -107,9 +109,15 @@ These are part of the core from Phase 1, so that the bridges can be added withou
 
 A reasonable order is Lua first, because it is small, synchronous, and useful to Privatium, then R in ShareR through the library route, then Python. This order is an open question for section 25.
 
+### Conclusion
+
+This page described how R, Python, and Lua could be connected later. The next page is [section 18, Integration with DataLaVista](18-integration-with-datalavista.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 16, Security and resource limits](16-security-and-resource-limits.md)
+- [Section 18, Integration with DataLaVista](18-integration-with-datalavista.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 16](16-security-and-resource-limits.md) | [Next: section 18](18-integration-with-datalavista.md)
+[Back to project README](../../README.md)

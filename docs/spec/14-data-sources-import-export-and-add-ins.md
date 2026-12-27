@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 14: Data sources, import, export, and add-ins
 
-[Back to the specification index](../specification.md) | [Previous: section 13](13-data-profiling-and-analytical-safeguards.md) | [Next: section 15](15-public-api.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 13](13-data-profiling-and-analytical-safeguards.md) | [Next: section 15](15-public-api.md)
 
 ### Summary
 
-This page is section 14 of the Tallykeet technical specification. It covers how data gets in and out: built-in readers, JavaScript values as tables, add-ins, and remote databases.
+This page is section 14 of the Tallykeet technical specification. It covers how data gets in and out: built-in readers, JavaScript values as tables, add-ins, and remote databases. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -123,7 +125,7 @@ The shapes map to relations as follows.
 
 Values map to types as follows. A `Date` becomes a timestamp. A `BigInt` becomes a 64-bit or a decimal integer. `null` and `undefined` both become NULL, and a missing key can be told apart from a null on request. A nested object or array stays a nested value that path access and `UNNEST` can reach, as in section 14.4. A string that looks like a number or a date stays text unless the schema says otherwise, which keeps identifiers and leading zeros intact. A function or a symbol is skipped with a warning.
 
-Three table functions look inside a single value, in the spirit of SQLite's `json_each` and `json_tree`:
+Three table functions look inside a single value, modeled on SQLite's `json_each` and `json_tree`:
 
 - `OBJECT_ENTRIES(value)` returns one row per key with `key`, `value`, and `type`.
 - `OBJECT_TREE(value)` walks the whole value and returns `path`, `key`, `value`, `type`, `depth`, and `parent_path` for every node. It detects cycles and stops at a depth limit.
@@ -142,7 +144,7 @@ Safety and consistency rules:
 
 The native set for version 1.0 is CSV and other delimited text, JSON, JSON Lines, and XML. The request also asked which other open formats researchers keep their data in. The table lists candidates. None is committed, and each would be an importer add-in under section 14.8 unless it is small enough to join the native set.
 
-| Format | What it holds | Notes |
+| Format | Content | Notes |
 |---|---|---|
 | Tab-separated and fixed-delimiter text | Exports from instruments and survey tools | Already covered by the delimited-text reader |
 | JSON Lines | Logs and streamed exports | Native, in the JSON reader |
@@ -200,7 +202,7 @@ export function edfImporter() {
 }
 ```
 
-| Kind | What the add-in supplies | How a query or a host uses it |
+| Kind | Supplied by the add-in | Use by a query or a host |
 |---|---|---|
 | Importer | `open(input, options)`, which returns a schema and batches of columns | `read_edf('night1')` in SQL over a handle that the host registered, or `db.import(handle, { format: 'edf' })` |
 | Exporter | `write(result, options)`, which returns text, bytes, or a stream | `result.export('csv', options)`, or `COPY (query) TO sink (FORMAT csv)` where the sink is a handle that the host registered |
@@ -215,7 +217,7 @@ Rules for every add-in:
 - An add-in receives a narrow registry object. It cannot reach the catalog of another session, other add-ins, or the engine's internals.
 - An importer or a connector returns typed column batches and a schema. It may also return column descriptions, units, allowed values, keys, and sensitivity tags, which flow into the data dictionary of section 13.5.
 - Everything an add-in returns is checked: column counts, types, lengths, and limits. An add-in that throws produces a query error that names it.
-- The built-in readers and writers use the same interface. CSV, JSON, JSON Lines, and XML importers, and CSV, JSON, and JSON Lines exporters, are add-ins that happen to ship with the library. This keeps the interface honest, because the library's own code has to live with it.
+- The built-in readers and writers use the same interface. CSV, JSON, JSON Lines, and XML importers, and CSV, JSON, and JSON Lines exporters, are add-ins that happen to ship with the library. This keeps the interface usable, because the library's own code depends on it.
 - The library ships a conformance kit: a set of tests that any importer, exporter, or connector can run against itself, with a mock host. An agent or a person writing an add-in gets a pass or a fail without reading the engine's source.
 
 The CSV exporter has the two modes of section 16: a faithful one and a spreadsheet-safe one.
@@ -272,7 +274,7 @@ Rules for remote sources:
 - Limits on rows, bytes, and time apply to what a connector returns, and a query can be cancelled while it waits for the network.
 - `EXPLAIN` shows what was sent to each connector, what the connector declined, and how many rows and bytes came back.
 - A remote relation has no revision number unless the connector supplies a version token. Without one, a result is a snapshot taken when the query ran, a materialized view over it uses `REFRESH MANUAL`, and every result reports how old the snapshot is.
-- Lineage treats a remote table's columns as base sources that carry the connector's name. A pass-through query is opaque to lineage unless the connector returns lineage with the result.
+- Lineage treats a remote table's columns as base sources that are labeled with the connector's name. A pass-through query is opaque to lineage unless the connector returns lineage with the result.
 - The reproducibility manifest of section 13.4 records the connectors a result used and the text of each pass-through query, without parameter values unless the caller asks for them.
 - Data that leaves a hosted database and enters a browser tab is the host's responsibility. A deployment that handles participant data needs its own review of where that data may go, as section 16 says.
 
@@ -300,9 +302,15 @@ The library draws nothing. The decision of 2026-12-27 is to leave out the SVG ad
 
 The plot-ready functions are planned for Phase 7.
 
+### Conclusion
+
+This page described how data gets in and out: built-in readers, JavaScript values as tables, add-ins, and remote databases. The next page is [section 15, Public API](15-public-api.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 13, Data profiling and analytical safeguards](13-data-profiling-and-analytical-safeguards.md)
+- [Section 15, Public API](15-public-api.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 13](13-data-profiling-and-analytical-safeguards.md) | [Next: section 15](15-public-api.md)
+[Back to project README](../../README.md)

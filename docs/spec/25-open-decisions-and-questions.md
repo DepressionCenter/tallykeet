@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 25: Open decisions and questions
 
-[Back to the specification index](../specification.md) | [Previous: section 24](24-risks.md) | [Next: section 26](26-appendices-and-references.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 24](24-risks.md) | [Next: section 26](26-appendices-and-references.md)
 
 ### Summary
 
-This page is section 25 of the Tallykeet technical specification. It covers the decisions already made and the questions that are still open.
+This page is section 25 of the Tallykeet technical specification. It covers the decisions already made and the questions that are still open. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -26,7 +28,7 @@ These questions were open in draft 2, or were asked with draft 3, and are now cl
 | Is there a hard limit on download size? | No hard limit. The library must stay very lightweight. Section 20.3 keeps targets and turns the ceilings into review thresholds. |
 | Should time-series speed come before the DataLaVista migration? | Yes. Phase 3 precedes Phase 5. |
 | Which research statistics were planned? | The plan was to take them from a JavaScript statistics library whose name is not remembered. The rule is now that a researcher should not have to leave for R or Python for commonly used statistics. Section 11 applies that rule, and the engine implements the functions itself. |
-| Which organization hosts the project? | The Depression Center. The repository goes in the DepressionCenter organization on GitHub. DataLaVista's function code is specific to AlaSQL and is not carried over. |
+| Which organization hosts the project? | The Depression Center. The repository goes in the DepressionCenter organization on GitHub. DataLaVista's function code is specific to AlaSQL and is not reused. |
 | Are the three native rules acceptable? | Yes: fractional integer division, NULL with a diagnostic for division by zero, and NULLs last in both sort directions. |
 | Who builds it? | Coding agents. Sonnet and Codex write most of the code, Fable or Opus orchestrates, and Fable writes the first pull requests. Section 23.1. |
 | Must SQLite import work in a build without WebAssembly? | The question no longer applies. Excel and SQLite import are outside the library. Only CSV, JSON, and XML are native, other open formats may follow, and the library has no outside dependencies. Section 14.5. |
@@ -51,7 +53,7 @@ Each row gives the assumption this draft works under, so that work can start wit
 | 3 | Which open formats beyond CSV, JSON, and XML do researchers here keep data in? | EDF first, because of sleep studies, then SAS transport files. Both as add-ins. | Phase 8 |
 | 4 | Which statistics come first, and which domain pack? | Confidence intervals, effect sizes, t-tests, and the descriptive table by group. The continuous glucose pack first, because DataLaVista has prototypes for it. | Phase 4 |
 | 5 | May a saved report use SQL pass-through to a remote database? | No, unless the host grants it for that connector | Phase 8 |
-| 6 | Who may write functions, and may a report carry them? | Anyone may write SQL functions, and reports carry them. Only the host registers JavaScript. Lua comes later. | Phase 4 |
+| 6 | Who may write functions, and may a report include them? | Anyone may write SQL functions, and reports include them. Only the host registers JavaScript. Lua comes later. | Phase 4 |
 | 7 | Are `UPDATE` and `DELETE` needed on session tables? | No | Phase 8 |
 | 8 | JavaScript with JSDoc, or TypeScript? | JavaScript with JSDoc | Phase 0 |
 | 9 | In which order should the language bridges come after 1.0? | Lua, then R, then Python | After 1.0 |
@@ -63,9 +65,15 @@ Each row gives the assumption this draft works under, so that work can start wit
 | 15 | Which browser versions are the minimum? | The current versions of the four main browsers | Phase 1 |
 | 16 | Is the nine-tab data dictionary export still the goal for DataLaVista? | Not assumed. `DATA_DICTIONARY` returns one flat relation, and a host can shape it into either export. | Phase 5 |
 
+### Conclusion
+
+This page described the decisions already made and the questions that are still open. The next page is [section 26, Appendices and references](26-appendices-and-references.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 24, Risks](24-risks.md)
+- [Section 26, Appendices and references](26-appendices-and-references.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 24](24-risks.md) | [Next: section 26](26-appendices-and-references.md)
+[Back to project README](../../README.md)

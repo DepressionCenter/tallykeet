@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 23: Phased implementation plan
 
-[Back to the specification index](../specification.md) | [Previous: section 22](22-testing-and-conformance.md) | [Next: section 24](24-risks.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 22](22-testing-and-conformance.md) | [Next: section 24](24-risks.md)
 
 ### Summary
 
-This page is section 23 of the Tallykeet technical specification. It covers who builds the engine, in which phases, and how the work is divided.
+This page is section 23 of the Tallykeet technical specification. It covers who builds the engine, in which phases, and how the work is divided. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -21,7 +23,7 @@ This page is section 23 of the Tallykeet technical specification. It covers who 
 
 The decision of 2026-12-27 is that coding agents build the engine. Sonnet and Codex write most of the code, which keeps the cost down. Fable or Opus orchestrates. Fable writes the first pull requests, so that the cheaper models extend a sound foundation instead of inventing one.
 
-| Role | Who | Work |
+| Role | Person or model | Work |
 |---|---|---|
 | Maintainer | Gabriel Mongefranco, for at most 10 hours per week | Decides open questions, passes the gates listed below, merges the foundation, and releases |
 | Orchestrator | Fable or Opus | Keeps the plan and the decision records. Cuts each phase into work packages and writes a brief for each. Assigns packages. Reviews every pull request against this specification. Revises the plan when a request changes. |
@@ -49,9 +51,9 @@ The maintainer has at most 10 hours per week for this project, as stated on 2026
 
 The repository's `AGENTS.md` should describe these roles without naming a model, and a separate configuration file should map roles to models. Models change faster than rules, and the rules file then stays stable.
 
-Draft 2 sized the plan in engineer-weeks, for one person who writes or closely directs the code. Those numbers stay in the table below as relative sizes. They show which phases are large, and they are no longer a forecast of time or cost. With agents, three other quantities set the pace: the number of work packages and review rounds, the hours the maintainer needs for the gates, and the token budget. None of the three has been measured for this project.
+Draft 2 sized the plan in engineer-weeks, for one person who writes or closely directs the code. Those numbers stay in the table below as relative sizes. They show which phases are large, and they are no longer a forecast of time or cost. With agents, three other quantities limit the speed of the work: the number of work packages and review rounds, the hours the maintainer needs for the gates, and the token budget. None of the three has been measured for this project.
 
-The budget named on 2026-12-27 is a Claude Max 5x subscription. A subscription has a usage allowance per period instead of a price per token, so the allowance sets the pace of the Claude-side work, and the orchestrating model is the scarce resource. Three consequences follow. The orchestrator's turns go to briefs, design notes, and second reviews, and never to work a package author can do. Briefs stay small, as section 23.4 requires. Work that runs under a separate Codex subscription does not draw on the Claude allowance, which is a reason to give Codex a large share of the packages if its results hold up. The foundation and the first ten packages are measured for the share of the allowance they use, elapsed time, review rounds, and defects found after merging, and the plan is projected again from those numbers. Which models the subscription includes, and with what limits, should be checked against the current plan terms before Phase 0 starts. The maintainer's 10 hours per week are a second limit, described above.
+The budget named on 2026-12-27 is a Claude Max 5x subscription. A subscription has a usage allowance per period instead of a price per token, so the allowance limits the speed of the Claude-side work, and the orchestrating model is the scarce resource. Three consequences follow. The orchestrator's turns go to briefs, design notes, and second reviews, and never to work a package author can do. Briefs stay small, as section 23.4 requires. Work that runs under a separate Codex subscription does not use the Claude allowance, which is a reason to give Codex a large share of the packages if its results hold up. The foundation and the first ten packages are measured for the share of the allowance they use, elapsed time, review rounds, and defects found after merging, and the plan is projected again from those numbers. Which models the subscription includes, and with what limits, should be checked against the current plan terms before Phase 0 starts. The maintainer's 10 hours per week are a second limit, described above.
 
 | Phase | Work | Depends on | Relative size | Work packages, estimated |
 |---|---|---|---|---|
@@ -123,7 +125,7 @@ Exit criteria:
 Work:
 
 - Hash joins of every type on composite keys, semi joins, anti joins, and set operations.
-- Scalar, `EXISTS`, `IN`, `ANY`, and `ALL` subqueries, with the rewrites and guards of section 7.6 and the cached fallback.
+- Scalar, `EXISTS`, `IN`, `ANY`, and `ALL` subqueries, with the rewrites and guards of section 7.6 and the cached alternative.
 - `WITH` and `WITH RECURSIVE`.
 - Window functions, frames, named windows, and `QUALIFY`.
 - `FILTER`, `DISTINCT` aggregates, `GROUPING SETS`, `ROLLUP`, `CUBE`, and ordered-set aggregates.
@@ -238,7 +240,7 @@ Exit criteria:
 
 - A report explains its participant count, complete pairs, excluded records, filled values, and coverage.
 - Acceptance examples S05 to S08 pass.
-- Every shipped test matches its R or SciPy fixtures. Each one carries the status of section 11.7, and a result that used an experimental function says so.
+- Every shipped test matches its R or SciPy fixtures. Each one has the status of section 11.7, and a result that used an experimental function says so.
 
 ### Phase 8. Sources, add-ins, worker, and Privatium
 
@@ -310,7 +312,7 @@ The second foundation pull request is a thin slice that works from end to end:
 
 The slice is done when the first benchmark query meets its target, the NULL and text probes that it covers pass, and a new scalar function can be added by copying the example and touching no other file.
 
-Three later pieces carry more design risk than the rest: the range join with the as-of join, the removal of correlated subqueries, and the window frame engine. For each of these the orchestrator writes a design note before any package is assigned, and Fable or Opus is the better choice of author for the core of each.
+Three later pieces have more design risk than the rest: the range join with the as-of join, the removal of correlated subqueries, and the window frame engine. For each of these the orchestrator writes a design note before any package is assigned, and Fable or Opus is the better choice of author for the core of each.
 
 ### 23.4 Work packages for coding agents
 
@@ -350,9 +352,15 @@ This list is adapted from the second draft. The foundation covers its original i
 | 7 | Prove that the planner removes the large intermediate join | A test shows equal results, bounded memory, and no participant-only cross product |
 | 8 | Write the period functions | The table of section 8.5 is reproduced for three reference dates, including a leap day |
 
+### Conclusion
+
+This page described who builds the engine, in which phases, and how the work is divided. The next page is [section 24, Risks](24-risks.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 22, Testing and conformance](22-testing-and-conformance.md)
+- [Section 24, Risks](24-risks.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 22](22-testing-and-conformance.md) | [Next: section 24](24-risks.md)
+[Back to project README](../../README.md)

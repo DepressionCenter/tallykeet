@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 15: Public API
 
-[Back to the specification index](../specification.md) | [Previous: section 14](14-data-sources-import-export-and-add-ins.md) | [Next: section 16](16-security-and-resource-limits.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 14](14-data-sources-import-export-and-add-ins.md) | [Next: section 16](16-security-and-resource-limits.md)
 
 ### Summary
 
-This page is section 15 of the Tallykeet technical specification. It covers the JavaScript interface that an application calls.
+This page is section 15 of the Tallykeet technical specification. It covers the JavaScript interface that an application calls. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -110,11 +112,17 @@ db.importCatalog(saved);
 
 Each result column has a position, a unique key, a display label, a type, nullability, an optional unit, and lineage. The schema is returned even for zero rows. Rows are objects when labels are unique and positional tuples when they are not. 64-bit integers and decimals are encoded without loss when a result is turned into JSON.
 
-For worker execution, `connectWorker()` returns an object with the same asynchronous interface, backed by an engine in a worker. Messages carry a protocol version, a session identifier, and a request identifier. A query produces a schema, numbered batches, and exactly one final message that says completed, cancelled, or failed. The caller grants credit for further batches, starting with two outstanding. Typed arrays are transferred, not copied. A stream that fails after delivering batches never reports success, and clients must mark what they received as incomplete. The host can end a worker that does not respond and open the session again.
+For worker execution, `connectWorker()` returns an object with the same asynchronous interface, backed by an engine in a worker. Messages include a protocol version, a session identifier, and a request identifier. A query produces a schema, numbered batches, and exactly one final message that says completed, cancelled, or failed. The caller grants credit for further batches, starting with two outstanding. Typed arrays are transferred, not copied. A stream that fails after delivering batches never reports success, and clients must mark what they received as incomplete. The host can end a worker that does not respond and open the session again.
+
+### Conclusion
+
+This page described the JavaScript interface that an application calls. The next page is [section 16, Security and resource limits](16-security-and-resource-limits.md).
 
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 14, Data sources, import, export, and add-ins](14-data-sources-import-export-and-add-ins.md)
+- [Section 16, Security and resource limits](16-security-and-resource-limits.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 14](14-data-sources-import-export-and-add-ins.md) | [Next: section 16](16-security-and-resource-limits.md)
+[Back to project README](../../README.md)

@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 12: Time-series support
 
-[Back to the specification index](../specification.md) | [Previous: section 11](11-statistics-and-mathematics-library.md) | [Next: section 13](13-data-profiling-and-analytical-safeguards.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 11](11-statistics-and-mathematics-library.md) | [Next: section 13](13-data-profiling-and-analytical-safeguards.md)
 
 ### Summary
 
-This page is section 12 of the Tallykeet technical specification. It covers the features for data recorded over time, such as gap filling, time-range joins, and detecting the sampling period.
+This page is section 12 of the Tallykeet technical specification. It covers the features for data recorded over time, such as gap filling, time-range joins, and detecting the sampling period. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -105,7 +107,7 @@ A mean of samples and a mean over time differ whenever sampling is irregular. Th
 - Each takes a support model, which is either step or linear, a maximum gap that it will not bridge, an edge policy, and a minimum coverage.
 - For a requested interval, the function intersects the observed segments with the interval. It never bridges a gap longer than the maximum and never extrapolates past the data unless asked. For the linear model it integrates each clipped trapezoid, and it splits segments where they cross a threshold.
 - The mean is taken over the covered duration only.
-- Each result carries `covered_duration`, `requested_duration`, `coverage_fraction`, `observed_count`, `imputed_count`, and `excluded_gap_duration`.
+- Each result includes `covered_duration`, `requested_duration`, `coverage_fraction`, `observed_count`, `imputed_count`, and `excluded_gap_duration`.
 - Zero coverage gives NULL. Coverage below the stated minimum gives NULL and a quality status.
 - A duplicate timestamp needs a stated tie rule before interpolation.
 
@@ -186,9 +188,15 @@ A quick check on synthetic series recovered 300, 60, and 30 seconds from series 
 
 `TS_CADENCE` in section 13.2 returns the full histogram of intervals, which is the raw material for this decision. `CADENCE` is the one-value aggregate, and `DETECT_CADENCE` is the report.
 
+### Conclusion
+
+This page described the features for data recorded over time, such as gap filling, time-range joins, and detecting the sampling period. The next page is [section 13, Data profiling and analytical safeguards](13-data-profiling-and-analytical-safeguards.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 11, Statistics and mathematics library](11-statistics-and-mathematics-library.md)
+- [Section 13, Data profiling and analytical safeguards](13-data-profiling-and-analytical-safeguards.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 11](11-statistics-and-mathematics-library.md) | [Next: section 13](13-data-profiling-and-analytical-safeguards.md)
+[Back to project README](../../README.md)

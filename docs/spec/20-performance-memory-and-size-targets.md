@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 20: Performance, memory, and size targets
 
-[Back to the specification index](../specification.md) | [Previous: section 19](19-integration-with-privatium.md) | [Next: section 21](21-packaging-license-and-governance.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 19](19-integration-with-privatium.md) | [Next: section 21](21-packaging-license-and-governance.md)
 
 ### Summary
 
-This page is section 20 of the Tallykeet technical specification. It covers the targets for speed, memory, and download size.
+This page is section 20 of the Tallykeet technical specification. It covers the targets for speed, memory, and download size. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -35,7 +37,7 @@ The last column is Minnow 1.0.0-beta.3 for every query.
 
 Further targets, from the second draft:
 
-| Check | Target | How it is measured |
+| Check | Target | Measurement |
 |---|---|---|
 | Dashboard grouping | A warm median of at most 50 ms on 100,000 rows | The filter value changes between runs, every total is checked, and result caches are off |
 | Event windows | A warm median of at most 1 s for 2,592,000 ordered readings and 5,400 events, written as the natural query of section 7.8. At most 3 s to build the sorted structure after import. | All 5,400 sums and counts are checked. No manual key. |
@@ -78,9 +80,15 @@ For comparison, AlaSQL is 121.8 KB gzipped, Squirreling 53.6 KB, and Minnow 0.20
 
 A production build from a warm cache should take under ten seconds, with no compiler needed by consumers.
 
+### Conclusion
+
+This page described the targets for speed, memory, and download size. The next page is [section 21, Packaging, license, and governance](21-packaging-license-and-governance.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 19, Integration with Privatium](19-integration-with-privatium.md)
+- [Section 21, Packaging, license, and governance](21-packaging-license-and-governance.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 19](19-integration-with-privatium.md) | [Next: section 21](21-packaging-license-and-governance.md)
+[Back to project README](../../README.md)

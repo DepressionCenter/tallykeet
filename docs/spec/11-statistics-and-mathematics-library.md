@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 11: Statistics and mathematics library
 
-[Back to the specification index](../specification.md) | [Previous: section 10](10-user-defined-functions.md) | [Next: section 12](12-time-series-support.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 10](10-user-defined-functions.md) | [Next: section 12](12-time-series-support.md)
 
 ### Summary
 
-This page is section 11 of the Tallykeet technical specification. It covers the statistics and mathematics functions and how each one is reviewed.
+This page is section 11 of the Tallykeet technical specification. It covers the statistics and mathematics functions and how each one is reviewed. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -103,7 +105,7 @@ Mathematics fits SQL in three shapes: a scalar function of one row, an aggregate
 | Small matrices | `MAT_MUL`, `TRANSPOSE`, `DETERMINANT`, `INVERSE`, `SOLVE(a, b)`, `LEAST_SQUARES(a, b)`, and the aggregates `CORR_MATRIX` and `COVAR_MATRIX` | A matrix is an array of equal-length arrays. Sizes are limited to small dense matrices. Multiple regression needs the least-squares solver anyway, so exposing it costs little. A singular or badly conditioned matrix is an error with the condition estimate. | 7 |
 | Periodic signals | `PERIODOGRAM(time, y)`, `COSINOR(time, y, period)` | Table functions over an evenly sampled or resampled series. `COSINOR` fits a cosine with a known period by least squares and returns the mesor, the amplitude, the acrophase, and their intervals. It is a common method for circadian rhythm data from wearables. | 7 |
 
-Three rules keep these functions honest. A function over an ordered series requires an explicit order or a declared time series, and it never assumes equal spacing unless the cadence has been verified, as section 12.9 describes. A derivative or an integral across a gap longer than a stated maximum is NULL for that step, with a diagnostic, and never a straight line through missing hours. Every function has a method sheet and fixtures from R or SciPy, as the statistics do.
+Three rules keep the results of these functions correct. A function over an ordered series requires an explicit order or a declared time series, and it never assumes equal spacing unless the cadence has been verified, as section 12.9 describes. A derivative or an integral across a gap longer than a stated maximum is NULL for that step, with a diagnostic, and never a straight line through missing hours. Every function has a method sheet and fixtures from R or SciPy, as the statistics do.
 
 Root finding and optimization over a SQL expression, such as finding the x where f(x) is zero, could be written as table functions that take a SQL function as an argument. They fit SQL poorly, and nobody has asked for them. They are left out, and section 17 covers that work through R and Python.
 
@@ -111,9 +113,9 @@ Root finding and optimization over a SQL expression, such as finding the x where
 
 The decision of 2026-12-27 is to assume that a statistician will help, at least part of the time, and to label statistical functions as investigational until that review has happened. A statistician in the Data and Design Core is to be asked and has not yet confirmed.
 
-Every function carries one of two statuses.
+Every function has one of two statuses.
 
-| Status | Meaning | How a function gets it |
+| Status | Meaning | Requirement for the status |
 |---|---|---|
 | `experimental` | The function passes its fixtures, and no statistician has reviewed its method sheet. The documentation calls it investigational and says that it has not been validated for research conclusions or clinical decisions. | The default for everything in sections 11.2 and 11.3, for the curve fits, matrix functions, and periodic-signal functions of section 11.6, for the time-weighted metrics of section 12.7, and for every domain pack of section 12.8 |
 | `reviewed` | The function passes its fixtures from R or SciPy, and a statistician has read and signed its method sheet | A recorded sign-off in the repository, with the reviewer, the date, and the version of the method sheet |
@@ -124,7 +126,7 @@ The label has to reach the person who reads a number, so it appears in five plac
 
 - The function reference marks each experimental function at the top of its entry.
 - `SHOW FUNCTIONS` has a status column.
-- A result that used an experimental function carries a diagnostic that names the function, as section 7.13 describes for other diagnostics. A host can show it next to a chart or a table.
+- A result that used an experimental function has a diagnostic that names the function, as section 7.13 describes for other diagnostics. A host can show it next to a chart or a table.
 - The reproducibility manifest of section 13.4 lists each statistical function with its status and the version of its method sheet.
 - A session setting, `allow_experimental`, can be turned off by a host that wants only reviewed functions. A query that needs an experimental function then fails when it is bound, with a message that names the function.
 
@@ -132,9 +134,15 @@ A function moves to `reviewed` one at a time. A change to its method or its defa
 
 Whatever its status, the engine does not judge whether a method suits a study, and it makes no claim about clinical meaning or causation.
 
+### Conclusion
+
+This page described the statistics and mathematics functions and how each one is reviewed. The next page is [section 12, Time-series support](12-time-series-support.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 10, User-defined functions](10-user-defined-functions.md)
+- [Section 12, Time-series support](12-time-series-support.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 10](10-user-defined-functions.md) | [Next: section 12](12-time-series-support.md)
+[Back to project README](../../README.md)

@@ -26,13 +26,13 @@ The project's slogan is "Small footprint. Powerful SQL analytics. All in one bro
 - Prepared for: Gabriel Mongefranco
 - Name: Tallykeet. The project, repository, and package name is `tallykeet`, all lowercase. The slogan is the line under the title. This document calls the project Tallykeet or "the engine".
 - License: Apache-2.0 for the code. This was decided on 2026-12-27. This page, like the rest of the documentation, is under the GNU Free Documentation License, version 1.3 or later.
-- Names: DataLaVista(TM) and Privatium(TM) carry trademark symbols in their own repositories. This document writes both names plainly from here on.
+- Names: DataLaVista(TM) and Privatium(TM) have trademark symbols in their own repositories. This document writes both names plainly from here on.
 
 ### Contents
 
 Each numbered section is a page of its own under `docs/spec`. Read the pages that a task needs. The whole specification is about 360 KB, which is too much to load at once.
 
-| Section | Page | What it covers |
+| Section | Page | Content |
 |---|---|---|
 | 1 | [Purpose and scope](spec/01-purpose-and-scope.md) | What Tallykeet is for, who will use it first, and what it leaves out |
 | 2 | [Summary of the conversation](spec/02-summary-of-the-conversation.md) | The requests, answers, and corrections that shaped the design, in the order they were made |
@@ -87,7 +87,7 @@ Sizes use KB for 1,024 bytes. "Gzipped" means gzip at level 9 of a minified brow
 | Time series | Tables can be declared as time series. Time-range joins need no manual keys. The engine can detect the sampling period. Gap filling, coverage, and a missing-data profiler are part of the plan. |
 | Other languages | R, Python, and Lua are not in version 1.0. Section 17 lists the hooks that the architecture reserves for them. |
 | First delivery | AlaSQL replaced in DataLaVista at the end of Phase 5. Time-series speed comes first, in Phase 3. |
-| Who builds it | Coding agents. Sonnet and Codex write most of the code, Fable or Opus orchestrates, and Fable writes the foundation. The plan has ten phases and roughly 170 to 220 work packages. Section 23. |
+| Builders | Coding agents. Sonnet and Codex write most of the code, Fable or Opus orchestrates, and Fable writes the foundation. The plan has ten phases and roughly 170 to 220 work packages. Section 23. |
 | Size | No hard limit, and very lightweight as a rule. The target is 360 KB gzipped for every module together, with a review threshold of 530 KB. The core alone has a target of 150 KB. |
 | Formats | CSV, JSON, and XML are read natively, with no outside library. Excel and SQLite files are read by the host or by an add-in. Any JavaScript value can be queried as a table. |
 | Dates | Period functions such as `IN_PERIOD(d, 'this fiscal year')` for calendar, fiscal, and academic years, and a built-in date dimension. |

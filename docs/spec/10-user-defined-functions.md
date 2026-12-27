@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 10: User-defined functions
 
-[Back to the specification index](../specification.md) | [Previous: section 9](09-dialects-and-compatibility.md) | [Next: section 11](11-statistics-and-mathematics-library.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 9](09-dialects-and-compatibility.md) | [Next: section 11](11-statistics-and-mathematics-library.md)
 
 ### Summary
 
-This page is section 10 of the Tallykeet technical specification. It covers how people add their own functions in SQL or JavaScript.
+This page is section 10 of the Tallykeet technical specification. It covers how people add their own functions in SQL or JavaScript. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -21,7 +23,7 @@ AlaSQL's aggregate interface is one function called with a value, an accumulator
 
 ### 10.1 Functions defined in SQL
 
-Anyone who can write a query can define a function in SQL. A SQL function contains no code other than SQL, so a report can carry it safely.
+Anyone who can write a query can define a function in SQL. A SQL function contains no code other than SQL, so a report can include it safely.
 
 ```sql
 -- Scalar function. The body is one expression.
@@ -142,16 +144,22 @@ GROUP BY site;
 - A function declares whether it is deterministic. A function that is not is never folded into a constant, never cached, and never allowed in a materialized view.
 - A scalar function cannot run queries or change the catalog.
 - A user function cannot replace a built-in function unless the host asks for that explicitly. AlaSQL allows it, and DataLaVista replaces `MIN` and `MAX` today only because AlaSQL's own versions are wrong.
-- A session can carry an allow-list of functions and sources. A host uses it for reports written by other people.
+- A session can have an allow-list of functions and sources. A host uses it for reports written by other people.
 - JavaScript cannot be interrupted from inside the thread that runs it. A host that registers functions of unknown cost should run the engine in a worker, where a stuck query can be stopped by ending the worker.
 
 ### 10.6 Saving and sharing functions
 
-SQL functions are part of the catalog and are exported with it as text. A report can therefore carry its own SQL functions, and opening the report runs no code. JavaScript functions belong to the host application and are never stored in a report. Section 17.3 describes sandboxed Lua as a possible later way for report authors to write procedural functions.
+SQL functions are part of the catalog and are exported with it as text. A report can therefore include its own SQL functions, and opening the report runs no code. JavaScript functions belong to the host application and are never stored in a report. Section 17.3 describes sandboxed Lua as a possible later way for report authors to write procedural functions.
+
+### Conclusion
+
+This page described how people add their own functions in SQL or JavaScript. The next page is [section 11, Statistics and mathematics library](11-statistics-and-mathematics-library.md).
 
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 9, Dialects and compatibility](09-dialects-and-compatibility.md)
+- [Section 11, Statistics and mathematics library](11-statistics-and-mathematics-library.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 9](09-dialects-and-compatibility.md) | [Next: section 11](11-statistics-and-mathematics-library.md)
+[Back to project README](../../README.md)

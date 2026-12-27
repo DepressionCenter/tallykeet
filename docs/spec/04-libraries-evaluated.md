@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 4: Libraries evaluated
 
-[Back to the specification index](../specification.md) | [Previous: section 3](03-evidence-gathered.md) | [Next: section 5](05-build-or-adopt-decision.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 3](03-evidence-gathered.md) | [Next: section 5](05-build-or-adopt-decision.md)
 
 ### Summary
 
-This page is section 4 of the Tallykeet technical specification. It covers the libraries that were looked at, how well each handles SQL, and why none was adopted.
+This page is section 4 of the Tallykeet technical specification. It covers the libraries that were looked at, how well each handles SQL, and why none was adopted. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -43,7 +45,7 @@ This section is measured and sourced. "Tested" means the library ran in the prob
 
 These libraries do not execute analytical SQL in three dialects, so none could be the engine. They were read, and the second draft bundled and tried the first two.
 
-| Library | Version | License | What it does | Use for this project |
+| Library | Version | License | Function | Use for this project |
 |---|---|---|---|---|
 | sqlglot-ts | 0.1.5 | MIT | Parses and generates SQL in several dialects | Section 3.7 lists the answers its translations would change. A possible development tool for comparing parse trees. Its design of one syntax tree with per-dialect rules is the model for section 9. |
 | sqlingo | 0.16.1 | MIT | Parses, translates, and optimizes several dialects, with an experimental executor | The same caution. A reference for source positions and dialect-specific parsing. |
@@ -56,7 +58,7 @@ These libraries do not execute analytical SQL in three dialects, so none could b
 
 Section 17 uses these. Sizes are the unpacked npm package sizes unless stated.
 
-| Runtime | Version | License | What it is | Constraint that matters |
+| Runtime | Version | License | Description | Constraint that matters |
 |---|---|---|---|---|
 | webR | 0.6.1 on npm, 0.6.0 in ShareR | stated in the package's own license file, not checked here | R compiled to WebAssembly, run in a web worker | 49.5 MB unpacked. Needs WebAssembly. R cannot be interrupted on the `PostMessage` channel. |
 | Pyodide | 314.0.8 | MPL-2.0 | CPython compiled to WebAssembly, with pandas and SciPy available as packages | 13.9 MB unpacked before any package. Needs WebAssembly. |
@@ -122,9 +124,15 @@ Reuse means reimplementing an idea from published behavior. Section 21.2 has the
 | R and SciPy | Named quantile definitions, `p.adjust`, and reference implementations of tests | Method definitions and test fixtures in section 11 |
 | ShareR | A run manifest with engine and package versions | Reproducibility manifest in section 13.4 |
 
+### Conclusion
+
+This page described the libraries that were looked at, how well each handles SQL, and why none was adopted. The next page is [section 5, Build-or-adopt decision](05-build-or-adopt-decision.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 3, Evidence gathered](03-evidence-gathered.md)
+- [Section 5, Build-or-adopt decision](05-build-or-adopt-decision.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 3](03-evidence-gathered.md) | [Next: section 5](05-build-or-adopt-decision.md)
+[Back to project README](../../README.md)

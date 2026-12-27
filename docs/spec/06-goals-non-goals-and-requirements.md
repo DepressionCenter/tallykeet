@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 6: Goals, non-goals, and requirements
 
-[Back to the specification index](../specification.md) | [Previous: section 5](05-build-or-adopt-decision.md) | [Next: section 7](07-architecture.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 5](05-build-or-adopt-decision.md) | [Next: section 7](07-architecture.md)
 
 ### Summary
 
-This page is section 6 of the Tallykeet technical specification. It covers the goals, the things the project will not do, and the numbered requirements.
+This page is section 6 of the Tallykeet technical specification. It covers the goals, the things the project will not do, and the numbered requirements. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -57,7 +59,7 @@ Everything from this section to section 25 is proposed unless a sentence says ot
 
 This table comes from the second draft.
 
-| User | Task | What success looks like |
+| User | Task | Success criterion |
 |---|---|---|
 | Dashboard author | Combine a spreadsheet, a SharePoint list, and a JSON export | Previews a query, filters widgets, sees how many rows each join matched, and exports results, with no server involved |
 | Research analyst | Align irregular wearable samples with events and compute statistics per participant | Gets sample counts, coverage, and gap reports next to the estimates, and can reopen the report with the same settings |
@@ -160,9 +162,15 @@ Added in draft 3:
 | R-50 | Plot-ready data functions, as in section 14.10 | 7 |
 | R-51 | No module uses the document object model, so the library runs in web workers, Node.js, and Deno as well as in pages. The library draws nothing. Section 16.1. | 1 |
 
+### Conclusion
+
+This page described the goals, the things the project will not do, and the numbered requirements. The next page is [section 7, Architecture](07-architecture.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 5, Build-or-adopt decision](05-build-or-adopt-decision.md)
+- [Section 7, Architecture](07-architecture.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 5](05-build-or-adopt-decision.md) | [Next: section 7](07-architecture.md)
+[Back to project README](../../README.md)

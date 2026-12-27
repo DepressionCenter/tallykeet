@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 8: SQL language scope
 
-[Back to the specification index](../specification.md) | [Previous: section 7](07-architecture.md) | [Next: section 9](09-dialects-and-compatibility.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 7](07-architecture.md) | [Next: section 9](09-dialects-and-compatibility.md)
 
 ### Summary
 
-This page is section 8 of the Tallykeet technical specification. It covers the SQL statements the engine accepts, including saved queries, period functions, and the date dimension.
+This page is section 8 of the Tallykeet technical specification. It covers the SQL statements the engine accepts, including saved queries, period functions, and the date dimension. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -142,7 +144,7 @@ The two objects differ as follows.
 
 | Point | View | Saved query |
 |---|---|---|
-| When names are resolved | When the view is created. Creation fails if a table or column is missing. | Each time the query is used. Creation succeeds even when its tables do not exist yet. |
+| Name resolution | When the view is created. Creation fails if a table or column is missing. | Each time the query is used. Creation succeeds even when its tables do not exist yet. |
 | `SELECT *` | The column list is fixed when the view is created, as in PostgreSQL. | Expanded at each use, so a new column in the table appears in the query. |
 | Dropping or changing a table that it reads | `DROP TABLE`, `DROP COLUMN`, and a column rename are refused while a view depends on the object, unless the statement says `CASCADE`. | Always allowed. The query is marked broken, with the reason, and it works again as soon as the missing object returns. |
 | A source replaced by the host | Cannot be refused, because the host owns the data. The next use fails with an error that names the missing column. | The same error, and the same recovery. |
@@ -307,9 +309,15 @@ Two related helpers are proposed:
 - `TIME_DIM(step)` returns one row per step of the day, such as every five minutes, with `time_of_day`, `hour`, `minute`, `minute_of_day`, and a `day_part` label whose boundaries are a setting. It serves for profiles across days, such as an ambulatory glucose profile.
 - `STUDY_DAY(date, reference_date [, convention])` gives the day number relative to an anchor such as enrollment. The `cdisc` convention has no day zero: the reference date is day 1 and the day before it is day -1. The `zero_based` convention counts the reference date as day 0. `STUDY_WEEK` follows the same rule.
 
+### Conclusion
+
+This page described the SQL statements the engine accepts, including saved queries, period functions, and the date dimension. The next page is [section 9, Dialects and compatibility](09-dialects-and-compatibility.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 7, Architecture](07-architecture.md)
+- [Section 9, Dialects and compatibility](09-dialects-and-compatibility.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 7](07-architecture.md) | [Next: section 9](09-dialects-and-compatibility.md)
+[Back to project README](../../README.md)

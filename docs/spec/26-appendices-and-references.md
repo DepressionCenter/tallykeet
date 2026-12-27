@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 26: Appendices and references
 
-[Back to the specification index](../specification.md) | [Previous: section 25](25-open-decisions-and-questions.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 25](25-open-decisions-and-questions.md)
 
 ### Summary
 
-This page is section 26 of the Tallykeet technical specification. It covers the appendices with detailed test results and acceptance examples, and the list of references.
+This page is section 26 of the Tallykeet technical specification. It covers the appendices with detailed test results and acceptance examples, and the list of references. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -615,9 +617,14 @@ References listed in the second draft and not opened here:
 - Andrew Connell, SharePoint Online's Support for Content Security Policy: https://www.andrewconnell.com/articles/sharepoint-online-content-security-policy-rollout-suggestions/
 - MDN, the worker-src directive: https://developer.mozilla.org/docs/Web/HTTP/Headers/Content-Security-Policy/worker-src
 
+### Conclusion
+
+This page described the appendices with detailed test results and acceptance examples, and the list of references. This is the last page. The [specification index](../specification.md) lists the others.
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 25, Open decisions and questions](25-open-decisions-and-questions.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 25](25-open-decisions-and-questions.md)
+[Back to project README](../../README.md)

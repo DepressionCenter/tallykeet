@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 7: Architecture
 
-[Back to the specification index](../specification.md) | [Previous: section 6](06-goals-non-goals-and-requirements.md) | [Next: section 8](08-sql-language-scope.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 6](06-goals-non-goals-and-requirements.md) | [Next: section 8](08-sql-language-scope.md)
 
 ### Summary
 
-This page is section 7 of the Tallykeet technical specification. It covers how the engine is built inside: types, storage, planning, execution, and diagnostics.
+This page is section 7 of the Tallykeet technical specification. It covers how the engine is built inside: types, storage, planning, execution, and diagnostics. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -39,7 +41,7 @@ Each stage has a defined output and a typical failure that its tests must catch.
 | Binder | Resolved columns, scopes, functions, output types, parameter slots, collations, and correlation references | An inner alias hides an outer column, or a scalar expression yields two columns |
 | Normalizer | Typed relational operators with explicit casts and NULL behavior | `TRY_CAST` is treated as `CAST`, or a vendor's rule for a single-row aggregate is erased |
 | Optimizer | Candidate plans with estimated rows and bytes, and a record of each rewrite applied | A reordered left join changes which rows survive |
-| Physical planner | The algorithm, the build side, the batch size, the memory reservation, and the fallback | An unbounded hash table is chosen for a skewed key |
+| Physical planner | The algorithm, the build side, the batch size, the memory reservation, and the alternative | An unbounded hash table is chosen for a skewed key |
 | Executor | Batches, warnings, counters, the output schema, and a final status | A late conversion error returns the first batches as if they were complete |
 
 The catalog holds tables, views, materialized views, and functions. A table is any object that implements the source interface in section 14.
@@ -122,7 +124,7 @@ The catalog is per session and lives in memory.
 - Sorted orders, hash tables on join keys, prefix sums, and column statistics are cached structures. Each one is tied to the table revision it was built from and is dropped when that revision goes away or when memory is needed. `CREATE INDEX` is accepted as a request to build and keep one. A dashboard that runs twenty queries over one table therefore sorts it once.
 - A saved query stores its text, its parameters, and the profile it was written under. It is bound each time it is used, and its state is valid, broken, or not yet checked. Section 8.4 describes it.
 - Relations live in schemas. The default schema holds what people see. A host can put internal tables in a schema of its own, such as `raw`, or mark a relation as hidden, and listings leave hidden relations out unless asked.
-- Every relation and column can carry a comment and a set of properties. Section 13.5 describes how they follow the lineage.
+- Every relation and column can have a comment and a set of properties. Section 13.5 describes how they follow the lineage.
 - A table can be declared with a schema and no data, and filled later. A lazy source is a table whose rows are loaded by a function of the host on first use, in an asynchronous query.
 - A connector add-in appears as a schema of its own, whose relations are remote. Section 14.9 describes it.
 
@@ -195,7 +197,7 @@ When a query asks only for counts, sums, and averages over the matched rows, the
 2. Two prefix arrays are stored next to the sorted times, one for the count of valid values and one for their sum, each with a leading zero.
 3. For each event, binary search finds the first position at or after the start and the first position at or after the end. The matched count is the distance between the positions. The valid count and the sum are differences of the prefix arrays.
 4. `SUM` and `AVG` are NULL when the valid count is 0. An interval with its end before its start, or with a NULL bound, matches nothing and keeps its outer row.
-5. `DISTINCT`, extra filters, minimum and maximum, variances, and percentiles need richer structures or fall back to the range join.
+5. `DISTINCT`, extra filters, minimum and maximum, variances, and percentiles need richer structures or use the range join instead.
 
 For sorted input the cost is one pass to build and one binary search per event. A query that asks for every matching pair still has to produce those pairs.
 
@@ -237,17 +239,23 @@ Every error has a stable code, a category, a position in the SQL text, the activ
 - A function name that does not exist in the active profile is an error that lists close matches, including names from other profiles.
 - A type mismatch is an error unless the active profile defines an implicit cast.
 
-Diagnostics are separate from errors. A diagnostic has a code, a severity, the operator it concerns, a count, and an explanation. A query that succeeds can carry diagnostics, such as "this join matched 3.2 rows per left row on average" or "412 values were NULL and were left out of the mean". A host can promote any diagnostic to an error. Section 13.3 lists them.
+Diagnostics are separate from errors. A diagnostic has a code, a severity, the operator it concerns, a count, and an explanation. A query that succeeds can include diagnostics, such as "this join matched 3.2 rows per left row on average" or "412 values were NULL and were left out of the mean". A host can promote any diagnostic to an error. Section 13.3 lists them.
 
 ### 7.14 Lineage and explain
 
 The binder records, for each output column, the source columns it was computed from, the role each one played, and the kind of computation. `describe(sql)` returns this without running the query. Section 13.5 gives the full design, including the `LINEAGE` and `DATA_DICTIONARY` relations. DataLaVista's data dictionary needs this information and currently reconstructs it with regular expressions.
 
-`EXPLAIN` returns a plan as text and as a tree of nodes with stable names, so that an application can draw it. `EXPLAIN ANALYZE` runs the query and adds actual row counts, candidate comparisons, index builds and reuses, bytes held, peak memory, elapsed time, and the reason for any fallback. Estimated and observed numbers are labeled as such. Parameter values are left out unless the caller asks for them.
+`EXPLAIN` returns a plan as text and as a tree of nodes with stable names, so that an application can draw it. `EXPLAIN ANALYZE` runs the query and adds actual row counts, candidate comparisons, index builds and reuses, bytes held, peak memory, elapsed time, and the reason for any switch to an alternative. Estimated and observed numbers are labeled as such. Parameter values are left out unless the caller asks for them.
+
+### Conclusion
+
+This page described how the engine is built inside: types, storage, planning, execution, and diagnostics. The next page is [section 8, SQL language scope](08-sql-language-scope.md).
 
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 6, Goals, non-goals, and requirements](06-goals-non-goals-and-requirements.md)
+- [Section 8, SQL language scope](08-sql-language-scope.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 6](06-goals-non-goals-and-requirements.md) | [Next: section 8](08-sql-language-scope.md)
+[Back to project README](../../README.md)

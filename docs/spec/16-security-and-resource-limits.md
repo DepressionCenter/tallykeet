@@ -9,17 +9,19 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 16: Security and resource limits
 
-[Back to the specification index](../specification.md) | [Previous: section 15](15-public-api.md) | [Next: section 17](17-language-bridges-for-r-python-and-lua.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 15](15-public-api.md) | [Next: section 17](17-language-bridges-for-r-python-and-lua.md)
 
 ### Summary
 
-This page is section 16 of the Tallykeet technical specification. It covers the security rules, the resource limits, and the rules for content security policies and environments without a document.
+This page is section 16 of the Tallykeet technical specification. It covers the security rules, the resource limits, and the rules for content security policies and environments without a document. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 These are engineering requirements for the engine. A deployment that handles sensitive research data still needs its own institutional review.
 
-| Boundary | Control | How it is verified |
+| Boundary | Control | Verification |
 |---|---|---|
 | SQL and saved reports | Statements are parsed and bound before anything runs. One statement per call. No file or network access from SQL, no code loading, and no hidden change inside a subquery. | Untrusted report fixtures are loaded in edit and view modes. Rejection must happen before any source is read. |
 | JavaScript | No `eval`, no `Function` constructor, no inline scripts, no callbacks installed by SQL, no downloads, and no need for `SharedArrayBuffer`. Extensions are trusted host code. A worker gives responsiveness and cancellation. It does not protect against a hostile extension. | The core runs under a strict content security policy in a runtime that forbids generated code, with no network. A test scans the built files. |
@@ -78,9 +80,15 @@ Tests in the library's own pipeline:
 - The browser suite runs under a strict policy header with `script-src 'self'`, `worker-src 'self'`, no `'unsafe-eval'`, no `'unsafe-inline'`, and Trusted Types required. A second run uses a policy that copies the documented SharePoint directive.
 - The worker tests start the worker from a file and fail if a `blob:` address appears.
 
+### Conclusion
+
+This page described the security rules, the resource limits, and the rules for content security policies and environments without a document. The next page is [section 17, Language bridges for R, Python, and Lua](17-language-bridges-for-r-python-and-lua.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 15, Public API](15-public-api.md)
+- [Section 17, Language bridges for R, Python, and Lua](17-language-bridges-for-r-python-and-lua.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 15](15-public-api.md) | [Next: section 17](17-language-bridges-for-r-python-and-lua.md)
+[Back to project README](../../README.md)

@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 13: Data profiling and analytical safeguards
 
-[Back to the specification index](../specification.md) | [Previous: section 12](12-time-series-support.md) | [Next: section 14](14-data-sources-import-export-and-add-ins.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 12](12-time-series-support.md) | [Next: section 14](14-data-sources-import-export-and-add-ins.md)
 
 ### Summary
 
-This page is section 13 of the Tallykeet technical specification. It covers the tools for profiling data, reporting missing data, and tracing where each column came from.
+This page is section 13 of the Tallykeet technical specification. It covers the tools for profiling data, reporting missing data, and tracing where each column came from. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -81,11 +83,11 @@ Each diagnostic says whether its count is exact, estimated, or sampled. Diagnost
 
 ### 13.4 Reproducibility manifest
 
-On request a result carries a manifest: the versions of the engine and its modules, the profile and extension sets, the revision and schema of each source, the time zone and collation, the parameter types, the definition of each statistical method used, thresholds, diagnostics, row counts, and the plan version. SQL text, parameter values, and data are included only when the host's policy allows. A manifest with those parts removed documents the procedure and still needs the protected inputs to reproduce the numbers. ShareR's run manifest is the model.
+On request a result includes a manifest: the versions of the engine and its modules, the profile and extension sets, the revision and schema of each source, the time zone and collation, the parameter types, the definition of each statistical method used, thresholds, diagnostics, row counts, and the plan version. SQL text, parameter values, and data are included only when the host's policy allows. A manifest with those parts removed documents the procedure and still needs the protected inputs to reproduce the numbers. ShareR's run manifest is the model.
 
 ### 13.5 Column lineage and the data dictionary
 
-A dashboard or a research report needs to say where each number came from. DataLaVista answers that today by parsing SQL text with regular expressions, by walking AlaSQL's syntax tree where it can, and by keeping its own maps from views to raw tables. The function `_inferQueryColumnMeta` in `src/55-query.js` does this work, and it falls back to pattern matching on the `SELECT` list when the parser does not help. The engine already resolves every name when it binds a query, so it can report lineage exactly and without guessing.
+A dashboard or a research report needs to say where each number came from. DataLaVista answers that today by parsing SQL text with regular expressions, by walking AlaSQL's syntax tree where it can, and by keeping its own maps from views to raw tables. The function `_inferQueryColumnMeta` in `src/55-query.js` does this work, and it uses pattern matching on the `SELECT` list when the parser does not help. The engine already resolves every name when it binds a query, so it can report lineage exactly and without guessing.
 
 The binder records lineage for every output column of every relation: a query, a view, a saved query, a materialized view, a common table expression, and a subquery. Each record is an edge from a source column to an output column, with two labels.
 
@@ -107,7 +109,7 @@ Further rules:
 - A table function, a remote pass-through query, and a bridge to another language are opaque unless they declare their lineage. The record then names the function or connector as the source and says that the detail is unknown.
 - Lineage is computed when a statement is bound. It reads no data and costs nothing at run time.
 
-Sources and columns carry metadata, and the engine propagates it along the lineage.
+Sources and columns have metadata, and the engine propagates it along the lineage.
 
 - `COMMENT ON TABLE`, `COMMENT ON COLUMN`, `COMMENT ON VIEW`, and `COMMENT ON QUERY` store a description. PostgreSQL and Oracle both have `COMMENT ON` for tables and columns.
 - A host can attach properties to a relation or a column when it registers data: the source system, the internal name, the display name, a unit, a display format, a list of allowed values, a steward, and any key of its own.
@@ -138,15 +140,21 @@ SELECT * FROM DATA_DICTIONARY('daily_glucose', with_profile => TRUE);
 
 The downstream direction covers the objects in the catalog. Widgets and charts belong to the host, which can ask for the lineage of each widget's query and add its own objects on top.
 
-DataLaVista's data dictionary export is a CSV file with 22 columns, written by `_ddDownloadCSV` in `src/60-design.js`. The engine can supply 20 of them. It derives 15 from the catalog and the lineage: Data Dictionary Category, Data Dictionary Entry Type, Display Name, Internal Name, Data Source, Table/List, View, Alias (Query Column), Standardized Data Type, Aggregation, Description, Lookup Table, Lookup Field, Formula, and Lineage. It carries five more as properties that DataLaVista attaches when it loads a list: Internal Data Type, Default Value, Internal ID / GUID, Is Lookup Raw, and Is Auto ID. Used In Widgets and Link stay with DataLaVista.
+DataLaVista's data dictionary export is a CSV file with 22 columns, written by `_ddDownloadCSV` in `src/60-design.js`. The engine can supply 20 of them. It derives 15 from the catalog and the lineage: Data Dictionary Category, Data Dictionary Entry Type, Display Name, Internal Name, Data Source, Table/List, View, Alias (Query Column), Standardized Data Type, Aggregation, Description, Lookup Table, Lookup Field, Formula, and Lineage. It stores five more as properties that DataLaVista attaches when it loads a list: Internal Data Type, Default Value, Internal ID / GUID, Is Lookup Raw, and Is Auto ID. Used In Widgets and Link stay with DataLaVista.
 
 A normalized dictionary export with nine tabs was designed for Sitenalyzer and DataLaVista in earlier work: Export_Info, Sources, Assets, Fields, Value_Sets, Relationships, Dashboards, Visualizations, and Stewards. It is not in the DataLaVista repository at commit 9ee0d86. If it is still the goal, `DATA_DICTIONARY` and `LINEAGE` can fill Sources, Assets, Fields, and Relationships, and Value_Sets where the host supplied allowed values. Dashboards, Visualizations, and Stewards hold facts that only the host has.
 
 OpenLineage's column-level lineage also separates direct from indirect influence. That resemblance is stated from general knowledge and was not checked during this conversation. An export to an outside lineage format is a candidate for an exporter add-in, as in section 14.8.
 
+### Conclusion
+
+This page described the tools for profiling data, reporting missing data, and tracing where each column came from. The next page is [section 14, Data sources, import, export, and add-ins](14-data-sources-import-export-and-add-ins.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 12, Time-series support](12-time-series-support.md)
+- [Section 14, Data sources, import, export, and add-ins](14-data-sources-import-export-and-add-ins.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 12](12-time-series-support.md) | [Next: section 14](14-data-sources-import-export-and-add-ins.md)
+[Back to project README](../../README.md)

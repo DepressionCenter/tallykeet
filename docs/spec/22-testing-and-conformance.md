@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 22: Testing and conformance
 
-[Back to the specification index](../specification.md) | [Previous: section 21](21-packaging-license-and-governance.md) | [Next: section 23](23-phased-implementation-plan.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 21](21-packaging-license-and-governance.md) | [Next: section 23](23-phased-implementation-plan.md)
 
 ### Summary
 
-This page is section 22 of the Tallykeet technical specification. It covers how the engine is tested against reference databases and other evidence.
+This page is section 22 of the Tallykeet technical specification. It covers how the engine is tested against reference databases and other evidence. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -62,9 +64,15 @@ The probe suite in `sql-engine-probe.zip` is the seed. Its 59 queries, the secon
 - No test may be skipped without an issue number.
 - Each release publishes a table per profile: features supported, features not supported, and pass counts per corpus.
 
+### Conclusion
+
+This page described how the engine is tested against reference databases and other evidence. The next page is [section 23, Phased implementation plan](23-phased-implementation-plan.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 21, Packaging, license, and governance](21-packaging-license-and-governance.md)
+- [Section 23, Phased implementation plan](23-phased-implementation-plan.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 21](21-packaging-license-and-governance.md) | [Next: section 23](23-phased-implementation-plan.md)
+[Back to project README](../../README.md)

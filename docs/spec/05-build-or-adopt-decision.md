@@ -9,11 +9,13 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ## Specification section 5: Build-or-adopt decision
 
-[Back to the specification index](../specification.md) | [Previous: section 4](04-libraries-evaluated.md) | [Next: section 6](06-goals-non-goals-and-requirements.md)
+[Back to project README](../../README.md)
+
+[Specification index](../specification.md) | [Previous: section 4](04-libraries-evaluated.md) | [Next: section 6](06-goals-non-goals-and-requirements.md)
 
 ### Summary
 
-This page is section 5 of the Tallykeet technical specification. It covers the decision to build a new engine and the checks behind it.
+This page is section 5 of the Tallykeet technical specification. It covers the decision to build a new engine and the checks behind it. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
 **Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
@@ -65,9 +67,15 @@ Minnow stays in the test harness as a second reference for PostgreSQL-style answ
 - Confirm the load-time and memory figures on a low-memory mobile device.
 - Record the outcome in a decision record, with the date and the versions tested.
 
+### Conclusion
+
+This page described the decision to build a new engine and the checks behind it. The next page is [section 6, Goals, non-goals, and requirements](06-goals-non-goals-and-requirements.md).
+
 ### Additional resources
 
 - [Specification index](../specification.md)
 - [Documentation index](../README.md)
+- [Section 4, Libraries evaluated](04-libraries-evaluated.md)
+- [Section 6, Goals, non-goals, and requirements](06-goals-non-goals-and-requirements.md)
 
-[Back to the specification index](../specification.md) | [Previous: section 4](04-libraries-evaluated.md) | [Next: section 6](06-goals-non-goals-and-requirements.md)
+[Back to project README](../../README.md)
