@@ -2454,7 +2454,7 @@ Rules for every module:
 - No `eval`, no `new Function`, no string passed to a timer, and no WebAssembly.
 - No inline script and no script element created at run time. The library never adds a script to a page.
 - No use of the document object model. The library does not touch `document`, `window`, `DOMParser`, `XMLSerializer`, elements, the canvas, storage, or `navigator`. It never builds HTML or SVG. Drawing is the host's job, as section 14.10 says.
-- No worker started from a `blob:` or `data:` address. The worker is a real script file that the host serves from its own origin, and the host passes its address to `connectWorker()`.
+- No worker started from a `blob:` or `data:` address. The worker is a real script file that the host serves from its own origin, and the host passes its address to `connectWorker()`. The host may also pass a worker that it started itself. A page that enforces Trusted Types refuses a plain text address in the `Worker` constructor, and only the host can make the trusted address that such a page requires.
 - No network request by the library. A connector add-in makes its own requests, and the host's policy has to allow the address in `connect-src`.
 - The interfaces the library relies on are the ones that browsers, web workers, Node.js, and Deno share: typed arrays, `Intl`, `TextDecoder`, `AbortSignal`, and streams. Where the runtimes differ, as in how a worker is started, a small adapter per runtime hides the difference, and the same-thread path needs no adapter.
 
@@ -2467,11 +2467,11 @@ What was found about SharePoint Online on 2026-12-27, from Microsoft's documenta
 - Neither source mentions web workers, `worker-src`, `blob:` addresses, `style-src`, `connect-src`, or Trusted Types.
 - Adding `csp=report` to a page address switches that page to report-only mode, according to the independent article. Violations appear in the browser console and in the Microsoft Purview audit log.
 
-What follows for workers is a deduction and has not been tested in a tenant. When a policy has no `worker-src` directive, a browser checks a worker's address against `child-src`, then `script-src`, then `default-src`. Under the documented SharePoint policy that means `script-src`. A worker file stored in the same site, such as the Site Assets library where DataLaVista already keeps its script, has the site's own origin and matches `'self'`, so it should be allowed. A worker built from a `blob:` address should be refused, because `'self'` never matches `blob:` and the policy does not list it. This is the reason for the rule above.
+What follows for workers is a deduction and has not been tested in a tenant. When a policy has no `worker-src` directive, a browser checks a worker's address against `child-src`, then `script-src`, then `default-src`. Under the documented SharePoint policy that means `script-src`. A worker file stored in the same site, such as the Site Assets library where DataLaVista already keeps its script, has the site's own origin and matches `'self'`, so it should be allowed. A worker built from a `blob:` address should be refused, because `'self'` never matches `blob:` and the policy does not list it. This is the reason for the rule above. A test in Google Chrome 159 against a local stand-in site that sends the documented directive agreed with the deduction: a worker file and a module worker file started, a `blob:` worker was refused, and a request from the worker to the same origin succeeded. That test says how a browser treats the documented policy. It says nothing about what a real tenant sends.
 
 Two consequences are worth stating. SharePoint's policy does not forbid `eval`, which is why AlaSQL works there today, so the rule against generated code comes from Privatium's default policy of `script-src 'self'` and from good practice, and not from SharePoint. And the same-thread path stays required, because a tenant can differ from the documentation.
 
-These points cannot be settled from documentation and need a test in a real tenant in Phase 0:
+These points cannot be settled from documentation and need a test in a real tenant in Phase 0. A test page for the Modern Script Editor web part is in the repository under `tmp/sharepoint-csp-probe`, with its steps. It covers all six points:
 
 1. A worker started from a file in the Site Assets library, on a modern page with the policy enforced, from code loaded by the Modern Script Editor web part.
 2. The same with a module worker.
