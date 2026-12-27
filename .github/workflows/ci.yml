@@ -1,0 +1,83 @@
+# This file is part of Tallykeet
+# .github/workflows/ci.yml
+# Author(s): Gabriel Mongefranco.
+# Created: 2026-12-27
+# Last Modified: 2026-12-27
+# Summary: Runs every check of the package on each pull request and on each push to the main branch.
+# Notes: See README file for documentation and full license information.
+#
+# Copyright © 2026-2027 The Regents of the University of Michigan
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# The checks only read the repository. They need no other permission and no secret.
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless, so it is stopped.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks on Node.js ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 20 is the oldest version the package supports. The others are newer long-term support versions.
+        node: [20, 22, 24]
+    steps:
+      # Each action is pinned to the commit of a release, so that a moved tag cannot change what runs.
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      # Installs exactly the versions in package-lock.json and runs no install scripts.
+      - name: Install the development tools
+        run: npm ci --ignore-scripts
+
+      - name: Check types
+        run: npm run typecheck
+
+      - name: Run the tests
+        run: npm test
+
+      - name: Run the SQL probes
+        run: npm run probes
+
+      - name: Run the benchmark on two days of synthetic data
+        run: npm run benchmark
+
+      - name: Build and report sizes
+        run: npm run size
+
+      - name: Check the source and the built files for forbidden constructs
+        run: npm run check-forbidden
