@@ -11,10 +11,11 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 [Back to project README](../README.md)
 
-These guides help contributors write documentation and prepare project instructions for Tallykeet.
+These pages describe the planned design of Tallykeet and help contributors write documentation and prepare project instructions.
 
 ### Guides
 
+- [Technical specification and implementation plan](specification.md): the planned design of the engine, the evidence behind it, and the phased plan for building it. Nothing in it has been built yet.
 - [Documentation template](doc-template.md): starting structure for a knowledge base page.
 - [Skill authoring examples](skill-examples.md): optional recipes for common project types.
 
