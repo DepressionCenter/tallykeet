@@ -1282,7 +1282,7 @@ Analysts who come from data warehouses expect a date dimension: a table with one
    GROUP BY d.fiscal_year, d.month_name;
    ```
 
-   Every date matches exactly one row, so the planner replaces the join with computed columns. No table is built and no join runs. A timestamp is joined with `d.date = CAST(r.observed_at AS DATE)`, which uses the session time zone.
+   Every date that is not NULL matches exactly one row, so the planner replaces the join with computed columns. No table is built and no join runs. The rewrite has to keep the rows that the join would return. An inner join drops a row whose date is NULL, so the rewrite adds a `visit_date IS NOT NULL` filter unless the column is declared `NOT NULL`. A left join keeps such a row, and its dimension columns are NULL. A timestamp is joined with `d.date = CAST(r.observed_at AS DATE)`, which uses the session time zone.
 
 3. `DATE_DIM(start, stop)` as a table function returns the rows for a range. It serves for reports that need a row for every day, including days with no data, and for exporting a dimension table to another tool with `CREATE TABLE dim_date AS SELECT * FROM DATE_DIM(DATE '2020-01-01', DATE '2030-12-31')`.
 
@@ -1898,12 +1898,13 @@ The proposed method works per entity.
 1. Sort by time and take the differences between neighbors. A difference of zero is a duplicate and a negative one is out of order. Both are counted and left out.
 2. Snap each difference to the nearest common interval when it lies within the tolerance, which is 5 percent by default. The common intervals are 1, 5, 10, 15, and 30 seconds, 1, 5, 10, 15, and 30 minutes, 1 hour, and 1 day. Other differences keep their value, rounded to the precision of the data.
 3. Take the most frequent value as the candidate cadence.
-4. Compute the shares in the table above. The status is `regular` when nearly all intervals equal the cadence, and `regular_with_gaps` when the rest are whole multiples of it.
-5. The status is `mixed` when a second interval that is not a multiple of the candidate holds a large share, which is 20 percent by default. A device change or a change of recording mode produces this. The segments option then reports each stretch.
-6. The status is `irregular` when no interval holds a majority. Event data such as meals or doses has no cadence, and the function says so instead of guessing.
-7. The table-level row reports the cadence that most entities share, and how many entities differ from it.
+4. Look at where the longer intervals fall in time. An isolated gap is a single long interval, or a few, between stretches at the cadence. A change of rate is a sustained run of neighboring intervals that share another value. A run counts as sustained when it is at least 20 intervals long or covers at least 10 percent of the series, and both limits are settings. This check also applies when the other value is a whole multiple of the candidate. A series that moves from one-minute to five-minute sampling is a change of rate, and it must not be read as a one-minute series that lost four of every five samples.
+5. The status is `mixed` when step 4 finds a sustained run at another interval, or when a second interval that is not a multiple of the candidate holds a large share, which is 20 percent by default. A device change or a change of recording mode produces this. The segments option then reports each stretch with its own cadence, and coverage is computed per stretch.
+6. Otherwise, compute the shares in the table above. The status is `regular` when nearly all intervals equal the cadence, and `regular_with_gaps` when the rest are isolated whole multiples of it.
+7. The status is `irregular` when no interval holds a majority. Event data such as meals or doses has no cadence, and the function says so instead of guessing.
+8. The table-level row reports the cadence that most entities share, and how many entities differ from it.
 
-A quick check on synthetic series recovered 300, 60, and 30 seconds from series with jitter and one long gap each, and it flagged a series that switched from one-minute to five-minute sampling as mixed. The script is `verify-periods.mjs` in the probe archive. It is a sketch of the rule and not an implementation.
+A quick check on synthetic series recovered 300, 60, and 30 seconds from series with jitter and one long gap each, and it flagged a series that switched from one-minute to five-minute sampling as mixed. The script is `verify-periods.mjs` in the probe archive. It is a sketch of the rule and not an implementation, and it does not include the run check of step 4. Acceptance example C04 covers that case.
 
 `EVERY AUTO` stores the detected cadence with its status and evidence. A function that needs a cadence uses a stored value only when its status is `regular` or `regular_with_gaps`. In every other case it reports the result as unknown and names the reason, in line with the rule in section 13.2 that completeness without a cadence is unknown. Detection runs again when the table gets a new revision, and a change in the detected cadence raises a diagnostic.
 
@@ -2990,7 +2991,7 @@ Exit criteria:
 - The 5,400 event summaries of the second draft's fixture come out correct from the natural query within one second, with no manual key.
 - Optimized and generic plans agree on randomized small cases, including midnight boundaries, duplicate readings, NULL values, sparse clocks, overlapping intervals, and a false declaration of uniqueness.
 - `EXPLAIN` reports the candidate pairs, the matches, and the groups.
-- Acceptance examples P01 to P06 and C01 to C03 pass.
+- Acceptance examples P01 to P06 and C01 to C04 pass.
 - A developer preview is published.
 
 #### Phase 4. Functions, statistics, mathematics, and materialized views
@@ -3725,10 +3726,11 @@ The reference date is Sunday 2026-12-27 unless a row says otherwise. The fiscal 
 | P02 | `IN_PERIOD(ts, 'this year')` for the timestamps 2026-12-31 23:59:59 and 2027-01-01 00:00:00 | True and false | By hand |
 | P03 | `FISCAL_YEAR(DATE '2026-12-27')` with the label setting `end`, then `start` | 2027, then 2026 | By hand |
 | P04 | `IN_PERIOD(d, 'next blue moon')` | An error at bind time that lists the valid forms | |
-| P05 | A join to `DATE_DIM` on a date column | The same rows as the query written with `FISCAL_YEAR` and `MONTH_NAME`, and a plan with no join | |
+| P05 | An inner join and a left join to `DATE_DIM` on a date column that holds one NULL | A plan with no join in both cases. The inner join leaves the NULL row out, and `COUNT(*)` does not count it. The left join keeps it, with NULL dimension columns. | |
 | P06 | `STUDY_DAY` for the reference date, the day before, and the day after, under the `cdisc` convention | 1, -1, and 2 | By hand |
 | C01 | 2,000 samples every 300 seconds with 2 seconds of jitter and one gap of 40 minutes | A cadence of 5 minutes with the status `regular_with_gaps` | `verify-periods.mjs`, for the cadence |
 | C02 | 1,500 samples every minute followed by 1,500 samples every 5 minutes | The status `mixed`, and two segments | `verify-periods.mjs`, for the flag |
+| C04 | 1,600 samples every minute followed by 1,400 samples every 5 minutes | The status `mixed` and two segments, even though 5 minutes is a whole multiple of the more frequent interval. The status is not `regular_with_gaps`. | |
 | C03 | 40 events at uneven times | A NULL cadence with the status `irregular`, and completeness reported as unknown | |
 | Q01 | `CREATE QUERY q AS SELECT * FROM missing_table` | The statement succeeds. `SHOW QUERIES` reports `q` as broken and names the table. Using `q` raises an error that names both. | |
 | Q02 | A saved query over `t`, then `ALTER TABLE t DROP COLUMN b`, then the column added again | The `ALTER` succeeds. The query is broken, then valid again, with no statement in between. | |
