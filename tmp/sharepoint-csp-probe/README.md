@@ -15,7 +15,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This folder holds a small test page that shows what a SharePoint site lets a script do. It answers one question for the Tallykeet design: can the engine run its queries in a web worker on a SharePoint page? The page reads no list data, changes nothing, and sends nothing anywhere. This folder is temporary and can be deleted once the result is recorded.
 
-### What you need
+### Requirements
 
 - A SharePoint site where you may upload files to the Site Assets library and edit a page.
 - The Modern Script Editor web part on that site, the same one DataLaVista uses.
@@ -23,7 +23,7 @@ This folder holds a small test page that shows what a SharePoint site lets a scr
 
 ### Files in this folder
 
-| File | What it is for |
+| File | Purpose |
 |---|---|
 | `tallykeet-csp-probe.js` | The main script. It runs the checks and shows the results. |
 | `tallykeet-csp-probe-worker.js` | A worker that the main script starts from a file. |
@@ -43,9 +43,9 @@ This folder holds a small test page that shows what a SharePoint site lets a scr
 
 If your page is not in the `SitePages` library, or the scripts are in another folder, change the address in the second pasted line so that it points to `tallykeet-csp-probe.js`.
 
-### What each result means
+### Meaning of each result
 
-| Check | A good result | What it decides |
+| Check | Good result | Decision it informs |
 |---|---|---|
 | Start a worker from a script file in this site | passed | Tallykeet can run queries in a worker on SharePoint pages. |
 | Start a module worker from a script file in this site | passed | The worker file may be written as a module. If this fails and the first check passes, the worker ships as a classic script. |
@@ -56,17 +56,17 @@ If your page is not in the `SitePages` library, or the scripts are in another fo
 
 The policy check also records three readings from the page: whether code can be built from text, whether WebAssembly can be compiled, and whether Trusted Types are enforced. Tallykeet needs none of the three. They are recorded because they describe how strict the site is.
 
-### If something goes wrong
+### Troubleshooting
 
 - **Nothing appears on the page.** Open the browser's developer tools and read the console. A message that starts with "Tallykeet policy check" says what is missing. A message about a refused script means the address in the pasted line is wrong, or the site blocks the script.
 - **The page says the script folder was not found.** The script was loaded from another site. Upload the files to the same site as the page.
 - **The first result is "failed" and the policy result says the page only reports violations.** Then something other than the policy stopped the worker. The error text in the report says more.
 
-### Running it on a page that only reports
+### Pages that only report violations
 
 A tenant can be in report-only mode, where the policy blocks nothing. The policy result says which mode the page is in. Run the check on a page that enforces the policy before you rely on the worker results.
 
-### What was tested before this was committed
+### Tests run before this was committed
 
 The scripts were run in Google Chrome 159 against a local stand-in for a SharePoint site, under four policies: one copied from the directive that Microsoft documents, none at all, a strict one with Trusted Types, and one that forbids workers. The results matched what each policy should allow. The scripts have not been run in a real SharePoint tenant, in Edge, in Firefox, or in Safari, and the keyboard and screen reader behavior of the results table has not been checked by a person.
 
