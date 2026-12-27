@@ -41,13 +41,15 @@ export class EngineUnavailableError extends Error {
 /**
  * Creates the engine object that the probe runner drives.
  * @returns {Promise<import('../lib/probe-runner.mjs').Engine>} An engine for the harness. When the
- *     package has no entry point, or the entry point has no Database class, every query
- *     throws EngineUnavailableError with the reason.
+ *     package has no entry point, the entry point has no Database class, or the Database
+ *     cannot register tables yet, every query throws EngineUnavailableError with the reason.
  */
 export async function createTallykeetEngine() {
     let unavailableReason = '';
     /** @type {any} */
     let database = null;
+    // The error code that the engine uses for a part of its interface that has no behavior yet.
+    let notImplementedCode = '';
 
     if (!existsSync(ENGINE_ENTRY_POINT)) {
         unavailableReason = 'The Tallykeet engine has no entry point at src/index.js yet.';
@@ -57,6 +59,7 @@ export async function createTallykeetEngine() {
             unavailableReason = 'src/index.js does not export a Database class yet.';
         } else {
             database = new engineModule.Database();
+            notImplementedCode = engineModule.ERROR_CODES.NOT_IMPLEMENTED.code;
         }
     }
 
@@ -67,8 +70,17 @@ export async function createTallykeetEngine() {
             if (!database) {
                 return;
             }
-            for (const [name, table] of Object.entries(tables)) {
-                database.register(name, table.rows);
+            try {
+                for (const [name, table] of Object.entries(tables)) {
+                    database.register(name, table.rows);
+                }
+            } catch (error) {
+                // An engine that cannot register tables yet counts as not built. Any other error is a real failure.
+                if (!error || /** @type {{code?: string}} */ (error).code !== notImplementedCode) {
+                    throw error;
+                }
+                unavailableReason = error instanceof Error ? error.message : String(error);
+                database = null;
             }
         },
         async query(sql) {

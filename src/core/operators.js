@@ -1,0 +1,82 @@
+// This file is part of Tallykeet
+// src/core/operators.js
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-27
+// Last Modified: 2026-12-27
+// Summary: Describes a plan operator and the two drivers that run a tree of operators, one on the calling thread and one asynchronously.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+/**
+ * What an operator may use while it runs. One context serves one statement.
+ * @typedef {object} ExecutionContext
+ * @property {import('./platform.js').CancelSignal} [signal] Tells every operator to stop early.
+ * @property {import('./platform.js').Clock} clock The one time reading that the whole statement uses.
+ * @property {{memoryBytes: number, timeMs: number}} limits The most memory and time the statement may use.
+ * @property {(diagnostic: import('./diagnostics.js').Diagnostic) => void} report Adds a diagnostic to the result.
+ * @property {(bytes: number) => void} reserve Asks for memory before it is used. Throws a
+ *     RESOURCE_LIMIT error when the statement's memory limit would be passed.
+ * @property {(bytes: number) => void} release Gives reserved memory back.
+ */
+
+/**
+ * A step of a plan that answers on the calling thread. An operator pulls batches from
+ * the operators below it and returns batches of its own.
+ *
+ * The order of calls is open, then next until it returns null, then close. Close is
+ * also called after an error and after cancellation, and it must release everything the
+ * operator holds. Calling close twice is harmless.
+ *
+ * @typedef {object} Operator
+ * @property {string} name Stable name shown by EXPLAIN, such as "hash join".
+ * @property {Array<import('./columns.js').ColumnSchema>} schema The columns of every batch this operator returns.
+ * @property {(context: ExecutionContext) => void} open Prepares the operator and the operators below it.
+ * @property {() => import('./columns.js').Batch|null} next Returns the next batch, or null when there are no more rows.
+ * @property {() => void} close Releases memory, cached structures, and sources.
+ */
+
+/**
+ * A step of a plan that answers asynchronously. It follows the same rules as Operator.
+ * Every Operator can be wrapped as an AsyncOperator, so each operator is written once.
+ * @typedef {object} AsyncOperator
+ * @property {string} name Stable name shown by EXPLAIN.
+ * @property {Array<import('./columns.js').ColumnSchema>} schema The columns of every batch this operator returns.
+ * @property {(context: ExecutionContext) => Promise<void>} open Prepares the operator and the operators below it.
+ * @property {() => Promise<import('./columns.js').Batch|null>} next Returns the next batch, or null when there are no more rows.
+ * @property {() => Promise<void>} close Releases memory, cached structures, and sources.
+ */
+
+/**
+ * Runs a plan on the calling thread and hands each batch to a function.
+ * The driver checks the signal and the time limit between batches, and it always closes the plan.
+ * @callback RunPlan
+ * @param {Operator} root The top operator of the plan.
+ * @param {ExecutionContext} context The context of the statement.
+ * @param {(batch: import('./columns.js').Batch) => void} onBatch Receives each batch in order.
+ * @returns {void}
+ */
+
+/**
+ * Runs a plan asynchronously. It follows the same rules as RunPlan, and it lets the
+ * platform handle other work between batches.
+ * @callback RunPlanAsync
+ * @param {AsyncOperator} root The top operator of the plan.
+ * @param {ExecutionContext} context The context of the statement.
+ * @param {(batch: import('./columns.js').Batch) => void|Promise<void>} onBatch Receives each batch in order.
+ * @returns {Promise<void>}
+ */
+
+export {};

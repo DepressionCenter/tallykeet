@@ -57,3 +57,6 @@ __pycache__/
 
 # Ignore packages installed by npm
 node_modules/
+
+# Ignore built files
+dist/
