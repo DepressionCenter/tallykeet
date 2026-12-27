@@ -13,11 +13,11 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-The test harness checks the Tallykeet engine against SQL statements with known answers, and it times five statements on synthetic study data. This page shows you how to run it and how to read the output. It is for contributors and coding agents who change the engine or the tests. The engine is not built yet, so today every statement fails with the same message.
+The test harness checks the Tallykeet engine against SQL statements with known answers, and it times five statements on synthetic study data. This page shows you how to run it and how to read the output. It is for contributors and coding agents who change the engine or the tests. The engine cannot run a statement yet, so today every statement fails with the same message.
 
 ### Requirements
 
-You need Node.js 20 or later. The harness needs no other package.
+You need Node.js 20 or later. The commands on this page need no other package. The other checks need two development tools, as [Check a change before you commit](check-a-change.md) describes.
 
 ### Commands
 
@@ -44,7 +44,7 @@ A probe is one SQL statement with the rows it must return. The harness has two s
 
 ```text
 Correctness probes: 0 of 59 passed, 0 returned wrong rows, 58 ended with an error, and 1 did not apply.
-  58 probes ended with this error: The Tallykeet engine has no entry point at src/index.js yet.
+  58 probes ended with this error: Tallykeet cannot register a table yet. This part of the engine is not built.
 ```
 
 A probe does not apply when it needs a dialect profile that the engine does not have yet. A result row that lacks one of the requested columns counts as an error, even when the probe expects NULL in that column.
@@ -62,7 +62,7 @@ The file `tests/harness/expected-failures.json` lists the probes that the engine
 
 The benchmark generates a synthetic study of ten participants with one glucose reading and one heart rate reading per minute, and six events per participant per day. All values come from a fixed sequence of pseudo-random numbers. No real participant data is involved.
 
-Each statement runs twice: once as hand-written JavaScript over typed arrays, and once on the engine. The hand-written version shows how fast plain JavaScript can be for that operation. The command compares every result with a recorded row count and checksum. It fails when a result differs from the recorded values, or when the engine stops with an error. It does not fail while the engine does not exist.
+Each statement runs twice: once as hand-written JavaScript over typed arrays, and once on the engine. The hand-written version shows how fast plain JavaScript can be for that operation. The command compares every result with a recorded row count and checksum. It fails when a result differs from the recorded values, or when the engine stops with an error. It does not fail while the engine reports that it cannot register a table yet.
 
 ### Fixture files
 
@@ -88,6 +88,7 @@ You can now run the probes and the benchmark, and you know how the list of expec
 
 ### Additional resources
 
+- [Check a change before you commit](check-a-change.md)
 - [Technical specification](../specification.md)
 - [Documentation index](../README.md)
 - [Project instructions](../../AGENTS.md)

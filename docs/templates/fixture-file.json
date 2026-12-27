@@ -1,0 +1,47 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright © 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Template for a fixture file. Copy it to tests/fixtures, name it after the feature it tests, and replace every value in angle brackets. All data in a fixture file is synthetic. Never copy a value from study data into one.",
+
+  "feature": "<The function, operator, or rule that these cases test>",
+  "specification": "<The page under docs/spec and the section number, such as docs/spec/11-statistics-and-mathematics-library.md, section 11.1>",
+
+  "expectedValuesFrom": {
+    "reference": "<Name of the reference: a database, R, SciPy, or a hand calculation>",
+    "version": "<Version of the reference, or the page that shows the hand calculation>",
+    "call": "<The exact statement or call that produced the expected values>",
+    "date": "<YYYY-MM-DD>",
+    "preparedBy": "<Who ran the reference. The author of the code under test does not write the expected values.>"
+  },
+
+  "comparedDecimalPlaces": 4,
+
+  "tables": {
+    "<table_name>": {
+      "grain": "<One row per ... >",
+      "columns": ["<column_a>", "<column_b>"],
+      "rows": [
+        ["<value>", "<value>"]
+      ]
+    }
+  },
+
+  "cases": [
+    {
+      "id": "<short-unique-id>",
+      "title": "<One sentence that says what this case shows>",
+      "profile": "native",
+      "sql": "<The statement to run>",
+      "columns": ["<result_column>"],
+      "expected": [
+        ["<value>"]
+      ]
+    },
+    {
+      "id": "<short-unique-id>",
+      "title": "<One sentence that says which error this case must raise>",
+      "profile": "native",
+      "sql": "<The statement to run>",
+      "expectedError": "<Stable error code, such as TK3001>"
+    }
+  ]
+}

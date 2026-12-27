@@ -11,12 +11,16 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 [Back to project README](../README.md)
 
-These pages describe the planned design of Tallykeet and help contributors write documentation and prepare project instructions.
+These pages describe the planned design of Tallykeet and the parts that exist today. They also help contributors check a change, write documentation, and prepare project instructions.
 
 ### Guides
 
-- [Technical specification and implementation plan](specification.md): the planned design of the engine, the evidence behind it, and the phased plan for building it. Nothing in it has been built yet.
+- [Technical specification and implementation plan](specification.md): the planned design of the engine, the evidence behind it, and the phased plan for building it. Only the interface files and the checks exist so far.
+- [Architecture](architecture.md): the layout of the repository, the interface files that exist today, and the rules that the tools enforce.
+- [Decision records](decisions/README.md): the choices that the whole engine depends on, such as value types, rules for NULL, and calendars.
+- [Check a change before you commit](how-to/check-a-change.md): the commands that check a change, and what each one looks for.
 - [Run the test harness](how-to/run-the-test-harness.md): commands for the SQL probes and the speed benchmark, and the meaning of their output.
+- [Templates](templates/README.md): starting points for a work-package brief, a method sheet, and a fixture file.
 - [Documentation template](doc-template.md): starting structure for a knowledge base page.
 - [Skill authoring examples](skill-examples.md): optional recipes for common project types.
 
