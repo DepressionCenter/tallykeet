@@ -1,0 +1,208 @@
+<!--
+This file is part of Tallykeet
+Copyright © 2026-2027 The Regents of the University of Michigan
+Licensed under the GNU Free Documentation License v1.3 or later.
+See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license information.
+-->
+
+# Tallykeet
+
+## Specification section 9: Dialects and compatibility
+
+[Back to the specification index](../specification.md) | [Previous: section 8](08-sql-language-scope.md) | [Next: section 10](10-user-defined-functions.md)
+
+### Summary
+
+This page is section 9 of the Tallykeet technical specification. It covers how the engine handles the differences between SQL Server, Oracle, and PostgreSQL.
+
+**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+
+### 9.1 Profiles and modes
+
+| Profile | Target | Mode by default | Purpose |
+|---|---|---|---|
+| `native` | The SQL standard for semantics, plus the engine's extensions | permissive | Analysis. This is the default profile. |
+| `sqlserver` | SQL Server 2019, 2022, and 2025 | strict | Queries written for SQL Server give SQL Server's answers. |
+| `oracle` | Oracle Database 12c and later | strict | The same for Oracle. |
+| `postgres` | PostgreSQL 15 as the baseline, later versions by tested feature | strict | The same for PostgreSQL. |
+| `alasql` | The AlaSQL syntax that DataLaVista and its saved reports use | permissive | Migration. DataLaVista layers its own functions on top. |
+| `sqlite` | Common SQLite query syntax | strict | Optional. Built only if Privatium needs it. |
+
+- In permissive mode the engine accepts every spelling it knows, with the profile's semantics. In strict mode it accepts only what the target accepts, and it rejects everything else with an error that names the feature, the profile version, and an alternative.
+- Extensions are grouped into named sets, such as alias reuse, friendly syntax, time-series syntax, and statistics. A host can turn a set on inside a vendor profile. A report then records that it needs this engine.
+- The native profile has one fixed set of rules. The spelling of a query never selects different semantics. A query that uses `ISNULL` and a query that uses `NVL` follow the same NULL rules under `native`.
+- Detecting the dialect of a pasted query is opt-in. The detector scores distinctive tokens and tries candidate parses. When two profiles would give different answers, it asks the person to choose. It never picks a numeric or NULL rule from syntax alone.
+- A profile name is a target, not a claim that every feature of every later version works. The engine never connects to a vendor's server.
+
+### 9.2 Definition of compatible
+
+A query is compatible with a target database when both of these hold under the matching profile:
+
+- The engine accepts the query text unchanged, provided it uses only features in section 8 and functions in the profile's function table.
+- The engine returns the same rows and values the target database returns for the same data, apart from documented differences in floating-point formatting and in row order where the query has no `ORDER BY`.
+
+Compatibility is measured, and section 22 describes how.
+
+### 9.3 Semantic switches
+
+The systems disagree on the rules below. Each profile sets them. The entries for SQL Server's `||`, `CONCAT`, percentiles, `DATEDIFF`, and `RANGE` frames, for Oracle's `STDDEV`, and for alias rules were checked against documentation during the conversation. The other entries come from general knowledge of the systems, and each one gets a test against the real database before its profile ships.
+
+| Rule | Native | PostgreSQL | SQL Server | Oracle |
+|---|---|---|---|---|
+| Empty string | A value distinct from NULL | A value distinct from NULL | A value distinct from NULL | Treated as NULL |
+| `a \|\| b` with a NULL operand | NULL | NULL | NULL. The operator exists from SQL Server 2025. | The NULL operand is ignored |
+| `a + b` on text | Concatenates two text values, and gives NULL when either is NULL. Text plus a number is an error. | Not a text operator | Concatenates, and gives NULL under the default setting | Not a text operator |
+| `CONCAT()` with a NULL argument | The argument is ignored | The argument is ignored | The argument is treated as an empty string | The argument is ignored |
+| Integer divided by integer | A fraction. `//` and `DIV` truncate. | Truncates | Truncates | A fraction |
+| Division by zero | NULL, with a diagnostic that counts the rows. An error in strict mode. | Error | Error | Error |
+| `AVG` of integers | A fraction | A fraction | An integer, truncated | A fraction |
+| NULLs in an ascending sort | Last | Last | First | Last |
+| NULLs in a descending sort | Last | First | Last | First |
+| Plain `STDDEV` of one value | NULL | NULL | NULL, as `STDEV` | 0, and NULL for `STDDEV_SAMP` |
+| Default text comparison | Case-sensitive, by code unit | Case-sensitive | Depends on the collation. A common default is case-insensitive. | Case-sensitive |
+| Unquoted identifiers | Matched without regard to case, and shown as written | Folded to lower case | Kept as written and matched by the collation | Folded to upper case |
+| Quoted identifiers | `"x"`, `[x]`, and backquotes | `"x"` | `[x]` or `"x"` | `"x"` |
+| Row limit | `LIMIT`, `FETCH FIRST`, and `TOP` | `LIMIT`, `OFFSET`, `FETCH FIRST` | `TOP`, `OFFSET ... FETCH` | `FETCH FIRST` from 12c, `ROWNUM` |
+| `SELECT` without `FROM` | Allowed | Allowed | Allowed | Needs `FROM DUAL` before 23ai |
+| Boolean type | `BOOLEAN` | `BOOLEAN` | `BIT` | None in SQL before 23ai |
+| `PERCENTILE_CONT` as a plain aggregate | Supported, with `MEDIAN` | Supported | Not supported. It needs `OVER`. | Supported, with `MEDIAN` |
+| `SELECT` alias in `WHERE` | Allowed | Not allowed | Not allowed | Not allowed |
+| `SELECT` alias in `GROUP BY` and `HAVING` | Allowed | `GROUP BY` only | Not allowed | From 23ai |
+| `DATEDIFF` | Counts boundaries crossed. `TIME_BETWEEN` gives elapsed time. | No such function | Counts boundaries crossed | No such function |
+| One date minus another | Whole days. Two timestamps give an interval. | Whole days. Two timestamps give an interval. | Not defined for `date` | A number of days, with a fraction |
+| `RANGE` frame with an interval or numeric offset | Supported | Supported | Not supported | Supported |
+
+Three native rules differ from draft 1, which followed PostgreSQL wherever the standard was silent: fractional integer division, NULL for division by zero, and NULLs last in both sort directions. They were chosen because they are the least surprising for analysis. The first also matches what DataLaVista reports compute today, because AlaSQL divides as JavaScript does. A truncating `5 / 2` is a classic source of wrong rates. DuckDB makes the same choice for division and for NULL order, as a test here confirmed. Section 25 lists these three rules as open decisions.
+
+### 9.4 Alias reuse
+
+The requirement is that a query such as this one runs:
+
+```sql
+SELECT participant_id,
+       DATEDIFF(day, enrolled_on, visit_date) AS study_day,
+       study_day / 7 AS study_week
+FROM visits
+WHERE study_day BETWEEN 0 AND 84;
+```
+
+What the systems allow, from their documentation and from a test of DuckDB here:
+
+| System | Alias in `WHERE` | Alias in `GROUP BY` | Alias in `HAVING` | Alias in a later `SELECT` item |
+|---|---|---|---|---|
+| SQL standard | No | No | No | No |
+| PostgreSQL | No | Yes | No | No |
+| SQL Server | No | No | No | No |
+| Oracle before 23ai | No | No | No | No |
+| Oracle 23ai | No | Yes | Yes | No |
+| SQLite | Yes | Yes | Yes | No |
+| DuckDB | Yes | Yes | Yes | Yes |
+| The engine's native profile | Yes | Yes | Yes | Yes |
+
+Rules in the native profile:
+
+1. Standard name resolution runs first. A name that matches a column of the query's own tables, or a column of an outer query, keeps that meaning. An alias is considered only for a name that would otherwise be an error. Alias reuse therefore never changes the meaning of a query that is valid without it. SQLite and DuckDB follow the same principle of preferring the real column.
+2. The alias stands for its expression, and the expression is evaluated once per row. A filter on an alias of `RANDOM()` sees the same value that the `SELECT` list returns.
+3. An alias of an aggregate cannot be used in `WHERE`. The error suggests `HAVING`. An alias of a window function cannot be used in `WHERE`, `GROUP BY`, or `HAVING`. The error suggests `QUALIFY`.
+4. In the `SELECT` list an alias can be used only by items to its right.
+5. An alias cannot be used in a join condition.
+6. In strict vendor profiles the feature is off, and the error names the profile's rule. A host can turn the extension on.
+7. When a query uses alias reuse, its diagnostics note that SQL Server, Oracle, and PostgreSQL would reject it. A later tool could print such a query with the aliases expanded for a chosen dialect.
+
+### 9.5 Cross-dialect functions
+
+The native profile accepts the common names from each dialect, each bound to one native function.
+
+| Purpose | Names accepted in the native profile | Notes |
+|---|---|---|
+| Replace NULL | `COALESCE(a, b, ...)`, `ISNULL(a, b)`, `NVL(a, b)`, `IFNULL(a, b)` | `COALESCE` is the standard name and takes any number of arguments. The result type is the common type of the arguments. `ISNULL` with one argument is a test, as in MySQL. |
+| Conditional value | `CASE`, `IIF(c, a, b)`, `NVL2(x, a, b)`, `DECODE(...)`, `NULLIF(a, b)` | `DECODE` treats two NULLs as a match, as Oracle does. |
+| Boundaries between dates | `DATEDIFF(part, start, end)` | Counts the boundaries of `part` crossed. The part is a keyword or a string. |
+| Elapsed time | `TIME_BETWEEN(part, start, end)`, `end - start` | Elapsed time in the unit, as a number with a fraction. Subtraction gives an interval. |
+| Date arithmetic | `DATEADD(part, n, d)`, `d + INTERVAL`, `ADD_MONTHS(d, n)` | |
+| Part of a date | `EXTRACT(part FROM d)`, `DATEPART(part, d)`, `DATE_PART('part', d)`, `YEAR(d)`, `MONTH(d)`, `DAY(d)` | |
+| Truncate a date | `DATE_TRUNC('part', d)`, `DATETRUNC(part, d)`, `TRUNC(d, 'fmt')` | |
+| Current time | `CURRENT_TIMESTAMP`, `NOW()`, `GETDATE()`, `SYSDATETIME()`, `SYSDATE`, `SYSTIMESTAMP` | One value per query. |
+| Text length | `LENGTH`, `CHAR_LENGTH`, `LEN` | Under `native`, `LEN` counts trailing spaces. SQL Server's does not. |
+| Find text | `POSITION(x IN s)`, `STRPOS(s, x)`, `INSTR(s, x)`, `CHARINDEX(x, s)` | Each name keeps the argument order of its home dialect. |
+| Part of text | `SUBSTRING`, `SUBSTR`, `LEFT`, `RIGHT` | |
+| Join text across rows | `STRING_AGG`, `LISTAGG`, `GROUP_CONCAT` | |
+| Standard deviation | `STDDEV_SAMP`, `STDDEV_POP`, `STDDEV`, `STDEV`, `STDEVP` | Plain `STDDEV` is the sample form. |
+| Variance | `VAR_SAMP`, `VAR_POP`, `VARIANCE`, `VAR`, `VARP` | |
+| Median | `MEDIAN(x)`, `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)` | |
+| Type conversion | `CAST`, `TRY_CAST`, `::`, `CONVERT(type, x)`, `TO_NUMBER`, `TO_DATE`, `TO_CHAR` | Format strings keep the format language of their home dialect. |
+
+`DATEDIFF` deserves care, because its name suggests elapsed time and its definition is different. SQL Server defines it as the count of date-part boundaries crossed.
+
+| Expression, from 2025-12-31 23:59 to 2026-01-01 00:01 | Result |
+|---|---|
+| `DATEDIFF(day, start, end)` | 1 |
+| `DATEDIFF(year, start, end)` | 1 |
+| `DATEDIFF(hour, start, end)` | 1 |
+| `TIME_BETWEEN(hour, start, end)` | 0.0333 |
+
+The first three values were confirmed on DuckDB here, whose `datediff` follows the same definition. Two minutes apart count as one year. The engine keeps SQL Server's definition under the name `DATEDIFF`, because that is what people who know the function expect, and it offers `TIME_BETWEEN` for the other meaning. MySQL's two-argument `DATEDIFF`, which takes the end date first, is rejected in the native profile with a hint, because accepting it silently would reverse signs.
+
+The vendor profiles expose only their own names. When a query calls a function from another dialect, the error names the equivalent in the active profile.
+
+### 9.6 Syntax accepted per profile
+
+| Syntax | Native | PostgreSQL | SQL Server | Oracle | AlaSQL legacy |
+|---|---|---|---|---|---|
+| `"ident"` | yes | yes | yes | yes | as AlaSQL treats it |
+| `[ident]` | yes | no | yes | no | yes |
+| `TOP n` | yes | no | yes | no | yes |
+| `LIMIT n OFFSET m` | yes | yes | no | no | yes |
+| `FETCH FIRST n ROWS ONLY` | yes | yes | with `OFFSET` | yes | yes |
+| `::type` casts | yes | yes | no | no | no |
+| `CONVERT(type, value)` | yes | no | yes | no | yes |
+| `CROSS APPLY`, `OUTER APPLY` | yes | no | yes | yes | no |
+| `LATERAL` | yes | yes | no | yes | no |
+| `FROM DUAL` | yes | no | no | yes | no |
+| `@name` parameters | yes | no | yes | no | no |
+| `:name` parameters | yes | no | no | yes | no |
+| `$1` parameters | yes | yes | no | no | no |
+| `?` parameters | yes | yes | yes | yes | yes |
+| `->` path access | nested value | JSON operator | no | no | object property |
+| `QUALIFY`, `GROUP BY ALL`, `SELECT * EXCLUDE (...)`, `ASOF JOIN` | yes | with the extension set | with the extension set | with the extension set | no |
+| Oracle `(+)` outer join marker | no | no | no | not planned | no |
+
+First high-value items for each vendor profile, from the second draft:
+
+- SQL Server: bracketed names, `TOP` with `WITH TIES`, `OFFSET` and `FETCH`, `APPLY`, `ISNULL`, `IIF`, `CONVERT`, `TRY_CAST`, `TRY_CONVERT`, `DATEADD`, `DATEDIFF`, `DATEPART`, `EOMONTH`, `STRING_AGG`, `STDEV`, `STDEVP`, `VAR`, `VARP`, `PIVOT`, and `UNPIVOT`. Newer functions such as `DATETRUNC`, `DATE_BUCKET`, and `GENERATE_SERIES` are tied to the version that introduced them.
+- Oracle: `DUAL`, `ROWNUM` with its evaluation order, `FETCH FIRST`, `NVL`, `NVL2`, `DECODE`, `TO_DATE`, `TO_CHAR`, `TRUNC`, `ADD_MONTHS`, `MONTHS_BETWEEN`, `LISTAGG`, `MEDIAN`, analytic functions, `NUMBER`, Oracle's `DATE` with its time part, and the empty-string rule. Later candidates are partitioned outer joins and `KEEP (DENSE_RANK ...)`.
+- PostgreSQL: `LIMIT` and `OFFSET`, `::` casts, `DISTINCT ON`, `FILTER`, `LATERAL`, `ILIKE`, `STRING_AGG`, `DATE_TRUNC`, `date_bin`, `EXTRACT`, interval arithmetic, ordered-set aggregates, arrays, `UNNEST`, `generate_series`, and selected JSON operators.
+
+### 9.7 Places where the spelling changes the answer
+
+This table comes from the second draft. Each row becomes a test that runs the same SQL under several profiles and expects different answers.
+
+| Probe | Required distinction |
+|---|---|
+| Average of the integers 100 and 101 | SQL Server returns 100. PostgreSQL, Oracle, and the native profile return 100.5. |
+| `NVL('', 'missing')` | Oracle returns `'missing'`, because an empty string is NULL there. The native profile returns the empty string. |
+| `STDDEV` of a single value | Oracle returns 0. Oracle's `STDDEV_SAMP` and the native profile return NULL. |
+| Conversion of `'abc'` to an integer | `TRY_CAST` returns NULL. `CAST` raises an error. |
+| A window over elapsed time | PostgreSQL and Oracle accept an interval offset in a `RANGE` frame. SQL Server does not, and the engine does not replace elapsed time with a row count. |
+| Concatenation, collation, and padding | NULL concatenation, empty strings, fixed-width padding, case, accents, and trailing blanks each get a test per profile. |
+| Date differences | SQL Server's `DATEDIFF` counts boundaries. Elapsed duration is a different operation. Tests cover both sides of midnight and daylight-saving changes. |
+
+Under the native profile, a query that uses one of these constructs gets a portability note in its diagnostics. The note names the construct and the systems that would answer differently.
+
+### 9.8 Compatibility catalog and verification
+
+Every profile has a catalog with one entry per feature: profile, version, feature, status, the rule applied, the fixtures that test it, the reference version, and the date last verified. The statuses are verified, partial, extension, unsupported, and unverified. The human-readable tables and the JSON file are generated from the same source. Minnow's published feature matrix is the model.
+
+- PostgreSQL profile: every test runs against PGlite, which is real PostgreSQL and runs inside Node.js.
+- SQL Server profile: tests run against SQL Server in a container in continuous integration.
+- Oracle profile: tests run against Oracle Database Free in a container in continuous integration.
+- Native profile: tests run against DuckDB and SQLite where their rules agree with the native rules, and against the engine's own fixtures elsewhere.
+
+Where no reference instance is available, the behavior is marked unverified and the gap is published. The licenses and practical limits of the SQL Server and Oracle containers need to be confirmed in Phase 0.
+
+### Additional resources
+
+- [Specification index](../specification.md)
+- [Documentation index](../README.md)
+
+[Back to the specification index](../specification.md) | [Previous: section 8](08-sql-language-scope.md) | [Next: section 10](10-user-defined-functions.md)

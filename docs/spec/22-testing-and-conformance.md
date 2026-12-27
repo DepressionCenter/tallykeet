@@ -1,0 +1,70 @@
+<!--
+This file is part of Tallykeet
+Copyright © 2026-2027 The Regents of the University of Michigan
+Licensed under the GNU Free Documentation License v1.3 or later.
+See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license information.
+-->
+
+# Tallykeet
+
+## Specification section 22: Testing and conformance
+
+[Back to the specification index](../specification.md) | [Previous: section 21](21-packaging-license-and-governance.md) | [Next: section 23](23-phased-implementation-plan.md)
+
+### Summary
+
+This page is section 22 of the Tallykeet technical specification. It covers how the engine is tested against reference databases and other evidence.
+
+**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+
+### 22.1 Differential tests
+
+Each test case is a set of tables and a query. The harness runs it on the engine and on one or more reference databases, then compares types, rows, values, and whether an error occurred.
+
+| Reference | Used for | Runs in |
+|---|---|---|
+| DuckDB native | Native profile and analytics functions | Node.js |
+| SQLite through sql.js | Native profile, second opinion | Node.js |
+| Minnow | PostgreSQL-style answers, second opinion | Node.js |
+| PGlite | PostgreSQL profile | Node.js |
+| SQL Server container | SQL Server profile | Continuous integration |
+| Oracle Database Free container | Oracle profile | Continuous integration |
+| R and SciPy | Statistics fixtures, generated ahead of time | Development machines |
+
+The probe suite in `sql-engine-probe.zip` is the seed. Its 59 queries, the second draft's 16 queries, and the harness that compares nine engines already work. Vendor credentials, vendor software, and private data stay out of the repository. Recorded reference answers are replayed in ordinary continuous integration.
+
+### 22.2 Test corpora
+
+- The engine's own cases, organized by requirement identifier, including the acceptance examples in Appendix E.
+- Queries collected from DataLaVista: the SQL its query builder generates, the SQL in `samples/reports`, and every query shape that has failed on AlaSQL, including the correlated subqueries and CTEs that the probe did not reproduce.
+- The SQLite sqllogictest corpus and the DuckDB test suite, filtered to the features in section 8, after the license check.
+- Statistics fixtures with reference values from R and SciPy. Floating-point results must agree within an absolute tolerance of 1e-12 plus a relative tolerance of 1e-9. Integers, exact decimals, keys, timestamps, and NULL masks must agree exactly. No result is rounded to make a test pass.
+
+### 22.3 Generated tests
+
+- Plan equivalence. Small generated queries run with the optimizer on and off, with predicates, aliases, input order, batch boundaries, and legal join orders permuted, and against the slow interpreter of section 7.7. Without `ORDER BY`, results are compared as multisets.
+- A filter is rewritten into three parts, for true, false, and unknown, and the parts must add up to the unfiltered result. This check needs no reference database.
+- Random data for joins, grouping, and windows is compared with DuckDB.
+- The parser must parse, print, and parse again to the same tree.
+
+### 22.4 Stress, faults, and browsers
+
+- Varied participants, gaps, out-of-order times, skew, duplicates, NULL density, overlapping events, and many-to-many joins.
+- Corrupt files, a stream closed early, a worker restarted, and a source replaced during a query.
+- Chromium, Firefox, and WebKit, plus Node.js. A real SharePoint page and a Privatium session over a local network are tested before either host switches over.
+- Benchmarks pin inputs, seeds, versions, and hardware. They use fresh processes for cold runs and at least three warm-up runs and 20 measured runs for released medians, with result caches off.
+
+### 22.5 Rules for the suite
+
+- A feature is listed as supported only when it has tests that pass against a reference.
+- The list of unsupported features is a file in the repository. A test fails if a listed feature starts working or an unlisted feature fails, so the list stays accurate.
+- Every defect gets a test before its fix.
+- No test may be skipped without an issue number.
+- Each release publishes a table per profile: features supported, features not supported, and pass counts per corpus.
+
+### Additional resources
+
+- [Specification index](../specification.md)
+- [Documentation index](../README.md)
+
+[Back to the specification index](../specification.md) | [Previous: section 21](21-packaging-license-and-governance.md) | [Next: section 23](23-phased-implementation-plan.md)
