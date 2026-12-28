@@ -150,6 +150,8 @@ test('merging two states of an aggregate gives the same result as one pass over 
     const inputs = {
         whole: vectorOf(INTEGER, [5, null, -3, 8, 8, null, 2, 100]),
         fraction: vectorOf(DOUBLE, [0.5, 2.25, null, -1, NaN, 3, null, 7]),
+        // The first half of group 0 adds up to more than a BIGINT holds exactly, and the second half brings the sum back to 2.
+        huge: vectorOf(BIGINT, [9007199254740991, 5, null, 2, -9007199254740991, null, -9007199254740991, 7]),
         text: vectorOf(TEXT, ['b', 'B', null, 'a', 'zz', null, '', 'b']),
         flag: vectorOf(BOOLEAN, [true, null, false, true, null, null, true, false])
     };
@@ -159,7 +161,7 @@ test('merging two states of an aggregate gives the same result as one pass over 
     const groupsOfSecondHalf = Int32Array.of(2, 0, 3, 1);
     const secondToFirst = Int32Array.of(2, 3, 1, 0);
     /** @type {Array<[string, keyof typeof inputs|null, import('../../src/core/types.js').SqlType|null]>} */
-    const calls = [['COUNT', null, null], ['COUNT', 'text', TEXT], ['SUM', 'whole', INTEGER], ['SUM', 'fraction', DOUBLE], ['AVG', 'whole', INTEGER], ['AVG', 'fraction', DOUBLE],
+    const calls = [['COUNT', null, null], ['COUNT', 'text', TEXT], ['SUM', 'whole', INTEGER], ['SUM', 'fraction', DOUBLE], ['AVG', 'whole', INTEGER], ['AVG', 'fraction', DOUBLE], ['SUM', 'huge', BIGINT], ['AVG', 'huge', BIGINT],
         ['MIN', 'whole', INTEGER], ['MAX', 'whole', INTEGER], ['MIN', 'fraction', DOUBLE], ['MAX', 'fraction', DOUBLE], ['MIN', 'text', TEXT], ['MAX', 'text', TEXT], ['MIN', 'flag', BOOLEAN], ['MAX', 'flag', BOOLEAN]];
     for (const [name, input, type] of calls) {
         const entry = registry.resolve(name, type === null ? [] : [type]);
@@ -174,6 +176,10 @@ test('merging two states of an aggregate gives the same result as one pass over 
         aggregate.step(second, 4, groupsOfSecondHalf, 4, whole.map((vector) => sliceVector(vector, 4, 8)));
         aggregate.merge(first, 4, second, secondToFirst, 4);
         assert.deepEqual(valuesOf(aggregate.final(first, 4)), valuesOf(aggregate.final(onePass, 4)), `${name}(${input ?? '*'})`);
+        if (input === 'huge') {
+            const exact = name === 'SUM' ? [2, 5 - 9007199254740991, null, 7] : [2 / 3, (5 - 9007199254740991) / 2, null, 7];
+            assert.deepEqual(valuesOf(aggregate.final(first, 4)), exact, `${name}(huge) is exact`);
+        }
         assert.deepEqual(valuesOf(aggregate.final(aggregate.init(), 2)), name === 'COUNT' ? [0, 0] : [null, null], `${name}(${input ?? '*'}) over no rows`);
 
         // The memory an aggregate reports has to grow with the number of groups, because the memory limit relies on it.

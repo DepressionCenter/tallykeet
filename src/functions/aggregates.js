@@ -144,96 +144,165 @@ function countOf(countsRows) {
 
 /* ### SUM and AVG ### */
 
+// A sum of whole numbers is kept in two parts, so that it stays exact after it leaves the
+// range that one number holds exactly. One part always stays below this unit, and the
+// other part counts how many units the sum has passed. Two parts below the unit add up
+// to less than 2 to the power 53, which a number still holds exactly.
+const CARRY_UNIT = 2 ** 52;
+
 /**
- * SUM adds the values that are not NULL. A group with no such value gives NULL.
- * @param {SqlType} type The type of the result. A BIGINT sum has to stay exact.
- * @returns {GroupedAggregate<{sums: Float64Array, seen: Uint8Array}>}
+ * Adds a whole number to the two-part sum of one group. No digit is lost.
+ * @param {Float64Array} sums The part of each sum that is below CARRY_UNIT in size.
+ * @param {Float64Array} carries How many times CARRY_UNIT each sum has passed, above or below zero.
+ * @param {number} group
+ * @param {number} value A whole number that a BIGINT holds exactly.
+ * @returns {void}
  */
-function sumOf(type) {
-    const exact = type.name === SQL_TYPES.BIGINT;
+function addWhole(sums, carries, group, value) {
+    let part = value;
+    if (part >= CARRY_UNIT) {
+        part -= CARRY_UNIT;
+        carries[group] += 1;
+    } else if (part <= -CARRY_UNIT) {
+        part += CARRY_UNIT;
+        carries[group] -= 1;
+    }
+    let sum = sums[group] + part;
+    if (sum >= CARRY_UNIT) {
+        sum -= CARRY_UNIT;
+        carries[group] += 1;
+    } else if (sum <= -CARRY_UNIT) {
+        sum += CARRY_UNIT;
+        carries[group] -= 1;
+    }
+    sums[group] = sum;
+}
+
+/**
+ * @typedef {Object} Totals
+ * @property {Float64Array} sums The sum of each group. For whole numbers, only the part below CARRY_UNIT in size.
+ * @property {Float64Array} carries For whole numbers, how many times CARRY_UNIT each sum has passed. Not used for fractions, and then it never grows.
+ * @property {Float64Array} counts How many values that are not NULL each group has seen.
+ */
+
+/**
+ * The parts that SUM and AVG share: the sum and the count of the values that are not NULL in each group.
+ * @param {boolean} whole True when every value is a whole number (INTEGER or BIGINT). The sum is then
+ *     exact, whatever the order of the rows. A sum of fractions (DOUBLE) rounds as every DOUBLE sum does.
+ * @returns {Pick<GroupedAggregate<Totals>, 'init'|'step'|'merge'|'bytes'>}
+ */
+function totalsOf(whole) {
     return {
-        init: () => ({ sums: new Float64Array(INITIAL_GROUPS), seen: new Uint8Array(INITIAL_GROUPS) }),
+        init: () => ({ sums: new Float64Array(INITIAL_GROUPS), carries: new Float64Array(INITIAL_GROUPS), counts: new Float64Array(INITIAL_GROUPS) }),
         step(state, groupCount, groups, length, args) {
             state.sums = grown(state.sums, groupCount);
-            state.seen = grown(state.seen, groupCount);
-            const { sums, seen } = state;
+            state.counts = grown(state.counts, groupCount);
+            const { sums, counts } = state;
             const values = numbersOf(args[0]);
             const validity = args[0].validity;
-            let outOfRange = false;
+            if (whole) {
+                state.carries = grown(state.carries, groupCount);
+                const carries = state.carries;
+                for (let row = 0; row < length; row += 1) {
+                    if (validity === null || isValid(validity, row)) {
+                        const group = groups[row];
+                        addWhole(sums, carries, group, values[row]);
+                        counts[group] += 1;
+                    }
+                }
+                return;
+            }
             for (let row = 0; row < length; row += 1) {
                 if (validity === null || isValid(validity, row)) {
                     const group = groups[row];
-                    const sum = sums[group] + values[row];
-                    sums[group] = sum;
-                    seen[group] = 1;
-                    outOfRange = outOfRange || sum > MAX_EXACT_BIGINT || sum < -MAX_EXACT_BIGINT;
+                    sums[group] += values[row];
+                    counts[group] += 1;
                 }
-            }
-            if (exact && outOfRange) {
-                throw overflowError('SUM', type);
             }
         },
         merge(target, targetGroupCount, other, groupMap, count) {
             target.sums = grown(target.sums, targetGroupCount);
-            target.seen = grown(target.seen, targetGroupCount);
+            target.counts = grown(target.counts, targetGroupCount);
+            if (whole) {
+                target.carries = grown(target.carries, targetGroupCount);
+            }
             for (let group = 0; group < count; group += 1) {
-                if (other.seen[group] === 1) {
-                    const sum = target.sums[groupMap[group]] + other.sums[group];
-                    target.sums[groupMap[group]] = sum;
-                    target.seen[groupMap[group]] = 1;
-                    if (exact && (sum > MAX_EXACT_BIGINT || sum < -MAX_EXACT_BIGINT)) {
-                        throw overflowError('SUM', type);
-                    }
+                const into = groupMap[group];
+                if (whole) {
+                    addWhole(target.sums, target.carries, into, slotOf(other.sums, group));
+                    target.carries[into] += slotOf(other.carries, group);
+                } else {
+                    target.sums[into] += slotOf(other.sums, group);
                 }
+                target.counts[into] += slotOf(other.counts, group);
             }
         },
-        final: (state, groupCount) => makeVector(type, firstSlots(state.sums, groupCount), validityOfSeen(state.seen, groupCount), groupCount),
-        bytes: (state) => state.sums.byteLength + state.seen.byteLength
+        bytes: (state) => state.sums.byteLength + state.carries.byteLength + state.counts.byteLength
+    };
+}
+
+/**
+ * Reads the sum of one group as one number.
+ * @param {Totals} state
+ * @param {number} group
+ * @returns {number} The sum. A sum of whole numbers is exact when a BIGINT holds it exactly.
+ *     A larger one is the nearest DOUBLE, which is still outside that range.
+ */
+function totalOf(state, group) {
+    return slotOf(state.carries, group) * CARRY_UNIT + state.sums[group];
+}
+
+/**
+ * SUM adds the values that are not NULL. A group with no such value gives NULL.
+ * @param {SqlType} type The type of the result. A BIGINT result is the sum of whole numbers,
+ *     and it is an error when the finished sum is outside the range that a BIGINT holds exactly.
+ * @returns {GroupedAggregate<Totals>}
+ */
+function sumOf(type) {
+    const whole = type.name === SQL_TYPES.BIGINT;
+    return {
+        ...totalsOf(whole),
+        final(state, groupCount) {
+            const totals = new Float64Array(groupCount);
+            const seen = new Uint8Array(groupCount);
+            for (let group = 0; group < groupCount; group += 1) {
+                if (state.counts[group] > 0) {
+                    const total = totalOf(state, group);
+                    if (whole && (total > MAX_EXACT_BIGINT || total < -MAX_EXACT_BIGINT)) {
+                        throw overflowError('SUM', type);
+                    }
+                    totals[group] = total;
+                    seen[group] = 1;
+                }
+            }
+            return makeVector(type, totals, validityOfSeen(seen, groupCount), groupCount);
+        }
     };
 }
 
 /**
  * AVG divides the sum of the values that are not NULL by their count. The result is a
  * fraction for every numeric type, and a group with no such value gives NULL.
- * @type {GroupedAggregate<{sums: Float64Array, counts: Float64Array}>}
+ * @param {boolean} whole True when every value is a whole number. The sum is then exact,
+ *     and the only rounding happens when the sum becomes a DOUBLE and is divided by the count.
+ * @returns {GroupedAggregate<Totals>}
  */
-const average = {
-    init: () => ({ sums: new Float64Array(INITIAL_GROUPS), counts: new Float64Array(INITIAL_GROUPS) }),
-    step(state, groupCount, groups, length, args) {
-        state.sums = grown(state.sums, groupCount);
-        state.counts = grown(state.counts, groupCount);
-        const { sums, counts } = state;
-        const values = numbersOf(args[0]);
-        const validity = args[0].validity;
-        for (let row = 0; row < length; row += 1) {
-            if (validity === null || isValid(validity, row)) {
-                const group = groups[row];
-                sums[group] += values[row];
-                counts[group] += 1;
+function averageOf(whole) {
+    return {
+        ...totalsOf(whole),
+        final(state, groupCount) {
+            const averages = new Float64Array(groupCount);
+            const seen = new Uint8Array(groupCount);
+            for (let group = 0; group < groupCount; group += 1) {
+                if (state.counts[group] > 0) {
+                    averages[group] = totalOf(state, group) / state.counts[group];
+                    seen[group] = 1;
+                }
             }
+            return makeVector(DOUBLE, averages, validityOfSeen(seen, groupCount), groupCount);
         }
-    },
-    merge(target, targetGroupCount, other, groupMap, count) {
-        target.sums = grown(target.sums, targetGroupCount);
-        target.counts = grown(target.counts, targetGroupCount);
-        for (let group = 0; group < count; group += 1) {
-            target.sums[groupMap[group]] += slotOf(other.sums, group);
-            target.counts[groupMap[group]] += slotOf(other.counts, group);
-        }
-    },
-    final(state, groupCount) {
-        const averages = new Float64Array(groupCount);
-        const seen = new Uint8Array(groupCount);
-        for (let group = 0; group < groupCount; group += 1) {
-            if (state.counts[group] > 0) {
-                averages[group] = state.sums[group] / state.counts[group];
-                seen[group] = 1;
-            }
-        }
-        return makeVector(DOUBLE, averages, validityOfSeen(seen, groupCount), groupCount);
-    },
-    bytes: (state) => state.sums.byteLength + state.counts.byteLength
-};
+    };
+}
 
 /* ### MIN and MAX ### */
 
@@ -371,7 +440,7 @@ export const aggregateFunctions = Object.freeze([
     aggregateFunction('SUM', [SQL_TYPES.INTEGER], BIGINT, sumOf(BIGINT)),
     aggregateFunction('SUM', [SQL_TYPES.BIGINT], BIGINT, sumOf(BIGINT)),
     aggregateFunction('SUM', [SQL_TYPES.DOUBLE], DOUBLE, sumOf(DOUBLE)),
-    ...[INTEGER, BIGINT, DOUBLE].map((type) => aggregateFunction('AVG', [type.name], DOUBLE, average)),
+    ...[INTEGER, BIGINT, DOUBLE].map((type) => aggregateFunction('AVG', [type.name], DOUBLE, averageOf(type.name !== SQL_TYPES.DOUBLE))),
     ...[BOOLEAN, INTEGER, BIGINT, DOUBLE].flatMap((type) => [
         aggregateFunction('MIN', [type.name], type, extremeOfNumbers(type, false)),
         aggregateFunction('MAX', [type.name], type, extremeOfNumbers(type, true))

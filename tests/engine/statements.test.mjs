@@ -205,6 +205,28 @@ test('SUM of whole numbers is an error when it leaves the range a BIGINT holds e
     assert.equal(valueOf(database, 'SELECT AVG(v) AS mean FROM t'), 9007199254740991);
 });
 
+test('SUM and AVG of whole numbers are exact when the sum passes the range of a BIGINT on the way', () => {
+    const largest = 9007199254740991;
+    const database = new Database();
+    // The sum is 2 in every order of the rows, although it is above the range after the first two rows of the first table.
+    database.register('rising', [{ v: largest }, { v: 2 }, { v: -largest }]);
+    database.register('falling', [{ v: -largest }, { v: largest }, { v: 2 }]);
+    for (const table of ['rising', 'falling']) {
+        assert.equal(valueOf(database, `SELECT SUM(v) AS total FROM ${table}`), 2);
+        assert.equal(valueOf(database, `SELECT AVG(v) AS mean FROM ${table}`), 2 / 3);
+    }
+
+    // 6,000 rows in three groups. Each group repeats four values whose sum is the negative of the group number,
+    // and the sum of a group is twice outside the range inside every repeat.
+    const repeat = (/** @type {number} */ group) => [largest, largest - group, -largest, -largest];
+    database.register('many', Array.from({ length: 6000 }, (_, row) => ({ g: row % 3, v: repeat(row % 3)[Math.floor(row / 3) % 4] })));
+    assert.deepEqual(database.querySync('SELECT g, SUM(v) AS total, AVG(v) AS mean, COUNT(v) AS n FROM many GROUP BY g ORDER BY g').toRows(), [
+        { g: 0, total: 0, mean: 0, n: 2000 },
+        { g: 1, total: -500, mean: -0.25, n: 2000 },
+        { g: 2, total: -1000, mean: -0.5, n: 2000 }
+    ]);
+});
+
 test('numbers in a statement have the type their form gives them', () => {
     const database = createDatabase();
     const typeOf = (/** @type {string} */ expression) => database.querySync(`SELECT ${expression} AS v`).columns[0].type.name;

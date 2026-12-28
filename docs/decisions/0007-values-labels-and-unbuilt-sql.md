@@ -39,6 +39,7 @@ Decisions 0001 to 0003 fix how values are stored, how NULL behaves, and what the
 | `COUNT` | BIGINT, and never NULL |
 | `SUM` | BIGINT for whole numbers, and DOUBLE for DOUBLE |
 | `AVG` | DOUBLE |
+| `SUM` and `AVG` of whole numbers | The engine adds whole numbers exactly, in every order of the rows. `SUM` is an error with the code `TK4003` only when the finished sum is outside the range of BIGINT. `AVG` rounds once, when it divides the exact sum by the count. |
 | `MIN` and `MAX` | The type of the argument |
 | NaN, which is a DOUBLE value that is not a number | It is equal to itself and larger than every number. It sorts after every number and before NULL, and all such values form one group. DuckDB does the same, and the PostgreSQL manual states the same rule. |
 | Negative zero | It is equal to zero in a comparison and falls into the same group. |
