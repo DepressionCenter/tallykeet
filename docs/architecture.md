@@ -84,10 +84,11 @@ The file `tests/harness/reference/slow-interpreter.mjs` runs a statement a secon
 
 The tests run each statement on both and compare the columns, the rows, the error code, and the diagnostics with their counts. A difference is a defect in the executor or in the interpreter, and a reference decides which. Section 22 of the specification names the references. The interpreter is a test tool, and the built file does not hold it.
 
-A statement can observe four choices of the executor, so they are rules in the interpreter too:
+A statement can observe which parts of an expression are computed, because a part can fail or can count a row for a diagnostic. [Decision 0008](decisions/0008-parts-of-an-expression-that-are-computed.md) fixes the rules, and the interpreter follows them as the executor does:
 
-- Both sides of an operator are computed for every row. `AND` and `OR` do not stop at the first side that decides the answer, so an error on the other side still happens.
-- An operator with an operand of the type NULL gives NULL, and it computes neither side.
+- `AND` and `OR` compute their left side first. They compute their right side only for a row that the left side does not decide, so `n <> 0 AND 100 / n > 1` never divides by zero.
+- Every other operator computes both sides for every row, and `IN` computes every item of its list.
+- An arithmetic operator, a text operator, or a comparison with an operand of the type NULL gives NULL, and it computes neither side.
 - `CASE` computes a branch only for a row that reaches it. `COALESCE` computes an argument only for a row in which every earlier argument is NULL.
 - A statement with `LIMIT 0` computes nothing for any row, so no row can fail.
 
@@ -144,6 +145,7 @@ You now know where each kind of file belongs, which stages a statement passes th
 - [Usage](usage.md)
 - [Project preferences](../skills/project-preferences/SKILL.md)
 - [Decision records](decisions/README.md)
+- [Decision 0008: Parts of an expression that are computed](decisions/0008-parts-of-an-expression-that-are-computed.md)
 - [Check a change before you commit](how-to/check-a-change.md)
 - [Run the test harness](how-to/run-the-test-harness.md)
 - [Technical specification](specification.md)

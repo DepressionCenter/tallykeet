@@ -137,6 +137,7 @@ These rules come from the [decision records](decisions/README.md).
 
 - A division gives a fraction, also for two whole numbers. `5 / 2` is 2.5.
 - A division by zero gives NULL and the diagnostic `division_by_zero`.
+- `AND` and `OR` work from left to right. When the left side decides the answer for a row, the right side is not computed for that row. `n <> 0 AND 100 / n > 1` therefore never divides by zero, and the same conditions in the other order do.
 - NULL sorts last in both directions unless the statement says `NULLS FIRST`.
 - Write a number with a fraction with an exponent, such as `1.5e0`. A number with a decimal point, such as `1.5`, is not built yet.
 - Adding or multiplying two INTEGER values is an error when the result does not fit 32 bits. Multiply one side by `1e0` to compute with DOUBLE.
