@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 21 of the Tallykeet technical specification. It covers how the package is published, licensed, and governed. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 ### 21.1 Packaging and platform support
 
@@ -59,6 +59,7 @@ This page described how the package is published, licensed, and governed. The ne
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 20, Performance, memory, and size targets](20-performance-memory-and-size-targets.md)
 - [Section 22, Testing and conformance](22-testing-and-conformance.md)

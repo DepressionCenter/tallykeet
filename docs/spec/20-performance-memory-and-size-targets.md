@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 20 of the Tallykeet technical specification. It covers the targets for speed, memory, and download size. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 Every number here is a target for an engine that does not exist yet. Phase 0 records the reference machine, and each later phase publishes measurements against these targets. A target is never quoted as a performance claim.
 
@@ -87,6 +87,7 @@ This page described the targets for speed, memory, and download size. The next p
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 19, Integration with Privatium](19-integration-with-privatium.md)
 - [Section 21, Packaging, license, and governance](21-packaging-license-and-governance.md)

@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 15 of the Tallykeet technical specification. It covers the JavaScript interface that an application calls. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 This is a sketch. The package name is `tallykeet`. The other names are placeholders.
 
@@ -121,6 +121,7 @@ This page described the JavaScript interface that an application calls. The next
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 14, Data sources, import, export, and add-ins](14-data-sources-import-export-and-add-ins.md)
 - [Section 16, Security and resource limits](16-security-and-resource-limits.md)

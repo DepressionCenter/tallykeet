@@ -15,7 +15,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is the index of the design specification for Tallykeet, an embedded SQL query engine for data analysis, written in plain JavaScript. It records the requirements, the evidence gathered from testing existing libraries, the proposed architecture and SQL features, and a phased plan for building the engine. It is written for maintainers, contributors, and coding agents who need to know what the engine should do and why.
 
-**Planned:** nothing described on this page has been built yet. Every function name, statement, target, and estimate is a proposal. Pages that describe working behavior will be added to this folder as each phase is delivered.
+**Planned:** the section pages describe a design, and most of it is not built. Every function name, statement, target, and estimate is a proposal. The [usage page](usage.md) and the [architecture page](architecture.md) describe the parts that exist.
 
 The project's slogan is "Small footprint. Powerful SQL analytics. All in one browser tab."
 
@@ -101,6 +101,8 @@ The section pages hold the full planned design for Tallykeet and the order in wh
 
 ### Additional resources
 
+- [Usage](usage.md)
+- [Architecture](architecture.md)
 - [Documentation index](README.md)
 - [Project instructions](../AGENTS.md)
 - [Skills index](../SKILLS.md)

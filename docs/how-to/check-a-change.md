@@ -62,7 +62,7 @@ This command reads text and catches mistakes. It cannot catch code that hides a 
 
 ### Conclusion
 
-A change is ready to commit when `npm run check` ends without an error. If a probe starts to pass, remove it from `tests/harness/expected-failures.json` in the same change.
+A change is ready to commit when `npm run check` ends without an error. If a probe starts to pass or a benchmark statement starts to run, remove it from `tests/harness/expected-failures.json` in the same change.
 
 ### Additional resources
 

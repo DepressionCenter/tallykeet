@@ -11,13 +11,14 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 [Back to project README](../README.md)
 
-These pages describe the planned design of Tallykeet and the parts that exist today. They also help contributors check a change, write documentation, and prepare project instructions.
+These pages describe the parts of Tallykeet that exist today and the planned design. They also help contributors check a change, write documentation, and prepare project instructions.
 
 ### Guides
 
-- [Technical specification and implementation plan](specification.md): the planned design of the engine, the evidence behind it, and the phased plan for building it. Only the interface files and the checks exist so far.
-- [Architecture](architecture.md): the layout of the repository, the interface files that exist today, and the rules that the tools enforce.
-- [Decision records](decisions/README.md): the choices that the whole engine depends on, such as value types, rules for NULL, and calendars.
+- [Usage](usage.md): how to register data, run a statement, and read the result, and the parts of SQL that the engine runs today.
+- [Architecture](architecture.md): the layout of the repository, the stages a statement passes through, and the files to copy for a new function or operator.
+- [Technical specification and implementation plan](specification.md): the planned design of the engine, the evidence behind it, and the phased plan for building it. Most of the design is not built.
+- [Decision records](decisions/README.md): the choices that the whole engine depends on, such as value types, rules for NULL, calendars, and result labels.
 - [Check a change before you commit](how-to/check-a-change.md): the commands that check a change, and what each one looks for.
 - [Run the test harness](how-to/run-the-test-harness.md): commands for the SQL probes and the speed benchmark, and the meaning of their output.
 - [Templates](templates/README.md): starting points for a work-package brief, a method sheet, and a fixture file.

@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 17 of the Tallykeet technical specification. It covers how R, Python, and Lua could be connected later. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 None of this is in version 1.0. The requirement for now is that the architecture leaves room for it. Section 17.7 lists the provisions that are part of the core design from Phase 1.
 
@@ -116,6 +116,7 @@ This page described how R, Python, and Lua could be connected later. The next pa
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 16, Security and resource limits](16-security-and-resource-limits.md)
 - [Section 18, Integration with DataLaVista](18-integration-with-datalavista.md)

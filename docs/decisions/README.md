@@ -25,6 +25,7 @@ A decision record states one choice that the whole engine depends on, the reason
 | [0004](0004-calendars.md) | Calendars and period boundaries | Accepted on 2026-12-27 |
 | [0005](0005-source-language-and-tools.md) | Source language, type check, and build tools | Proposed |
 | [0006](0006-interface-conventions.md) | Error codes, default settings, and the default schema | Proposed |
+| [0007](0007-values-labels-and-unbuilt-sql.md) | Types of values, result labels, and SQL that is not built | Proposed |
 
 A record with the status "Proposed" takes effect when the pull request that adds it is merged. Until then it describes what the first interface files assume.
 

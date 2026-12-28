@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 14 of the Tallykeet technical specification. It covers how data gets in and out: built-in readers, JavaScript values as tables, add-ins, and remote databases. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 A source exposes a relation. A person can query a registered document without first converting it to a table by hand. The reader still parses and validates the data, and a query that needs a sort or a join index may materialize part of it.
 
@@ -309,6 +309,7 @@ This page described how data gets in and out: built-in readers, JavaScript value
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 13, Data profiling and analytical safeguards](13-data-profiling-and-analytical-safeguards.md)
 - [Section 15, Public API](15-public-api.md)

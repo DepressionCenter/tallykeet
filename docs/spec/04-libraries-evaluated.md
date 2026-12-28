@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 4 of the Tallykeet technical specification. It covers the libraries that were looked at, how well each handles SQL, and why none was adopted. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 This section is measured and sourced. "Tested" means the library ran in the probe and the benchmark. "Read" means only its package, documentation, or repository page was read.
 
@@ -131,6 +131,7 @@ This page described the libraries that were looked at, how well each handles SQL
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 3, Evidence gathered](03-evidence-gathered.md)
 - [Section 5, Build-or-adopt decision](05-build-or-adopt-decision.md)
