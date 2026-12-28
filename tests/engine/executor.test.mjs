@@ -28,6 +28,8 @@ import { NOT_READY } from '../../src/core/operators.js';
 import { BIGINT, BOOLEAN, DOUBLE, INTEGER, NULL_TYPE, TEXT } from '../../src/core/type-rules.js';
 import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from '../../src/exec/driver.js';
 import { GroupTable } from '../../src/exec/group-table.js';
+import { compileExpression } from '../../src/exec/expressions.js';
+import { aggregateOperator } from '../../src/exec/operators/aggregate.js';
 import { scanOperator } from '../../src/exec/operators/scan.js';
 import { arithmetic, compare, divide, logic, not } from '../../src/exec/kernels.js';
 import { concatVectors, constantVector, createValidity, gather, makeVector, setNull, sliceVector, valueAt } from '../../src/exec/vectors.js';
@@ -259,6 +261,31 @@ test('both drivers hand on every batch, call next again after NOT_READY, and clo
         assert.ok(failure instanceof RangeError);
         assert.equal(failing.calls[failing.calls.length - 1], 'close');
     }
+});
+
+test('the aggregation operator counts its result before it builds it, and gives everything back when it closes', () => {
+    const registry = createFunctionRegistry(BUILT_IN_FUNCTIONS);
+    // Grain of the input: one row for each of 1,000 keys. The result therefore has 1,000 groups.
+    const groupCount = 1000;
+    const input = scriptedOperator([{ length: groupCount, columns: [vectorOf(INTEGER, Array.from({ length: groupCount }, (_, row) => row))] }, null]);
+    const counting = /** @type {import('../../src/core/functions.js').GroupedAggregate<any>} */ (registry.resolve('COUNT', []).implementation);
+    const operator = aggregateOperator(input.operator, [compileExpression({ kind: 'column', index: 0, type: INTEGER, nullable: false })], [{ aggregate: counting, args: [] }],
+        [{ name: '', type: INTEGER, nullable: false }, { name: '', type: BIGINT, nullable: false }]);
+    const real = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 10000000, timeMs: 60000 } }).context;
+    /** @type {Array<number>} */
+    const reserved = [];
+    let released = 0;
+    const context = { ...real, reserve: (/** @type {number} */ bytes) => { reserved.push(bytes); real.reserve(bytes); }, release: (/** @type {number} */ bytes) => { released += bytes; real.release(bytes); } };
+    operator.open(context);
+    assert.equal(operator.next(), NOT_READY);
+    const before = reserved.length;
+    const result = operator.next();
+    assert.ok(result !== null && result !== NOT_READY && result.length === groupCount);
+    // Four bytes for each key, eight for each count, and a validity bitmap of 125 bytes for each of the two columns.
+    assert.deepEqual(reserved.slice(before), [groupCount * (4 + 8) + 2 * 125]);
+    assert.equal(operator.next(), null);
+    operator.close();
+    assert.equal(released, reserved.reduce((total, bytes) => total + bytes, 0));
 });
 
 test('both drivers give back the memory of one step before the next step starts', async () => {

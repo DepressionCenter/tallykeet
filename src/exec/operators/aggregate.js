@@ -28,7 +28,7 @@
 
 import { NOT_READY } from '../../core/operators.js';
 import { GroupTable } from '../group-table.js';
-import { BATCH_ROWS, sliceBatch } from '../vectors.js';
+import { BATCH_ROWS, sliceBatch, slotBytes } from '../vectors.js';
 
 /** @typedef {import('../../core/columns.js').Batch} Batch */
 /** @typedef {import('../expressions.js').CompiledExpression} CompiledExpression */
@@ -36,7 +36,7 @@ import { BATCH_ROWS, sliceBatch } from '../vectors.js';
 /**
  * One aggregate call, ready to run.
  * @typedef {object} AggregateStep
- * @property {import('../../core/functions.js').GroupedAggregate<any>} aggregate The four parts of the aggregate.
+ * @property {import('../../core/functions.js').GroupedAggregate<any>} aggregate The five parts of the aggregate.
  * @property {Array<CompiledExpression>} args The arguments, over the input's columns. Empty for COUNT(*).
  */
 
@@ -131,6 +131,11 @@ export function aggregateOperator(input, keys, steps, schema) {
                     return NOT_READY;
                 }
                 const groupCount = table === null ? 1 : table.count;
+                // The result holds one slot for each group in every column, and a validity bitmap at most.
+                // It stays until its last batch is handed on, so it is counted before it is built.
+                const outputBytes = schema.reduce((bytes, column) => bytes + groupCount * slotBytes(column.type) + ((groupCount + 7) >> 3), 0);
+                context.reserve(outputBytes);
+                reservedBytes += outputBytes;
                 const keyColumns = table === null ? [] : table.keyVectors();
                 output = { length: groupCount, columns: [...keyColumns, ...steps.map((step, index) => step.aggregate.final(states[index], groupCount))] };
             }

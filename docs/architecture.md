@@ -66,6 +66,7 @@ The plan of a statement is a chain, read from the source upward: scan, filter fo
 - An expression is compiled once into a closure. The closure calls a loop in `src/exec/kernels.js` once for each batch. The work for each row happens inside those loops, and the engine generates no source text.
 - `CASE` and `COALESCE` compute a branch only for the rows that take it. A division in a branch that a row skips therefore reports nothing for that row.
 - The source for an array of objects builds a typed column the first time a statement reads it and keeps it for later statements.
+- The grouping operator counts its group table, the state of every aggregate, and its result. The sort counts the rows that it holds.
 - Each part of an expression counts the vector that it computes for a batch toward the memory limit, through `reserveTemporary` of the context. New text counts in full. Text that a part only passes on counts as one slot for each row. The driver gives this memory back after each step.
 - A scan request carries a function named `reserve`. A source that keeps storage of its own calls it with the size of the columns that the scan reads, before it builds any of them. The source for an array of objects counts a column in every statement that reads it, so a statement counts the same memory every time it runs.
 
