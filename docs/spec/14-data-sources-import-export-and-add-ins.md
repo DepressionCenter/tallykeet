@@ -68,7 +68,7 @@ FROM read_xml('export.xml', path => '/HealthData/Record');
 
 The names in these calls are handles that the application registered. SQL cannot open a path or an address. Fetching a file is the host's job, which keeps network access and authentication out of the engine.
 
-Section 23.6 lists what these readers still need for a group of files, such as the file name as a column and a header line that is not the first line.
+Section 23.6 lists what these readers could offer for a group of files after version 1.0, such as the file name as a column and a header line that is not the first line.
 
 ### 14.4 Nested data in place
 

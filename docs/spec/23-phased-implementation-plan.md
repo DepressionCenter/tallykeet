@@ -287,7 +287,8 @@ Exit criteria:
 - Real connectors to hosted databases, written outside the library, and pushdown of whole plan fragments as SQL.
 - Data larger than memory through a storage adapter that the host approves.
 - Survival functions and more vendor syntax.
-- A geocoding add-in, and whatever is left of section 23.6.
+- Cleaning data and combining files, as section 23.6 lists the ideas, with a geocoding add-in among them.
+- Tools that work on SQL text, as section 23.7 lists them: a verifier, a minifier, and a simplifier.
 
 ### 23.3 Foundation pull requests
 
@@ -355,33 +356,35 @@ This list is adapted from the second draft. The foundation covers its original i
 
 ### 23.6 Cleaning data and combining files
 
-The maintainer listed these needs on 2026-12-28, so that a later phase can plan them. Nothing in this section is scheduled or built. Every name is a proposal, and the phase in each table is a suggestion.
+The maintainer listed these needs on 2026-12-28 and decided on the same day that all of them wait until after the first stable release, version 1.0. They are ideas. Nothing in this section is scheduled or built, every name is a proposal, and some of it may never be built.
+
+The work that an earlier phase already plans stays in that phase. This section moves only the parts that are still missing.
 
 Researchers often receive many files that were never meant to be combined. The next table lists the situations that the maintainer described, what this specification already plans for each, and what is still missing.
 
-| Situation | Planned already | Still missing | Suggested phase |
-|---|---|---|---|
-| A folder of CSV exports from a glucose portal such as Dexcom's, one file for each participant. The name of each file holds the medical record number (MRN). | `read_csv` over one file that the host registered (14.3) | One handle for a group of files, and an option that adds the file name as a column. A text function then takes the MRN out of the name. | 4 |
-| Several lists of participants with different columns | `UNION ALL`, which matches columns by position | `UNION ALL BY NAME`, which matches columns by name and gives NULL for a column that a list does not have. A report says which list lacks which column. | 4 |
-| Freestyle Libre exports. The headings start a few lines down, and the line differs between an export by the participant and an export by the clinic. The clinic's export has one more line, with the name of the participant. | A `header` option (14.3) | A way to find the header line by its content. The person names two or three columns that must be there, and the reader uses the first line that has them all. | 4 |
-| Surveys of ecological momentary assessment, which ask short questions several times a day. One export has a column for each question, another has a row for each question, and an analysis in R needs both in one table with a column for each question. | `PIVOT` and `UNPIVOT` (Phase 4) | A worked example that brings both layouts together, and a table that maps the wording of a question to a column name | 4 |
-| JSON with one object for each SharePoint list item, where one field holds an array of IDs. A query has to list the IDs or keep only the items that have a given ID. | Path access and `UNNEST` (14.4) | `ARRAY_CONTAINS(array, value)` and `ARRAY_OVERLAPS(a, b)`, so that a filter needs no `UNNEST` | 8 |
-| Arrays in two fields that belong in one list, such as the attendees and the presenters of an event | `UNNEST` of each field, joined with `UNION` | `ARRAY_CONCAT(a, b, ...)` and `ARRAY_DISTINCT(a)` | 8 |
-| Identifiers such as MRNs that are numbers in one file and text in another, with zeros in front in only some of them | Identifiers that look like numbers stay text, and zeros in front are kept (7.2) | `NORMALIZE_ID(x, length)`, which returns text with zeros in front up to a stated length. A diagnostic when a join compares an identifier that is a number with one that is text. | 4 |
+| Situation | Planned already | Still missing |
+|---|---|---|
+| A folder of CSV exports from a glucose portal such as Dexcom's, one file for each participant. The name of each file holds the medical record number (MRN). | `read_csv` over one file that the host registered (14.3) | One handle for a group of files, and an option that adds the file name as a column. A text function then takes the MRN out of the name. |
+| Several lists of participants with different columns | `UNION ALL`, which matches columns by position | `UNION ALL BY NAME`, which matches columns by name and gives NULL for a column that a list does not have. A report says which list lacks which column. |
+| Freestyle Libre exports. The headings start a few lines down, and the line differs between an export by the participant and an export by the clinic. The clinic's export has one more line, with the name of the participant. | A `header` option (14.3) | A way to find the header line by its content. The person names two or three columns that must be there, and the reader uses the first line that has them all. |
+| Surveys of ecological momentary assessment, which ask short questions several times a day. One export has a column for each question, another has a row for each question, and an analysis in R needs both in one table with a column for each question. | `PIVOT` and `UNPIVOT` (Phase 4) | A worked example that brings both layouts together, and a table that maps the wording of a question to a column name |
+| JSON with one object for each SharePoint list item, where one field holds an array of IDs. A query has to list the IDs or keep only the items that have a given ID. | Path access and `UNNEST` (14.4) | `ARRAY_CONTAINS(array, value)` and `ARRAY_OVERLAPS(a, b)`, so that a filter needs no `UNNEST` |
+| Arrays in two fields that belong in one list, such as the attendees and the presenters of an event | `UNNEST` of each field, joined with `UNION` | `ARRAY_CONCAT(a, b, ...)` and `ARRAY_DISTINCT(a)` |
+| Identifiers such as MRNs that are numbers in one file and text in another, with zeros in front in only some of them | Identifiers that look like numbers stay text, and zeros in front are kept (7.2) | `NORMALIZE_ID(x, length)`, which returns text with zeros in front up to a stated length. A diagnostic when a join compares an identifier that is a number with one that is text. |
 
 DuckDB has two of the missing parts, and both were tried here. Its `read_csv` takes a list of files, adds the file name as a column with `filename`, and matches columns by name with `union_by_name`. It also has `UNION ALL BY NAME`. The names above follow it where they can.
 
 The next table lists the functions that the maintainer asked for by kind.
 
-| Kind | Proposed functions | Points to settle | Suggested phase |
-|---|---|---|---|
-| Recognize an identifier | `IS_MRN(x)`, `IS_INVOICE_NUMBER(x)`, and `EXTRACT_MRN(x)`, which finds one inside a longer text such as a file name | Each organization has its own format, so the host states the pattern. The engine has no built-in pattern. TRUE means that the text has the right form, and not that the number exists. | 4 |
-| Phone numbers | `IS_PHONE(x)`, `PARSE_PHONE(x)`, `FORMAT_PHONE(x, style)` | The rules of every country need a large table that changes often. The library could cover the United States and Canada and the international form, and an add-in could cover the rest. | 4 |
-| Postal addresses | `PARSE_ADDRESS(x)`, which returns the street number, the street, the unit, the city, the state, and the postal code, and `FORMAT_ADDRESS(parts)` | No rule can split every address correctly. The function returns the parts that it found and says when it is unsure. United States addresses come first. | 7 |
-| Location of an address, and the address of a location | `GEOCODE(address)`, `REVERSE_GEOCODE(latitude, longitude)` | Both need an outside service, so they belong in an add-in with network access. The privacy rules below apply. | After 1.0 |
-| Numbers in text | `ISNUMERIC(x)` | SQL Server returns 1 for a plus sign, a minus sign, or a currency symbol alone. The native function would be TRUE only when `TRY_CAST` to a number succeeds, and the SQL Server profile would keep SQL Server's answer. Section 9.7 would get a row for it. | 1 |
-| JSON | `JSON_VALUE`, `JSON_QUERY`, `JSON_EXISTS`, `JSON_ARRAY_LENGTH`, `JSON_KEYS` | Phase 8 already plans JSON path functions and `JSON_TABLE`. This list names the functions to include. | 8 |
-| XML | `XML_VALUE(x, path)`, `XML_QUERY(x, path)`, `XML_EXISTS(x, path)`, and an `XMLTABLE`-style table function | XPath support is possible. The evaluator that browsers have needs a document object, which Node.js, Deno, and web workers do not have, so the library needs its own. It could start with the path syntax of the XML reader (14.2) and grow toward XPath 1.0. | 8 |
+| Kind | Proposed functions | Points to settle |
+|---|---|---|
+| Recognize an identifier | `IS_MRN(x)`, `IS_INVOICE_NUMBER(x)`, and `EXTRACT_MRN(x)`, which finds one inside a longer text such as a file name | Each organization has its own format, so the host states the pattern. The engine has no built-in pattern. TRUE means that the text has the right form, and not that the number exists. |
+| Phone numbers | `IS_PHONE(x)`, `PARSE_PHONE(x)`, `FORMAT_PHONE(x, style)` | The rules of every country need a large table that changes often. The library could cover the United States and Canada and the international form, and an add-in could cover the rest. |
+| Postal addresses | `PARSE_ADDRESS(x)`, which returns the street number, the street, the unit, the city, the state, and the postal code, and `FORMAT_ADDRESS(parts)` | No rule can split every address correctly. The function returns the parts that it found and says when it is unsure. United States addresses come first. |
+| Location of an address, and the address of a location | `GEOCODE(address)`, `REVERSE_GEOCODE(latitude, longitude)` | Both need an outside service, so they belong in an add-in with network access. The privacy rules below apply. |
+| Numbers in text | `ISNUMERIC(x)` | SQL Server returns 1 for a plus sign, a minus sign, or a currency symbol alone. The native function would be TRUE only when `TRY_CAST` to a number succeeds, and the SQL Server profile would keep SQL Server's answer. Section 9.7 would get a row for it. The SQL Server profile of Phase 6 may need the function earlier. |
+| JSON | `JSON_VALUE`, `JSON_QUERY`, `JSON_EXISTS`, `JSON_ARRAY_LENGTH`, `JSON_KEYS` | Phase 8 already plans JSON path functions and `JSON_TABLE`, and that stays. This list names more functions for later. |
+| XML | `XML_VALUE(x, path)`, `XML_QUERY(x, path)`, `XML_EXISTS(x, path)`, and an `XMLTABLE`-style table function | XPath support is possible. The evaluator that browsers have needs a document object, which Node.js, Deno, and web workers do not have, so the library needs its own. It could start with the path syntax of the XML reader (14.2) and grow toward XPath 1.0. |
 
 The maintainer also asked for other parts that help to combine files. These five are suggestions, and nobody has discussed them yet:
 
@@ -400,6 +403,18 @@ These rules protect participants, and they apply to every part of this section:
 - A geocoding add-in sends addresses to an outside service. It is off until the host turns it on. Its use with participant data needs a review by the institution first, and this specification does not say that any service is suitable.
 - A column with an identifier can have the sensitivity tag of section 13.5, and columns computed from it get the tag too.
 - Every test and example uses made-up identifiers, names, and addresses.
+
+### 23.7 Tools that work on SQL text
+
+The maintainer added these three ideas on 2026-12-28. They also wait until after version 1.0, and some of them may never be built.
+
+| Tool | Work | Points to settle |
+|---|---|---|
+| Parser and verifier | Checks a statement without running it. It reports each problem with its line and column: a syntax error, an unknown table or column, or values of types that do not fit. | The engine has a parser and a binder, and both stop at the first problem. A verifier is more useful when it reports every problem that it can find. It also has to work for a table that is declared and not loaded yet. |
+| Minifier | Writes a statement in the shortest form that means the same. It removes comments, line breaks, and spaces that the statement does not need. DataLaVista could use it for the statements that it saves. | Text values and quoted names must stay exactly as they are. A comment that a person wrote on purpose is lost, so the tool keeps the original when asked. The short form must parse to the same syntax tree as the original, and a test checks that. |
+| Simplifier | Rewrites a statement into one that is easier to read and gives the same result. Examples are a subquery that becomes a join, a nested `CASE` that becomes a flat one, and a condition that is written twice. | The same result must hold for every input, including NULL and duplicate rows. Many rewrites that look right are wrong for one of those. Each rewrite therefore needs a proof or a test against the slow interpreter on generated data. A judgment of what is easier to read is a matter of opinion, so the tool shows its result as a suggestion and changes nothing by itself. |
+
+All three tools need a part that writes a syntax tree back as SQL text. The connectors of section 14.9 need the same part when they send a piece of a plan to a remote database, which section 23.2 also places after version 1.0. One printer can serve all of them.
 
 ### Conclusion
 
