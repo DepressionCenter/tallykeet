@@ -317,6 +317,21 @@ test('two columns whose names differ only in letter case are told apart by an ex
     assert.match(String(error.suggestion), /same letter case/);
 });
 
+test('two SELECT aliases whose names differ only in letter case are told apart by an exact name', () => {
+    const database = new Database();
+    assert.deepEqual(database.querySync('SELECT 1 AS a, 2 AS A, a + 10 AS x, A + 10 AS y').toRows(), [{ a: 1, A: 2, x: 11, y: 12 }]);
+    assert.equal(database.querySync('SELECT TRUE AS a, FALSE AS A WHERE A').rowCount, 0);
+    assert.equal(database.querySync('SELECT TRUE AS a, FALSE AS A WHERE a').rowCount, 1);
+    assert.deepEqual(database.querySync('SELECT 2 AS n, 3 AS N GROUP BY N, n HAVING N > n').toRows(), [{ n: 2, N: 3 }]);
+    // The second item sees only the alias before it, so a name in any letter case means that alias.
+    assert.deepEqual(database.querySync('SELECT 1 AS Ab, AB + 1 AS aB, "aB" + 1 AS c').toRows(), [{ Ab: 1, aB: 2, c: 3 }]);
+    for (const sql of ['SELECT 1 AS Ab, 2 AS aB, ab + 1 AS c', 'SELECT 1 AS Ab, 2 AS aB WHERE AB > 0']) {
+        const error = statementError(database, sql, ERROR_CODES.AMBIGUOUS_COLUMN, /more than one alias that "(ab|AB)" can mean/);
+        assert.match(String(error.suggestion), /same letter case/);
+        assert.ok(error.position !== undefined);
+    }
+});
+
 test('values of types that do not fit together are an error that names the types and no value', () => {
     const database = createDatabase();
     const cases = [

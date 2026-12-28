@@ -118,11 +118,14 @@ export function bindSelect(statement, environment) {
 
     /* ### State of one statement ### */
 
-    /** @type {Map<string, {index: number, expression: Expression}>} */
+    // The aliases of the SELECT list, under their names without regard to letter case. Each list is in the order of the items.
+    /** @type {Map<string, Array<{index: number, name: string, expression: Expression}>>} */
     const aliases = new Map();
     statement.items.forEach((item, index) => {
-        if (item.alias !== null && !aliases.has(matchKey(item.alias.name))) {
-            aliases.set(matchKey(item.alias.name), { index, expression: item.expression });
+        if (item.alias !== null) {
+            const sameName = aliases.get(matchKey(item.alias.name)) ?? [];
+            sameName.push({ index, name: item.alias.name, expression: item.expression });
+            aliases.set(matchKey(item.alias.name), sameName);
         }
     });
     /** @type {Array<import('./bound.js').BoundAggregateCall>} */
@@ -185,6 +188,29 @@ export function bindSelect(statement, environment) {
     };
 
     /**
+     * Finds the SELECT alias that a name means. The rule is the one that findColumn applies to
+     * columns: letter case is set aside, unless more than one alias then fits.
+     * @param {string} name
+     * @param {number} visibleAliases Only the SELECT items before this position can be meant.
+     * @param {SourcePosition} position
+     * @returns {{index: number, name: string, expression: Expression}|undefined} The alias, or undefined when no visible item has such an alias.
+     * @throws {TallykeetError} With the code AMBIGUOUS_COLUMN when more than one visible alias
+     *     fits and not exactly one of them is written exactly like the name.
+     */
+    const findAlias = (name, visibleAliases, position) => {
+        const matches = (aliases.get(matchKey(name)) ?? []).filter((alias) => alias.index < visibleAliases);
+        if (matches.length <= 1) {
+            return matches[0];
+        }
+        const exact = matches.filter((alias) => alias.name === name);
+        if (exact.length !== 1) {
+            throw new TallykeetError(ERROR_CODES.AMBIGUOUS_COLUMN, `The SELECT list has more than one alias that "${name}" can mean.`,
+                { position, suggestion: 'Write the name with the same letter case as the alias you want, and give every item an alias of its own.' });
+        }
+        return exact[0];
+    };
+
+    /**
      * Checks the table name in front of a column or an asterisk.
      * @param {import('../sql/syntax.js').Identifier} qualifier
      */
@@ -216,8 +242,8 @@ export function bindSelect(statement, environment) {
         if (index >= 0) {
             return { kind: 'column', index, type: tableColumns[index].type, nullable: tableColumns[index].nullable };
         }
-        const alias = node.path.length === 1 ? aliases.get(matchKey(identifier.name)) : undefined;
-        if (alias !== undefined && alias.index < context.visibleAliases) {
+        const alias = node.path.length === 1 ? findAlias(identifier.name, context.visibleAliases, identifier.position) : undefined;
+        if (alias !== undefined) {
             aliasUses += 1;
             // TODO: compute an aliased expression once for each row and share the result between its uses.
             // That removes the growth that MAX_ALIAS_EXPANSION limits, and it lets a filter on an alias of

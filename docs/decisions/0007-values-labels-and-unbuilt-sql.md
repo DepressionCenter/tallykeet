@@ -62,7 +62,7 @@ A missing key, `null`, and `undefined` are all NULL. The engine reads only the o
 
 #### Names and labels
 
-1. The engine matches a name without regard to letter case, whether the name is in quotes or not. DuckDB does the same. When two columns differ only in letter case, a name written exactly like one of them means that one.
+1. The engine matches a name without regard to letter case, whether the name is in quotes or not. DuckDB does the same. When two columns differ only in letter case, a name written exactly like one of them means that one. The same holds for two aliases of the `SELECT` list. A name that fits more than one column or alias, and is written exactly like none of them, is an error with the code `TK2003`.
 2. A result column takes its label from its alias. Without an alias, a plain column keeps the name it has in the table. Any other expression is labelled with its text as written in the statement.
 3. Two result columns with the same label are not built. The statement fails and asks for an alias.
 4. A plain name in `ORDER BY` means a result column first, and a column of the table second. The SQL standard rules this.
