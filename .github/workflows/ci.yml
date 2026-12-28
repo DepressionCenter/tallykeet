@@ -3,7 +3,7 @@
 # Author(s): Gabriel Mongefranco.
 # Created: 2026-12-27
 # Last Modified: 2026-12-27
-# Summary: Runs every check of the package on each pull request and on each push to the main branch.
+# Summary: Runs every check of the package on a pull request that changes checked files, and when a person starts a run by hand.
 # Notes: See README file for documentation and full license information.
 #
 # Copyright © 2026-2027 The Regents of the University of Michigan
@@ -22,11 +22,21 @@
 
 name: Checks
 
+# Each run uses paid minutes of GitHub Actions, so this workflow runs as little as it can.
+# A pull request starts one job, and only when it changes a file that the checks read.
+# The job checks the pull request as merged into its target branch, so no second run
+# follows the merge. A person can start a run from the Actions tab at any time.
 on:
   pull_request:
-  push:
-    branches:
-      - main
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
 
 # The checks only read the repository. They need no other permission and no secret.
 permissions:
@@ -41,12 +51,13 @@ jobs:
   checks:
     name: Checks on Node.js ${{ matrix.node }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The limit stops a job that hangs before it uses many minutes.
+    timeout-minutes: 5
     strategy:
-      fail-fast: false
       matrix:
-        # 20 is the oldest version the package supports. The others are newer long-term support versions.
-        node: [20, 22, 24]
+        # A pull request is checked on version 20, the oldest one the package supports. A run that a
+        # person starts by hand also covers the newer long-term support versions.
+        node: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[20, 22, 24]' || '[20]') }}
     steps:
       # Each action is pinned to the commit of a release, so that a moved tag cannot change what runs.
       - name: Check out the repository

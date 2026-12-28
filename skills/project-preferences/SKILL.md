@@ -53,7 +53,9 @@ The `src` folder also holds files named `code-sample-*`. They are samples of the
 
 Run `npm ci` once. It installs the two development tools from the lock file.
 
-Run `npm run check` before every commit. It runs the type check, the tests, the SQL probes, the benchmark on two days of synthetic data, the build with its size report, and the check for forbidden constructs. It stops at the first check that fails. [Check a change before you commit](../../docs/how-to/check-a-change.md) describes each check, and the same checks run on every pull request.
+Run `npm run check` before every commit. It runs the type check, the tests, the SQL probes, the benchmark on two days of synthetic data, the build with its size report, and the check for forbidden constructs. It stops at the first check that fails. [Check a change before you commit](../../docs/how-to/check-a-change.md) describes each check.
+
+GitHub Actions runs the same checks on a pull request that changes the source, the tests, the scripts, or a package file. Each run uses paid minutes. Run `npm run check` on your machine first, and push your commits to a pull request together and not one at a time, because every push starts a new run. Do not add a trigger, a job, or a version of Node.js to the workflow without the maintainer's agreement.
 
 Report each command that you ran and its outcome. Write "Not run" for a check that you did not run.
 

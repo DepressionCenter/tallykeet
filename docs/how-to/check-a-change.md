@@ -13,7 +13,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-This page lists the commands that check a change to Tallykeet, and says what each one looks for. Run them before you commit. It is for contributors and coding agents. The same commands run on every pull request.
+This page lists the commands that check a change to Tallykeet, and says what each one looks for. Run them before you commit. It is for contributors and coding agents. GitHub runs the same commands on a pull request, as the last section describes.
 
 ### Requirements
 
@@ -59,6 +59,17 @@ This command reads text and catches mistakes. It cannot catch code that hides a 
 ### Size report
 
 `npm run size` prints one line for each built file. The project has size targets and no hard limit, so this command does not fail on size. If a file is above its target, say why in your pull request. If it is above its review threshold, the maintainer has to agree before the change is merged. The targets are in `scripts/size-targets.json`.
+
+### Checks on GitHub
+
+GitHub Actions runs the same commands on a pull request. Each run uses paid minutes, so the workflow in `.github/workflows/ci.yml` runs as little as it can.
+
+- A pull request starts one job, on Node.js 20, which is the oldest version the package supports.
+- The job starts only when the pull request changes a file under `src`, `tests`, or `scripts`, a package file, `tsconfig.json`, or the workflow itself. A change to documentation alone starts no job.
+- The job checks the pull request as merged into its target branch. No second run follows the merge.
+- To check Node.js 20, 22, and 24 at once, open the Actions tab, choose "Checks", and choose "Run workflow".
+
+You can keep the number of runs low. Run `npm run check` on your machine first, and push your commits together, because every push to an open pull request starts a new run.
 
 ### Conclusion
 
