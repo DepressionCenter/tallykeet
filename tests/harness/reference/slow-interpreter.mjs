@@ -416,7 +416,9 @@ function group(grouping, rows, notes) {
 
 /**
  * Reads the rows of a registered table from the objects of the host, one value for each
- * column of the table. Only an own key counts, and a missing key is NULL.
+ * column of the table. Only an own key counts, and a missing key is NULL. A JavaScript
+ * BigInt is a whole number like any other. A table holds one only when a BIGINT holds it
+ * exactly, because the engine refuses to register a larger one.
  * @param {import('../../../src/core/catalog.js').RelationEntry} relation
  * @param {ReadonlyArray<Record<string, unknown>>} records
  * @returns {Array<Array<Value>>}
@@ -424,7 +426,10 @@ function group(grouping, rows, notes) {
 function tableRows(relation, records) {
     return records.map((record) => relation.columns.map((column) => {
         const value = Object.prototype.hasOwnProperty.call(record, column.name) ? record[column.name] : null;
-        return value === undefined ? null : /** @type {Value} */ (value);
+        if (value === undefined) {
+            return null;
+        }
+        return typeof value === 'bigint' ? Number(value) : /** @type {Value} */ (value);
     }));
 }
 

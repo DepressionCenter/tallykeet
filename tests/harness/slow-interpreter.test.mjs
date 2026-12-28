@@ -134,6 +134,11 @@ test('the slow interpreter follows the rules of the native profile in cases that
 
     // A missing key is NULL, and a key is never read from the prototype of an object.
     assert.deepEqual(rowsOf('SELECT "__proto__" AS p, "constructor" AS c, n AS n FROM keys ORDER BY n'), [[5, 'a', 1], [null, null, 2]]);
+
+    // A JavaScript BigInt in a table is a whole number like any other.
+    const whole = { m: [{ v: 1n }, { v: 5000000000n }, { v: null }] };
+    assert.deepEqual(runSlowly('SELECT v AS v, v / 2 AS half, v + 1 AS next FROM m ORDER BY v', whole).rows, [[1, 0.5, 2], [5000000000, 2500000000, 5000000001], [null, null, null]]);
+    assert.deepEqual(runSlowly('SELECT SUM(v) AS total, MAX(v) AS top FROM m', whole), { columns: [{ name: 'total', type: 'BIGINT' }, { name: 'top', type: 'BIGINT' }], rows: [[5000000001, 5000000000]], diagnostics: [], ordered: false });
 });
 
 /* ### The engine against the interpreter ### */
@@ -171,9 +176,14 @@ test('the engine and the slow interpreter agree on an empty table, on hostile ke
     const tables = {
         nothing: [],
         keys: JSON.parse('[{"__proto__": 5, "constructor": "a", "to string": 1.5, "n": 1}, {"n": 2}, {"__proto__": null, "constructor": "", "n": 3}]'),
-        x: [{ x: NaN }, { x: 1.5 }, { x: null }, { x: -Infinity }, { x: -0 }, { x: 0 }, { x: NaN }, { x: Infinity }]
+        x: [{ x: NaN }, { x: 1.5 }, { x: null }, { x: -Infinity }, { x: -0 }, { x: 0 }, { x: NaN }, { x: Infinity }],
+        // JavaScript BigInt values, alone in a column and beside a fraction.
+        whole: [{ v: 1n, mixed: 1n }, { v: 2n, mixed: 2.5 }, { v: 5000000000n, mixed: null }, { v: null, mixed: 3n }]
     };
     const comparison = await compareAll(tables, [
+        'SELECT v AS v, mixed AS mixed FROM whole',
+        'SELECT v / 2 AS half, v + 1 AS next, v * mixed AS product FROM whole ORDER BY v',
+        'SELECT SUM(v) AS total, AVG(v) AS mean, MAX(mixed) AS top, COUNT(mixed) AS n FROM whole',
         'SELECT COUNT(*) AS n FROM nothing',
         'SELECT 1 AS one FROM nothing',
         'SELECT COUNT(*) AS n, 1 + 1 AS k FROM nothing GROUP BY 1 + 1',
@@ -194,7 +204,7 @@ test('the engine and the slow interpreter agree on an empty table, on hostile ke
     ], { everyNthAlsoAsync: 1 });
     assertNoDifference(comparison.differing, 'over the hand-written tables');
     // Every statement but one gives a result. The one with AND fails on both sides, because its right side is computed.
-    assert.deepEqual({ compared: comparison.compared, results: comparison.results }, { compared: 17, results: 16 });
+    assert.deepEqual({ compared: comparison.compared, results: comparison.results }, { compared: 20, results: 19 });
 });
 
 /* ### The tools of the comparison ### */
