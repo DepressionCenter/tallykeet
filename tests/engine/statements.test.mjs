@@ -439,6 +439,16 @@ test('a statement that needs more memory than its limit stops with the code RESO
     }
 });
 
+test('the state of every aggregate counts toward the memory limit', () => {
+    const database = new Database({ limits: { memoryBytes: 2000 } });
+    database.register('t', Array.from({ length: 64 }, (_, index) => ({ id: index })));
+    assert.deepEqual(database.querySync('SELECT COUNT(*) AS n, MAX(id) AS hi FROM t').toRows(), [{ n: 64, hi: 63 }]);
+    // One hundred aggregates over 64 groups hold far more than 2,000 bytes of state, whatever the result holds.
+    const manyAggregates = Array.from({ length: 100 }, (_, index) => `COUNT(id + ${index}) >= 0`).join(' AND ');
+    statementError(database, `SELECT 1 AS k FROM t GROUP BY id HAVING ${manyAggregates}`, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 2000 bytes/);
+    statementError(database, `SELECT 1 AS k FROM t HAVING ${manyAggregates}`, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 2000 bytes/);
+});
+
 /* ### Grouping at size ### */
 
 test('grouping finds every distinct key among many, for whole numbers, text, and NULL', () => {

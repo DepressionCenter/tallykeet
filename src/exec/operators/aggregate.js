@@ -24,7 +24,7 @@
 // This file is the pattern for an operator that has to read all of its input before it
 // can answer. It reads one batch in each call of next and returns NOT_READY, so that the
 // driver can check for cancellation between batches. It reserves the memory it holds,
-// and close gives the memory back.
+// which is the group table and the state of every aggregate, and close gives the memory back.
 
 import { NOT_READY } from '../../core/operators.js';
 import { GroupTable } from '../group-table.js';
@@ -67,6 +67,22 @@ export function aggregateOperator(input, keys, steps, schema) {
     let reservedBytes = 0;
 
     /**
+     * Reserves the memory that the group table and the aggregate states gained since the last call.
+     * @param {import('../../core/operators.js').ExecutionContext} executionContext
+     * @throws {import('../../core/errors.js').TallykeetError} With the code RESOURCE_LIMIT when the statement's memory limit would be passed.
+     */
+    const reserveGrowth = (executionContext) => {
+        let heldBytes = table === null ? 0 : table.bytes;
+        steps.forEach((step, index) => {
+            heldBytes += step.aggregate.bytes(states[index]);
+        });
+        if (heldBytes > reservedBytes) {
+            executionContext.reserve(heldBytes - reservedBytes);
+            reservedBytes = heldBytes;
+        }
+    };
+
+    /**
      * Adds one batch to the groups.
      * @param {Batch} batch
      * @param {import('../../core/operators.js').ExecutionContext} executionContext
@@ -79,10 +95,6 @@ export function aggregateOperator(input, keys, steps, schema) {
         if (table !== null) {
             groups = table.assign(keys.map((key) => key.evaluate(batch, executionContext)), length);
             groupCount = table.count;
-            if (table.bytes > reservedBytes) {
-                executionContext.reserve(table.bytes - reservedBytes);
-                reservedBytes = table.bytes;
-            }
         } else if (noGroups.length < length) {
             noGroups = new Int32Array(length);
             groups = noGroups;
@@ -90,6 +102,7 @@ export function aggregateOperator(input, keys, steps, schema) {
         steps.forEach((step, index) => {
             step.aggregate.step(states[index], groupCount, groups, length, step.args.map((arg) => arg.evaluate(batch, executionContext)));
         });
+        reserveGrowth(executionContext);
     };
 
     return {
@@ -102,6 +115,7 @@ export function aggregateOperator(input, keys, steps, schema) {
             output = null;
             emitted = 0;
             input.open(executionContext);
+            reserveGrowth(executionContext);
         },
         next() {
             if (context === null) {

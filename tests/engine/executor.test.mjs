@@ -175,6 +175,15 @@ test('merging two states of an aggregate gives the same result as one pass over 
         aggregate.merge(first, 4, second, secondToFirst, 4);
         assert.deepEqual(valuesOf(aggregate.final(first, 4)), valuesOf(aggregate.final(onePass, 4)), `${name}(${input ?? '*'})`);
         assert.deepEqual(valuesOf(aggregate.final(aggregate.init(), 2)), name === 'COUNT' ? [0, 0] : [null, null], `${name}(${input ?? '*'}) over no rows`);
+
+        // The memory an aggregate reports has to grow with the number of groups, because the memory limit relies on it.
+        const small = aggregate.bytes(aggregate.init());
+        const manyGroups = aggregate.init();
+        const row = whole.map((vector) => sliceVector(vector, 0, 1));
+        for (let group = 0; group < 500; group += 1) {
+            aggregate.step(manyGroups, group + 1, Int32Array.of(group), 1, row);
+        }
+        assert.ok(small > 0 && aggregate.bytes(manyGroups) >= small + 500, `${name}(${input ?? '*'}) reports ${aggregate.bytes(manyGroups)} bytes for 500 groups`);
     }
 });
 

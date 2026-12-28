@@ -137,7 +137,8 @@ export function sortOperator(input, keys) {
                 }
                 if (batch !== null) {
                     // The sorted copy needs as much memory again as the input, so each batch counts twice.
-                    const bytes = 2 * batch.columns.reduce((total, column) => total + vectorBytes(column), 0);
+                    // The list of row numbers that is sorted needs four bytes for each row.
+                    const bytes = 2 * batch.columns.reduce((total, column) => total + vectorBytes(column), 0) + 4 * batch.length;
                     context.reserve(bytes);
                     reservedBytes += bytes;
                     batches.push(batch);

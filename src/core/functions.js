@@ -105,6 +105,8 @@ export const REVIEW_STATUSES = Object.freeze({
  *     Adds group j of the other state to group groupMap[j] of the target, for every j below count.
  * @property {(state: State, groupCount: number) => import('./columns.js').ColumnVector} final
  *     Returns one value for each group. It must not change the state.
+ * @property {(state: State) => number} bytes Returns an estimate of the memory that the state holds, in bytes.
+ *     The operator counts it toward the memory limit of the statement, so it has to grow as the state grows.
  */
 
 /**

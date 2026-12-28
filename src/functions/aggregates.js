@@ -21,11 +21,12 @@
 // limitations under the License.
 
 
-// To add an aggregate, copy one of the objects below. Each one has the four parts of a
+// To add an aggregate, copy one of the objects below. Each one has the five parts of a
 // GroupedAggregate: init creates the state, step adds a batch of rows, merge adds one
-// state to another, and final returns one value for each group. The state holds one
-// slot for each group in arrays indexed by group number, and it grows as groups appear.
-// Then add one entry for each argument type to the list at the end of this file.
+// state to another, final returns one value for each group, and bytes reports the memory
+// that the state holds. The state holds one slot for each group in arrays indexed by
+// group number, and it grows as groups appear. Then add one entry for each argument
+// type to the list at the end of this file.
 
 import { FUNCTION_KINDS, FUNCTION_LANGUAGES } from '../core/functions.js';
 import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, TEXT } from '../core/type-rules.js';
@@ -39,6 +40,9 @@ import { allocateValues, createValidity, isValid, makeVector, numbersOf, setVali
 
 // Groups that a new state has room for.
 const INITIAL_GROUPS = 16;
+
+// What one slot of an array of text values costs. The text itself belongs to the data that the statement reads.
+const TEXT_SLOT_BYTES = 8;
 
 /* ### State arrays ### */
 
@@ -133,7 +137,8 @@ function countOf(countsRows) {
                 target.counts[groupMap[group]] += slotOf(other.counts, group);
             }
         },
-        final: (state, groupCount) => makeVector(BIGINT, firstSlots(state.counts, groupCount), null, groupCount)
+        final: (state, groupCount) => makeVector(BIGINT, firstSlots(state.counts, groupCount), null, groupCount),
+        bytes: (state) => state.counts.byteLength
     };
 }
 
@@ -182,7 +187,8 @@ function sumOf(type) {
                 }
             }
         },
-        final: (state, groupCount) => makeVector(type, firstSlots(state.sums, groupCount), validityOfSeen(state.seen, groupCount), groupCount)
+        final: (state, groupCount) => makeVector(type, firstSlots(state.sums, groupCount), validityOfSeen(state.seen, groupCount), groupCount),
+        bytes: (state) => state.sums.byteLength + state.seen.byteLength
     };
 }
 
@@ -225,7 +231,8 @@ const average = {
             }
         }
         return makeVector(DOUBLE, averages, validityOfSeen(seen, groupCount), groupCount);
-    }
+    },
+    bytes: (state) => state.sums.byteLength + state.counts.byteLength
 };
 
 /* ### MIN and MAX ### */
@@ -285,7 +292,8 @@ function extremeOfNumbers(type, wantsLargest) {
             const values = /** @type {Uint8Array|Int32Array|Float64Array} */ (allocateValues(type, groupCount));
             values.set(state.best.subarray(0, Math.min(groupCount, state.best.length)));
             return makeVector(type, values, validityOfSeen(state.seen, groupCount), groupCount);
-        }
+        },
+        bytes: (state) => state.best.byteLength + state.seen.byteLength
     };
 }
 
@@ -328,7 +336,8 @@ function extremeOfTexts(wantsLargest) {
                 values[group] = state.seen[group] === 1 ? state.best[group] : '';
             }
             return makeVector(TEXT, values, validityOfSeen(state.seen, groupCount), groupCount);
-        }
+        },
+        bytes: (state) => state.best.length * TEXT_SLOT_BYTES + state.seen.byteLength
     };
 }
 

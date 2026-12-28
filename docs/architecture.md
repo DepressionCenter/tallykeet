@@ -80,7 +80,7 @@ Each of these files is written as the example for more of its kind.
 | To add | Copy | Other files to change |
 |---|---|---|
 | A scalar function | An entry of `src/functions/text.js` | None for a function in an existing family. A new family file needs one line in `src/functions/builtins.js`. |
-| An aggregate | An object of `src/functions/aggregates.js`, with its four parts: `init`, `step`, `merge`, and `final` | None |
+| An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | None |
 | An operator that works one batch at a time | `src/exec/operators/filter.js` | The planner |
 | An operator that reads all of its input first | `src/exec/operators/aggregate.js` | The planner |
 | A diagnostic | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |

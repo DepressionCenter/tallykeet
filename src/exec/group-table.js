@@ -31,6 +31,8 @@ import { allocateValues, createValidity, isValid, makeVector, numbersOf, setNull
 const INITIAL_GROUPS = 64;
 // Slots of the hash table for each group it has room for. Two keeps the table at most half full.
 const SLOTS_PER_GROUP = 2;
+// Rough cost of one distinct text of a text key: its slot in the list and its entry in the lookup.
+const TEXT_LOOKUP_BYTES = 48;
 // The code that stands for NULL when a row is hashed. Any fixed number works.
 const NULL_HASH = 0x5BD1E995;
 
@@ -89,11 +91,16 @@ export class GroupTable {
     }
 
     /**
-     * An estimate of the memory the table holds, without the text values of text keys.
+     * An estimate of the memory the table holds. The text of a text key belongs to the data
+     * that the statement reads, so only the list and the lookup of the distinct texts count.
      * @returns {number} Bytes.
      */
     get bytes() {
-        return this.#slots.byteLength + this.#groupHashes.byteLength + this.#keyTypes.length * this.#capacity * 9;
+        let distinctTexts = 0;
+        for (const texts of this.#texts) {
+            distinctTexts += texts.length;
+        }
+        return this.#slots.byteLength + this.#groupHashes.byteLength + this.#keyTypes.length * this.#capacity * 9 + distinctTexts * TEXT_LOOKUP_BYTES;
     }
 
     /**
