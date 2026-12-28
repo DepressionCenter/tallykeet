@@ -1,0 +1,301 @@
+// This file is part of Tallykeet
+// src/sources/object-rows.js
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-27
+// Last Modified: 2026-12-27
+// Summary: Reads an array of plain objects as a table, and builds each typed column the first time a statement reads it.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
+import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT } from '../core/type-rules.js';
+import { SQL_TYPES } from '../core/types.js';
+import { allocateValues, BATCH_ROWS, createValidity, makeVector, setNull, sliceVector } from '../exec/vectors.js';
+
+/** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
+/** @typedef {import('../core/types.js').SqlType} SqlType */
+
+/**
+ * What the source learned about one key of the objects when the table was registered.
+ * @typedef {object} ColumnProfile
+ * @property {string} name The key as written in the objects.
+ * @property {number} booleans Rows that hold true or false.
+ * @property {number} integers Rows that hold a whole number that fits an INTEGER.
+ * @property {number} wholeNumbers Rows that hold a larger whole number that a BIGINT holds exactly.
+ * @property {number} fractions Rows that hold any other number, including NaN, the infinities, and negative zero.
+ * @property {number} texts Rows that hold a text value.
+ * @property {string} unsupported A kind of value in this column that the engine cannot store yet, or an empty string.
+ */
+
+const hasOwnProperty = Object.prototype.hasOwnProperty;
+
+/**
+ * Counts one value toward the profile of its column.
+ * @param {ColumnProfile} profile
+ * @param {unknown} value
+ */
+function countValue(profile, value) {
+    switch (typeof value) {
+        case 'undefined':
+            return;
+        case 'boolean':
+            profile.booleans += 1;
+            return;
+        case 'number':
+            // Negative zero is equal to zero and is still a different value, so it counts as a fraction.
+            if ((value | 0) === value && (value !== 0 || 1 / value > 0)) {
+                profile.integers += 1;
+            } else if (Number.isSafeInteger(value) && value !== 0) {
+                profile.wholeNumbers += 1;
+            } else {
+                profile.fractions += 1;
+            }
+            return;
+        case 'bigint':
+            if (value >= MIN_INTEGER && value <= MAX_INTEGER) {
+                profile.integers += 1;
+            } else if (value >= -MAX_EXACT_BIGINT && value <= MAX_EXACT_BIGINT) {
+                profile.wholeNumbers += 1;
+            } else {
+                profile.unsupported = 'a whole number above 9007199254740991';
+            }
+            return;
+        case 'string':
+            profile.texts += 1;
+            return;
+        case 'object':
+            if (value !== null) {
+                profile.unsupported = value instanceof Date ? 'a date' : 'a nested value';
+            }
+            return;
+        default:
+            profile.unsupported = 'a function or a symbol';
+    }
+}
+
+/**
+ * Decides the SQL type of a column from its profile. A text value that looks like a
+ * number stays text, so that identifiers keep their leading zeros.
+ * @param {ColumnProfile} profile
+ * @param {string} tableName The table name, for the error message.
+ * @returns {SqlType}
+ * @throws {TallykeetError} With the code NOT_IMPLEMENTED for a column that holds a kind of
+ *     value without storage, or values of more than one kind.
+ */
+function typeOfProfile(profile, tableName) {
+    if (profile.unsupported !== '') {
+        throw notImplemented(`store ${profile.unsupported}`, {
+            suggestion: `The column "${profile.name}" of the table "${tableName}" holds such a value. Leave the column out, or turn its values into text or numbers.`
+        });
+    }
+    const numbers = profile.integers + profile.wholeNumbers + profile.fractions;
+    const values = profile.booleans + numbers + profile.texts;
+    if (values === 0) {
+        return NULL_TYPE;
+    }
+    if (profile.booleans === values) {
+        return BOOLEAN;
+    }
+    if (profile.texts === values) {
+        return TEXT;
+    }
+    if (numbers === values) {
+        return profile.fractions > 0 ? DOUBLE : profile.wholeNumbers > 0 ? BIGINT : INTEGER;
+    }
+    throw notImplemented('store a column that holds values of more than one kind', {
+        suggestion: `The column "${profile.name}" of the table "${tableName}" mixes kinds of value, such as numbers and text. Give every row a value of the same kind.`
+    });
+}
+
+/**
+ * Creates a source over an array of plain objects. Each object is a row, and each key is a column.
+ *
+ * The array is read in place and is not copied. Registering inspects every row once to
+ * learn the columns and their types. A typed column is built the first time a statement
+ * reads it, and it is then kept for later statements. The source reads only the own keys
+ * of each object, so a key such as "__proto__" is a column like any other. An object from
+ * another frame or another script context is a plain object too.
+ *
+ * Grain: one row for each element of the array, in the order of the array.
+ * @param {string} tableName The table name, for error messages.
+ * @param {ReadonlyArray<unknown>} rows The objects. A key that an object lacks is NULL in that row,
+ *     and so is a value of null or undefined.
+ * @returns {import('../core/sources.js').Source}
+ * @throws {TallykeetError} With the code NOT_IMPLEMENTED when a row is not a plain object or a
+ *     column holds values that the engine cannot store yet.
+ */
+export function createObjectRowsSource(tableName, rows) {
+    const rowCount = rows.length;
+
+    /* ### Inspect the rows ### */
+    /** @type {Map<string, ColumnProfile>} */
+    const profiles = new Map();
+    // True when a row has a prototype other than the Object.prototype of this script context.
+    let hasForeignRows = false;
+    for (let row = 0; row < rowCount; row += 1) {
+        const record = /** @type {Record<string, unknown>} */ (rows[row]);
+        const prototype = record === null || typeof record !== 'object' ? undefined : Object.getPrototypeOf(record);
+        if (prototype !== Object.prototype && prototype !== null) {
+            // A plain object from another frame has the Object.prototype of that frame, which itself has no prototype.
+            if (prototype === undefined || Array.isArray(record) || Object.getPrototypeOf(prototype) !== null) {
+                throw notImplemented('read rows that are not plain objects', {
+                    suggestion: `The table "${tableName}" has such a row. Register an array of objects that have one key for each column.`
+                });
+            }
+            hasForeignRows = true;
+        }
+        const keys = Object.keys(record);
+        for (let index = 0; index < keys.length; index += 1) {
+            let profile = profiles.get(keys[index]);
+            if (profile === undefined) {
+                profile = { name: keys[index], booleans: 0, integers: 0, wholeNumbers: 0, fractions: 0, texts: 0, unsupported: '' };
+                profiles.set(keys[index], profile);
+            }
+            countValue(profile, record[keys[index]]);
+        }
+    }
+
+    /** @type {Array<import('../core/columns.js').ColumnSchema>} */
+    const schema = [];
+    /** @type {Map<string, SqlType>} */
+    const types = new Map();
+    for (const profile of profiles.values()) {
+        const type = typeOfProfile(profile, tableName);
+        const values = profile.booleans + profile.integers + profile.wholeNumbers + profile.fractions + profile.texts;
+        types.set(profile.name, type);
+        schema.push({ name: profile.name, type, nullable: values < rowCount });
+    }
+
+    /* ### Build columns on demand ### */
+    /** @type {Map<string, ColumnVector>} */
+    const builtColumns = new Map();
+
+    const changedError = () => new TallykeetError(ERROR_CODES.SOURCE_CHANGED,
+        `The data of the table "${tableName}" changed after the table was registered.`,
+        { suggestion: 'Call touch with the name of the table after you change its data, and then run the statement again.' });
+
+    /**
+     * Builds the typed column of one key by reading every row once.
+     * @param {string} name The key.
+     * @param {SqlType} type The type that registering found.
+     * @returns {ColumnVector}
+     * @throws {TallykeetError} With the code SOURCE_CHANGED when a value no longer fits the type.
+     */
+    const buildColumn = (name, type) => {
+        const values = allocateValues(type, rowCount);
+        const numbers = /** @type {Uint8Array|Int32Array|Float64Array} */ (values);
+        const texts = /** @type {Array<string>} */ (values);
+        /** @type {Uint8Array|null} */
+        let validity = null;
+        // A name that an object can inherit, such as "constructor", is read only when the object has a key of its own.
+        const inherited = hasForeignRows || name in Object.prototype;
+        for (let row = 0; row < rowCount; row += 1) {
+            const record = /** @type {Record<string, unknown>} */ (rows[row]);
+            if (record === null || typeof record !== 'object') {
+                throw changedError();
+            }
+            let value = inherited && !hasOwnProperty.call(record, name) ? undefined : record[name];
+            if (value === undefined || value === null) {
+                if (validity === null) {
+                    validity = createValidity(rowCount, true);
+                }
+                setNull(validity, row);
+                continue;
+            }
+            if (typeof value === 'bigint') {
+                value = Number(value);
+            }
+            switch (type.name) {
+                case SQL_TYPES.BOOLEAN:
+                    if (typeof value !== 'boolean') {
+                        throw changedError();
+                    }
+                    numbers[row] = value ? 1 : 0;
+                    break;
+                case SQL_TYPES.INTEGER:
+                    if (typeof value !== 'number' || (value | 0) !== value) {
+                        throw changedError();
+                    }
+                    numbers[row] = value;
+                    break;
+                case SQL_TYPES.BIGINT:
+                    if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+                        throw changedError();
+                    }
+                    numbers[row] = value;
+                    break;
+                case SQL_TYPES.DOUBLE:
+                    if (typeof value !== 'number') {
+                        throw changedError();
+                    }
+                    numbers[row] = value;
+                    break;
+                case SQL_TYPES.TEXT:
+                    if (typeof value !== 'string') {
+                        throw changedError();
+                    }
+                    texts[row] = value;
+                    break;
+                default:
+                    // The column held no value when it was registered, and it holds one now.
+                    throw changedError();
+            }
+        }
+        return makeVector(type, values, validity, rowCount);
+    };
+
+    /**
+     * @param {string} name A column of the schema.
+     * @returns {ColumnVector} The whole column.
+     */
+    const columnNamed = (name) => {
+        let column = builtColumns.get(name);
+        if (column === undefined) {
+            const type = types.get(name);
+            if (type === undefined) {
+                throw new TallykeetError(ERROR_CODES.SOURCE_FAILED, `The table "${tableName}" has no column named "${name}".`);
+            }
+            column = buildColumn(name, type);
+            builtColumns.set(name, column);
+        }
+        return column;
+    };
+
+    /**
+     * Yields the rows in batches. Number values are shared with the stored columns and not copied.
+     * @param {Array<ColumnVector>} columns The whole columns that the statement reads.
+     * @returns {Generator<import('../core/columns.js').Batch>}
+     */
+    function* batchesOf(columns) {
+        for (let start = 0; start < rowCount; start += BATCH_ROWS) {
+            const end = Math.min(start + BATCH_ROWS, rowCount);
+            yield { length: end - start, columns: columns.map((column) => sliceVector(column, start, end)) };
+        }
+    }
+
+    return {
+        describe: () => ({ schema, estimatedRows: rowCount }),
+        scan(request) {
+            if (rows.length !== rowCount) {
+                throw changedError();
+            }
+            const columns = request.columns.map(columnNamed);
+            // This source applies no filter, order, or limit. The engine applies all three.
+            return { applied: { filters: [], order: false, limit: false }, batches: batchesOf(columns) };
+        }
+    };
+}

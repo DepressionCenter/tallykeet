@@ -1,0 +1,336 @@
+// This file is part of Tallykeet
+// src/plan/bound.js
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-27
+// Last Modified: 2026-12-27
+// Summary: Describes the bound form of a statement, in which every name is resolved and every expression has a type.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+// The binder turns the syntax tree into these shapes. A bound expression holds no name:
+// a column is a position in the rows that the expression reads, and a function is an
+// entry of the registry. The planner and the executor read only bound shapes.
+
+/** @typedef {import('../core/types.js').SqlType} SqlType */
+/** @typedef {import('../sql/syntax.js').SourcePosition} SourcePosition */
+
+/**
+ * A column of the rows that the expression reads.
+ * @typedef {object} BoundColumn
+ * @property {'column'} kind
+ * @property {number} index Position of the column in those rows, starting at 0.
+ * @property {SqlType} type
+ * @property {boolean} nullable False only when no row can be NULL.
+ */
+
+/**
+ * A value written in the statement. NULL has the value null.
+ * @typedef {object} BoundConstant
+ * @property {'constant'} kind
+ * @property {number|string|boolean|null} value
+ * @property {SqlType} type
+ */
+
+/**
+ * @typedef {object} BoundNegate
+ * @property {'negate'} kind
+ * @property {BoundExpression} operand
+ * @property {SqlType} type
+ */
+
+/**
+ * @typedef {object} BoundNot
+ * @property {'not'} kind
+ * @property {BoundExpression} operand
+ * @property {SqlType} type
+ */
+
+/**
+ * Addition, subtraction, multiplication, or division of two numbers.
+ * @typedef {object} BoundArithmetic
+ * @property {'arithmetic'} kind
+ * @property {'+'|'-'|'*'|'/'} operator
+ * @property {BoundExpression} left
+ * @property {BoundExpression} right
+ * @property {SqlType} type
+ */
+
+/**
+ * Two text values joined into one.
+ * @typedef {object} BoundConcat
+ * @property {'concat'} kind
+ * @property {BoundExpression} left
+ * @property {BoundExpression} right
+ * @property {SqlType} type
+ */
+
+/**
+ * @typedef {object} BoundCompare
+ * @property {'compare'} kind
+ * @property {'='|'<>'|'<'|'<='|'>'|'>='} operator
+ * @property {BoundExpression} left
+ * @property {BoundExpression} right
+ * @property {SqlType} type
+ */
+
+/**
+ * @typedef {object} BoundLogic
+ * @property {'logic'} kind
+ * @property {'AND'|'OR'} operator
+ * @property {BoundExpression} left
+ * @property {BoundExpression} right
+ * @property {SqlType} type
+ */
+
+/**
+ * @typedef {object} BoundIsNull
+ * @property {'isNull'} kind
+ * @property {BoundExpression} operand
+ * @property {boolean} negated True for IS NOT NULL.
+ * @property {SqlType} type
+ */
+
+/**
+ * @typedef {object} BoundIn
+ * @property {'in'} kind
+ * @property {BoundExpression} operand
+ * @property {Array<BoundExpression>} list
+ * @property {boolean} negated True for NOT IN.
+ * @property {SqlType} type
+ */
+
+/**
+ * @typedef {object} BoundCase
+ * @property {'case'} kind
+ * @property {Array<{when: BoundExpression, then: BoundExpression}>} branches
+ * @property {BoundExpression|null} otherwise The ELSE value, or null when there is no ELSE.
+ * @property {SqlType} type
+ */
+
+/**
+ * The first argument that is not NULL.
+ * @typedef {object} BoundCoalesce
+ * @property {'coalesce'} kind
+ * @property {Array<BoundExpression>} args
+ * @property {SqlType} type
+ */
+
+/**
+ * NULL when two values are equal, and the first value otherwise.
+ * @typedef {object} BoundNullIf
+ * @property {'nullif'} kind
+ * @property {BoundExpression} left
+ * @property {BoundExpression} right
+ * @property {SqlType} type
+ */
+
+/**
+ * A call of a scalar function.
+ * @typedef {object} BoundCall
+ * @property {'call'} kind
+ * @property {import('../core/functions.js').FunctionEntry} entry
+ * @property {Array<BoundExpression>} args
+ * @property {SqlType} type
+ */
+
+/**
+ * The result of an aggregate. It exists only while a statement is bound. The binder
+ * replaces it with a column of the grouped rows before the planner sees the statement.
+ * @typedef {object} BoundAggregateResult
+ * @property {'aggregate'} kind
+ * @property {number} index Position of the aggregate in the statement's list of aggregate calls.
+ * @property {SqlType} type
+ */
+
+/**
+ * @typedef {BoundColumn|BoundConstant|BoundNegate|BoundNot|BoundArithmetic|BoundConcat|BoundCompare|BoundLogic|BoundIsNull|BoundIn|BoundCase|BoundCoalesce|BoundNullIf|BoundCall|BoundAggregateResult} BoundExpression
+ */
+
+/**
+ * One aggregate call of a statement.
+ * @typedef {object} BoundAggregateCall
+ * @property {import('../core/functions.js').FunctionEntry} entry
+ * @property {Array<BoundExpression>} args The arguments, over the rows before grouping. Empty for COUNT(*).
+ * @property {SqlType} type The type of the result.
+ * @property {boolean} nullable False only when the result is never NULL.
+ */
+
+/**
+ * One column of the result.
+ * @typedef {object} BoundOutput
+ * @property {string} name The label.
+ * @property {BoundExpression} expression
+ * @property {SqlType} type
+ * @property {boolean} nullable
+ * @property {Array<import('../core/lineage.js').LineageEdge>} lineage
+ */
+
+/**
+ * One sort key. It names a column of the result or holds an expression of its own.
+ * @typedef {object} BoundOrder
+ * @property {number} output Position of the result column to sort by, or -1 when the key is the expression.
+ * @property {BoundExpression|null} expression The key when it is not a result column, and null otherwise.
+ * @property {boolean} descending
+ * @property {boolean} nullsFirst
+ */
+
+/**
+ * A bound SELECT statement.
+ *
+ * Before grouping, a column index is a position in the table's list of columns. In a
+ * statement that groups, the outputs, the HAVING condition, and the sort keys read the
+ * grouped rows instead: first one column for each GROUP BY expression, then one for each aggregate call.
+ * @typedef {object} BoundSelect
+ * @property {import('../core/catalog.js').RelationEntry|null} relation The table, at the revision the statement was bound against, or null without FROM.
+ * @property {BoundExpression|null} where
+ * @property {{keys: Array<BoundExpression>, calls: Array<BoundAggregateCall>}|null} aggregate Null for a statement that does not group.
+ * @property {BoundExpression|null} having
+ * @property {Array<BoundOutput>} outputs
+ * @property {Array<BoundOrder>} order
+ * @property {number|null} limit The most rows to return, or null for no limit.
+ * @property {number} offset Rows to skip before the first one returned.
+ * @property {Array<import('../core/diagnostics.js').Diagnostic>} diagnostics Notes that the binder found without reading data.
+ */
+
+/**
+ * Lists the expressions directly inside an expression.
+ * @param {BoundExpression} expression
+ * @returns {Array<BoundExpression>}
+ */
+export function childrenOf(expression) {
+    switch (expression.kind) {
+        case 'negate':
+        case 'not':
+        case 'isNull':
+            return [expression.operand];
+        case 'arithmetic':
+        case 'concat':
+        case 'compare':
+        case 'logic':
+        case 'nullif':
+            return [expression.left, expression.right];
+        case 'in':
+            return [expression.operand, ...expression.list];
+        case 'case': {
+            const children = expression.branches.flatMap((branch) => [branch.when, branch.then]);
+            return expression.otherwise === null ? children : [...children, expression.otherwise];
+        }
+        case 'coalesce':
+        case 'call':
+            return expression.args;
+        default:
+            return [];
+    }
+}
+
+/**
+ * Copies an expression with each expression directly inside it replaced.
+ * @param {BoundExpression} expression
+ * @param {(child: BoundExpression) => BoundExpression} replace Returns the replacement of one inner expression.
+ * @returns {BoundExpression}
+ */
+export function mapChildren(expression, replace) {
+    switch (expression.kind) {
+        case 'negate':
+        case 'not':
+        case 'isNull':
+            return { ...expression, operand: replace(expression.operand) };
+        case 'arithmetic':
+        case 'concat':
+        case 'compare':
+        case 'logic':
+        case 'nullif':
+            return { ...expression, left: replace(expression.left), right: replace(expression.right) };
+        case 'in':
+            return { ...expression, operand: replace(expression.operand), list: expression.list.map(replace) };
+        case 'case':
+            return {
+                ...expression,
+                branches: expression.branches.map((branch) => ({ when: replace(branch.when), then: replace(branch.then) })),
+                otherwise: expression.otherwise === null ? null : replace(expression.otherwise)
+            };
+        case 'coalesce':
+        case 'call':
+            return { ...expression, args: expression.args.map(replace) };
+        default:
+            return expression;
+    }
+}
+
+/**
+ * Writes an expression as text in which two expressions that compute the same thing
+ * read the same. The binder uses it to match a SELECT item with a GROUP BY expression
+ * and to find repeated aggregate calls.
+ * @param {BoundExpression} expression
+ * @returns {string}
+ */
+export function fingerprint(expression) {
+    const inner = () => childrenOf(expression).map(fingerprint).join(',');
+    switch (expression.kind) {
+        case 'column':
+            return `column ${expression.index}`;
+        case 'constant':
+            return `${expression.type.name} ${typeof expression.value === 'number' ? String(expression.value) : JSON.stringify(expression.value)}`;
+        case 'aggregate':
+            return `aggregate ${expression.index}`;
+        case 'arithmetic':
+        case 'compare':
+        case 'logic':
+            return `${expression.operator}(${inner()})`;
+        case 'isNull':
+        case 'in':
+            return `${expression.kind}${expression.negated ? ' not' : ''}(${inner()})`;
+        case 'case':
+            return `case${expression.otherwise === null ? '' : ' else'}(${inner()})`;
+        case 'call':
+            return `call ${expression.entry.name}(${inner()})`;
+        default:
+            return `${expression.kind}(${inner()})`;
+    }
+}
+
+/**
+ * Says whether an expression can give NULL.
+ * @param {BoundExpression} expression
+ * @returns {boolean} False only when no row can be NULL.
+ */
+export function isNullable(expression) {
+    switch (expression.kind) {
+        case 'column':
+            return expression.nullable;
+        case 'constant':
+            return expression.value === null;
+        case 'isNull':
+            return false;
+        case 'arithmetic':
+            // A division by zero gives NULL under the native profile.
+            return expression.operator === '/' || isNullable(expression.left) || isNullable(expression.right);
+        case 'negate':
+        case 'not':
+        case 'concat':
+        case 'compare':
+        case 'logic':
+        case 'in':
+            return childrenOf(expression).some(isNullable);
+        case 'case':
+            return expression.otherwise === null || isNullable(expression.otherwise) || expression.branches.some((branch) => isNullable(branch.then));
+        case 'coalesce':
+            return expression.args.every(isNullable);
+        default:
+            return true;
+    }
+}
