@@ -46,6 +46,9 @@ function badInput(message, suggestion) {
     return new TallykeetError(ERROR_CODES.SOURCE_FAILED, message, { suggestion });
 }
 
+// Rough cost of one kept piece of decoded text beyond its characters, in bytes.
+const PART_OVERHEAD_BYTES = 32;
+
 // Rough cost of one parsed row in memory beyond the characters of its line, in bytes.
 const ROW_OVERHEAD_BYTES = 64;
 
@@ -75,9 +78,13 @@ async function readText(input, context) {
         }
         const parts = [];
         for await (const piece of input) {
-            context.reserve(2 * piece.byteLength);
             // A character can be cut in two by the end of a piece, so the decoder keeps the rest for the next piece.
-            parts.push(decoder.decode(piece, { stream: true }));
+            const decoded = decoder.decode(piece, { stream: true });
+            // An empty piece is not kept, so a stream of empty pieces holds no memory here.
+            if (decoded.length > 0) {
+                context.reserve(PART_OVERHEAD_BYTES + 2 * piece.byteLength);
+                parts.push(decoded);
+            }
         }
         parts.push(decoder.decode());
         return parts.join('');

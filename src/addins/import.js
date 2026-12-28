@@ -67,7 +67,7 @@ const BATCH_OVERHEAD_BYTES = 64;
  *     that does not fit its own schema, RESOURCE_LIMIT when a limit is passed, and CANCELLED.
  */
 export async function runImporter(installed, input, options, context) {
-    const label = `The importer "${installed.importer.name}" of the add-in "${installed.addinName}"`;
+    const label = `The importer "${installed.name}" of the add-in "${installed.addinName}"`;
     // The errors that this function creates itself. Each one may pass through the code of the importer unchanged.
     /** @type {WeakSet<object>} */
     const ownErrors = new WeakSet();
@@ -147,7 +147,7 @@ export async function runImporter(installed, input, options, context) {
             check,
             pause
         });
-        const source = await guarded('opened its input', () => installed.importer.open(/** @type {any} */ (counted), options, importContext));
+        const source = await guarded('opened its input', () => installed.open.call(installed.importer, /** @type {any} */ (counted), options, importContext));
         if (source === null || typeof source !== 'object' || typeof source.describe !== 'function' || typeof source.scan !== 'function') {
             throw failed('returned no source. Its open function must return an object with the functions describe and scan.', undefined);
         }

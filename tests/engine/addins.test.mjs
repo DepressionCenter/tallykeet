@@ -275,6 +275,20 @@ test('an import keeps to the memory limit and the time limit, and it can be canc
     const duringParse = { get aborted() { readings += 1; return readings > 3; }, addEventListener() {}, removeEventListener() {} };
     await failure(() => new Database().import('t', '{"a": 1}\n'.repeat(20000), { format: 'jsonl', signal: duringParse }), ERROR_CODES.CANCELLED);
     assert.ok(readings < 12, String(readings));
+    // Empty pieces of a stream hold no memory, so they cannot pass the limit unseen, and the import still reads what follows them.
+    const mostlyEmpty = (async function* give() {
+        for (let index = 0; index < 50000; index += 1) {
+            yield new Uint8Array(0);
+        }
+        yield new TextEncoder().encode('{"a": 1}');
+    })();
+    assert.equal((await new Database({ limits: { memoryBytes: 4096 } }).import('t', mostlyEmpty, { format: 'jsonl' })).rowCount, 1);
+    const tinyPieces = (async function* give() {
+        for (;;) {
+            yield new TextEncoder().encode(' ');
+        }
+    })();
+    await failure(() => new Database({ limits: { memoryBytes: 4096 } }).import('t', tinyPieces, { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /more memory/);
     // A stream that never gives its next piece does not hold the import: a cancel request and the time limit still end it.
     const never = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => undefined) }) });
     const stalled = new AbortController();
@@ -381,6 +395,12 @@ test('the engine keeps its own copy of imported columns, splits a large batch, a
     const result = database.querySync('SELECT COUNT(*) AS rows, COUNT(n) AS filled, SUM(n) AS total, MIN(s) AS low, MAX(s) AS high FROM t').toRows();
     assert.deepEqual(result, [{ rows: 5000, filled: 4999, total: 12497500, low: 'n0', high: 'n999' }]);
     assert.deepEqual(database.querySync('SELECT n, s FROM t ORDER BY s LIMIT 2').toRows(), [{ n: null, s: 'n0' }, { n: 1, s: 'n1' }]);
+    // The engine reads the name and the open function of an importer once, when it is installed. A later change does not count.
+    const changing = { name: 'steady', open: () => sourceOf([], []) };
+    database.use({ name: 'test-steady', version: '1', apiVersion: ADDIN_INTERFACE_VERSION, needs: [], install: (registry) => registry.importer(changing) });
+    Object.defineProperty(changing, 'name', { get() { throw new Error(SECRET); } });
+    Object.defineProperty(changing, 'open', { get() { throw new Error(SECRET); } });
+    assert.equal((await database.import('steady', '', { format: 'steady' })).rowCount, 0);
     // A Buffer of Node.js is a Uint8Array whose slice method shares memory. The engine still gets its own copy.
     const flags = Buffer.from([1, 0, 1]);
     const marks = Buffer.from([0b111]);

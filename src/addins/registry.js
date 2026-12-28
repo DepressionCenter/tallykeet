@@ -34,7 +34,9 @@ import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 /**
  * An importer together with the add-in that supplied it.
  * @typedef {object} InstalledImporter
- * @property {Importer} importer
+ * @property {Importer} importer The object that the add-in supplied. The engine reads no property of it after the installation.
+ * @property {string} name The name of the format, as it was when the importer was installed.
+ * @property {Importer['open']} open The open function, as it was when the importer was installed.
  * @property {string} addinName The name of the add-in, for error messages.
  * @property {boolean} builtIn True for an importer that ships with the engine. Its error messages are shown as they are.
  */
@@ -166,13 +168,16 @@ export function createAddinStore() {
             const registry = Object.freeze({
                 importer(importer) {
                     checkInstalling();
-                    if (importer === null || typeof importer !== 'object' || typeof importer.name !== 'string' || !IMPORTER_NAME.test(importer.name) || typeof importer.open !== 'function') {
+                    // Each property is read once, so that a getter cannot give another value or fail later.
+                    const format = importer === null || typeof importer !== 'object' ? undefined : importer.name;
+                    const open = importer === null || typeof importer !== 'object' ? undefined : importer.open;
+                    if (typeof format !== 'string' || !IMPORTER_NAME.test(format) || typeof open !== 'function') {
                         throw rejected(`${label} supplied an importer that the engine cannot use. An importer needs a function named open and a name of lower-case letters, digits, and underscores that starts with a letter.`);
                     }
-                    if (importers.has(importer.name) || pending.has(importer.name)) {
-                        throw rejected(`${label} supplied an importer named "${importer.name}", and an importer with that name is installed already.`);
+                    if (importers.has(format) || pending.has(format)) {
+                        throw rejected(`${label} supplied an importer named "${format}", and an importer with that name is installed already.`);
                     }
-                    pending.set(importer.name, { importer, addinName: name, builtIn });
+                    pending.set(format, { importer, name: format, open, addinName: name, builtIn });
                 },
                 exporter() {
                     checkInstalling();
