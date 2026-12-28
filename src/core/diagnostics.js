@@ -43,7 +43,9 @@ export const DIAGNOSTIC_CODES = Object.freeze({
     // A window frame counted in rows ran over tied sort keys, so the result depends on row order.
     UNSTABLE_FRAME_ORDER: 'unstable_frame_order',
     // Values were rounded when data was imported.
-    IMPORT_VALUES_ROUNDED: 'import_values_rounded'
+    IMPORT_VALUES_ROUNDED: 'import_values_rounded',
+    // The statement used a SELECT alias in WHERE, GROUP BY, HAVING, or a later SELECT item, which SQL Server rejects.
+    ALIAS_REUSE: 'alias_reuse'
 });
 
 /**

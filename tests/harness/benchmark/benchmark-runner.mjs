@@ -69,21 +69,33 @@ function resultIsExpected(query, rows, expected) {
 /**
  * Runs the benchmark. Each statement runs several times. The run fails when the result of
  * any of those runs differs from the expectation, or when the engine throws while it loads
- * data or runs a statement. An engine that reports itself as
- * not built yet, by throwing EngineUnavailableError, is the one case that does not fail the run.
+ * data or runs a statement.
+ *
+ * The engine reports a statement that needs a part of it that is not built by throwing
+ * EngineUnavailableError. Such a statement does not fail the run when the caller lists it
+ * as not built. The run is acceptable only when the list is exact: a listed statement
+ * that runs fails the run, and so does a statement that is not built and is not listed.
  * @param {number} days Length of the synthetic study. Must be one of RECORDED_SIZES_IN_DAYS.
  * @param {import('../lib/probe-runner.mjs').Engine} engine The engine to measure.
  * @param {(line: string) => void} log Receives each line of the report.
+ * @param {string[]} [expectedNotBuilt] Names of the benchmark statements that the engine cannot run yet.
  * @returns {Promise<{succeeded: boolean, engineMeasured: boolean, failures: string[]}>} Whether the run
  *     succeeded, whether the engine ran every statement, and one sentence for each failure.
  * @throws {RangeError} When no expectation is recorded for the number of days.
  */
-export async function runBenchmark(days, engine, log) {
+export async function runBenchmark(days, engine, log, expectedNotBuilt = []) {
     if (!RECORDED_SIZES_IN_DAYS.includes(days)) {
         throw new RangeError(`No expected results are recorded for a study of ${days} days.`);
     }
     /** @type {string[]} */
     const failures = [];
+    const listedAsNotBuilt = new Set(expectedNotBuilt);
+    for (const name of listedAsNotBuilt) {
+        if (!Object.prototype.hasOwnProperty.call(benchmarkQueries, name)) {
+            failures.push(`The list of statements that are not built names "${name}", and no benchmark statement has that name.`);
+            log(`The list of statements that are not built names "${name}", and no benchmark statement has that name. Remove it from the list.`);
+        }
+    }
 
     /* ### Generate the data ### */
     const tables = generateTables({ glucose: true, hr: true, events: true }, days);
@@ -128,6 +140,10 @@ export async function runBenchmark(days, engine, log) {
             const measured = await timeFastestRun(() => engine.query(query.sql, 'native'), isExpected);
             if (measured.unexpectedRuns === 0) {
                 log(`  ${engine.name}: ${Math.round(measured.bestMilliseconds)} ms, result as expected.`);
+                if (listedAsNotBuilt.has(name)) {
+                    failures.push(`The engine "${engine.name}" ran "${name}", which is still listed as not built. Remove it from the list in the same change.`);
+                    log(`  ${engine.name}: "${name}" IS STILL LISTED AS NOT BUILT.`);
+                }
             } else {
                 failures.push(`The engine "${engine.name}" gave an unexpected result for "${name}" in ${measured.unexpectedRuns} of ${TIMED_RUNS} runs.`);
                 log(`  ${engine.name}: RESULT DIFFERS FROM THE EXPECTATION in ${measured.unexpectedRuns} of ${TIMED_RUNS} runs.`);
@@ -135,8 +151,11 @@ export async function runBenchmark(days, engine, log) {
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             engineMeasured = false;
-            if (error instanceof EngineUnavailableError) {
+            if (error instanceof EngineUnavailableError && listedAsNotBuilt.has(name)) {
                 log(`  ${engine.name}: not measured. ${message}`);
+            } else if (error instanceof EngineUnavailableError) {
+                failures.push(`The engine "${engine.name}" cannot run "${name}", and the statement is not listed as not built: ${message}`);
+                log(`  ${engine.name}: NOT BUILT AND NOT LISTED. ${message}`);
             } else {
                 failures.push(`The engine "${engine.name}" failed on "${name}": ${message}`);
                 log(`  ${engine.name}: FAILED. ${message}`);

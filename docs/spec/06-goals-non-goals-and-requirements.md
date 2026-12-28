@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 6 of the Tallykeet technical specification. It covers the goals, the things the project will not do, and the numbered requirements. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 Everything from this section to section 25 is proposed unless a sentence says otherwise.
 
@@ -169,6 +169,7 @@ This page described the goals, the things the project will not do, and the numbe
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 5, Build-or-adopt decision](05-build-or-adopt-decision.md)
 - [Section 7, Architecture](07-architecture.md)

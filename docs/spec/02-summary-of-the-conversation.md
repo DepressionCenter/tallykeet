@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 2 of the Tallykeet technical specification. It covers the requests, answers, and corrections that shaped the design, in the order they were made. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 ### 2.1 Requests in order
 
@@ -181,6 +181,7 @@ This page described the requests, answers, and corrections that shaped the desig
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 1, Purpose and scope](01-purpose-and-scope.md)
 - [Section 3, Evidence gathered](03-evidence-gathered.md)

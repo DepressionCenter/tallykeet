@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 8 of the Tallykeet technical specification. It covers the SQL statements the engine accepts, including saved queries, period functions, and the date dimension. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 ### 8.1 Query features by phase
 
@@ -316,6 +316,7 @@ This page described the SQL statements the engine accepts, including saved queri
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 7, Architecture](07-architecture.md)
 - [Section 9, Dialects and compatibility](09-dialects-and-compatibility.md)

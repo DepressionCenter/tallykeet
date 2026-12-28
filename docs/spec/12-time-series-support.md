@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 12 of the Tallykeet technical specification. It covers the features for data recorded over time, such as gap filling, time-range joins, and detecting the sampling period. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 Wearable and sensor data is the main workload. This section collects the operations for it. Syntax and names are proposals. Where a vendor already has a name for an operation, the engine accepts that name in the matching profile: `date_bin` and `generate_series` for PostgreSQL, `DATE_BUCKET` and `GENERATE_SERIES` for SQL Server 2022, and partitioned outer joins for Oracle.
 
@@ -195,6 +195,7 @@ This page described the features for data recorded over time, such as gap fillin
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 11, Statistics and mathematics library](11-statistics-and-mathematics-library.md)
 - [Section 13, Data profiling and analytical safeguards](13-data-profiling-and-analytical-safeguards.md)

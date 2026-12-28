@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 10 of the Tallykeet technical specification. It covers how people add their own functions in SQL or JavaScript. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 AlaSQL's aggregate interface is one function called with a value, an accumulator, and a stage number. The stage decides whether the call is the first row, a later row, or the end. DataLaVista's 27 aggregates are written against it, and its three parallel families of percentile functions exist because one aggregate cannot be applied to rows and to arrays. The design below aims to make the common cases short and the unsafe cases impossible.
 
@@ -158,6 +158,7 @@ This page described how people add their own functions in SQL or JavaScript. The
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 9, Dialects and compatibility](09-dialects-and-compatibility.md)
 - [Section 11, Statistics and mathematics library](11-statistics-and-mathematics-library.md)

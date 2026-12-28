@@ -71,6 +71,7 @@ export const DEFAULT_SCHEMA = 'main';
  * @property {string} [profile] The dialect profile the definition was written under.
  * @property {string} [state] For a saved query: one of SAVED_QUERY_STATES.
  * @property {string} [stateReason] For a broken saved query: a sentence that names the missing object.
+ * @property {import('./sources.js').Source|import('./sources.js').AsyncSource} [source] For a table: the source of its rows at this revision.
  */
 
 /**

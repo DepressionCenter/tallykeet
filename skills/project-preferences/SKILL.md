@@ -34,7 +34,7 @@ You need Node.js 20 or later and npm. The two development tools, `typescript` an
 | Folder | Content | Rules |
 |---|---|---|
 | `src` | The engine | Plain JavaScript modules ending in `.js`. The limits under "Engine source" apply. |
-| `src/core` | One file per interface that the parts of the engine share | A brief says which of these files a package may change. |
+| `src/core` | The interfaces and rules that the parts of the engine share, one file for each | A brief says which of these files a package may change. |
 | `tests/engine` | Tests of the files under `src` | Files end in `.test.mjs` and use the test runner built into Node.js. |
 | `tests/harness` | SQL probes with known answers, and the speed benchmark | Expected values come from a reference. See "Tests and expected values". |
 | `tests/fixtures` | Fixture files for work packages | Copy `docs/templates/fixture-file.json`. |
@@ -53,7 +53,9 @@ The `src` folder also holds files named `code-sample-*`. They are samples of the
 
 Run `npm ci` once. It installs the two development tools from the lock file.
 
-Run `npm run check` before every commit. It runs the type check, the tests, the SQL probes, the benchmark on two days of synthetic data, the build with its size report, and the check for forbidden constructs. It stops at the first check that fails. [Check a change before you commit](../../docs/how-to/check-a-change.md) describes each check, and the same checks run on every pull request.
+Run `npm run check` before every commit. It runs the type check, the tests, the SQL probes, the benchmark on two days of synthetic data, the build with its size report, and the check for forbidden constructs. It stops at the first check that fails. [Check a change before you commit](../../docs/how-to/check-a-change.md) describes each check.
+
+GitHub Actions runs the same checks on a pull request that changes the source, the tests, the scripts, or a package file. Each run uses paid minutes. Run `npm run check` on your machine first, and push your commits to a pull request together and not one at a time, because every push starts a new run. Do not add a trigger, a job, or a version of Node.js to the workflow without the maintainer's agreement.
 
 Report each command that you ran and its outcome. Write "Not run" for a check that you did not run.
 
@@ -69,7 +71,8 @@ These rules apply to every file under `src`. The type check and `npm run check-f
 - Never make a network request. Only an add-in that the host installs may do that.
 - Never start a worker from a `blob:` or `data:` address. A worker starts from a script file that the host serves, or the host passes in a worker that it started.
 - Use only the interfaces that browsers, web workers, Node.js, and Deno share, such as typed arrays, `Intl`, `TextDecoder`, `AbortSignal`, and streams. `src/core/platform.js` describes the shape of each one that the engine needs.
-- Never read the time zone, the language, the collation, the date format, or the clock from the machine. The host states them in the options of the `Database`, and the engine reads the clock once for each statement.
+- Never read the time zone, the language, the collation, or the date format from the machine. The host states them in the options of the `Database`.
+- Read the clock only in two places. A statement takes one reading for its SQL functions, from the clock in the options of the `Database`. The drivers measure elapsed time for the time limit, and that reading never reaches a result.
 - Mark NULL in the validity bitmap of a column. Never use a special value for NULL, and never use JavaScript truthiness to decide whether a value is present.
 - Treat a table name, a column name, or an object key that comes from data as data. Read only an object's own keys, so that a key such as `__proto__` cannot reach a prototype.
 - Throw only `TallykeetError`, with a code from `src/core/errors.js`. A new kind of error gets a new code, and a code is never reused or renumbered.

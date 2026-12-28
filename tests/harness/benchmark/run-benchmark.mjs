@@ -23,10 +23,12 @@
 // Usage: node tests/harness/benchmark/run-benchmark.mjs [--days <number>]
 //   --days  Length of the synthetic study. 2 runs in about a second. 180 is the full
 //           size, with 2,592,000 readings per table, and needs about 1 GB of memory.
-// Exit codes: 0 when every result has the expected row count and checksum and the engine
-// either ran every statement or does not exist yet, 1 when a result differs or the engine
-// fails, 2 when the command line is wrong.
+// Exit codes: 0 when every result has the expected row count and checksum, and the engine
+// ran every statement except the ones that expected-failures.json lists under "benchmark"
+// as not built. 1 when a result differs, the engine fails, or that list is not exact.
+// 2 when the command line is wrong.
 
+import { readFileSync } from 'node:fs';
 import { createTallykeetEngine } from '../engines/tallykeet-engine.mjs';
 import { RECORDED_SIZES_IN_DAYS, runBenchmark } from './benchmark-runner.mjs';
 
@@ -54,5 +56,6 @@ try {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(2);
 }
-const outcome = await runBenchmark(days, await createTallykeetEngine(), (line) => console.log(line));
+const expectedFailures = JSON.parse(readFileSync(new URL('../expected-failures.json', import.meta.url), 'utf8'));
+const outcome = await runBenchmark(days, await createTallykeetEngine(), (line) => console.log(line), expectedFailures.benchmark);
 process.exitCode = outcome.succeeded ? 0 : 1;

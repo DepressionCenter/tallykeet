@@ -1,0 +1,185 @@
+<!--
+This file is part of Tallykeet
+Copyright © 2026-2027 The Regents of the University of Michigan
+Licensed under the GNU Free Documentation License v1.3 or later.
+See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license information.
+-->
+
+# Tallykeet
+
+## Usage
+
+[Back to project README](../README.md)
+
+### Summary
+
+This page shows you how to register data, run an SQL statement, and read the result with the parts of Tallykeet that exist today. The engine runs a `SELECT` over one table. It is for developers who embed the engine in an application and for contributors who test it.
+
+### Requirements
+
+You need Node.js 20 or later, or a current browser. The package is not published yet, so you load it from this repository.
+
+1. Run `npm ci` once.
+2. Run `npm run build`. It writes two files to the `dist` folder: `tallykeet.js` is a module, and `tallykeet.iife.js` is a script that defines the global name `Tallykeet`.
+
+### Run a first statement
+
+Every value in this example is synthetic.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+
+// Grain: one row per reading.
+database.register('readings', [
+    { participant: 'P01', day: 1, steps: 4200, minutes: 35 },
+    { participant: 'P01', day: 2, steps: 6100, minutes: 0 },
+    { participant: 'P02', day: 1, steps: null, minutes: 20 }
+]);
+
+const result = database.querySync(
+    'SELECT participant, COUNT(steps) AS days_with_steps, AVG(steps) AS mean_steps ' +
+    'FROM readings GROUP BY participant ORDER BY participant');
+
+result.toRows();
+// [ { participant: 'P01', days_with_steps: 2, mean_steps: 5150 },
+//   { participant: 'P02', days_with_steps: 0, mean_steps: null } ]
+```
+
+### Register data
+
+`register(name, data)` takes an array of plain objects. Each object is one row, and each key is one column. The engine reads the array in place and does not copy it. It inspects every row once to find the columns and their types.
+
+| Values in a column | SQL type |
+|---|---|
+| `true` and `false` | BOOLEAN |
+| Text | TEXT |
+| Whole numbers that fit 32 bits | INTEGER |
+| Larger whole numbers | BIGINT |
+| Numbers with a fraction | DOUBLE |
+| No value in any row | NULL |
+
+- A missing key, `null`, and `undefined` are all NULL. Zero, `false`, and an empty text are values.
+- Text that looks like a number stays text, so an identifier such as `007` keeps its zeros.
+- The engine cannot store a date, a nested object, or a column that mixes numbers and text yet. It refuses such a table and names the column.
+
+| Method | Purpose |
+|---|---|
+| `register(name, data)` | Adds a table. It returns the columns that the engine found and revision 1. |
+| `replace(name, data)` | Gives a table new data as its next revision. |
+| `touch(name)` | Inspects the data again after you changed it in place, and publishes the next revision. |
+| `unregister(name)` | Removes a table. It returns `false` when no table has the name. |
+
+If you change the data of a table in place and do not call `touch`, a later statement can stop with the error code `TK6001`.
+
+### Run a statement
+
+| Method | Behavior |
+|---|---|
+| `querySync(sql)` | Runs the statement on the calling thread and returns the result. |
+| `query(sql)` | Returns a promise of the result. The engine pauses at regular intervals, so a page stays responsive and a request to cancel can arrive. |
+
+Both methods take options as their third argument. Pass `undefined` as the second argument, because parameters are not built yet.
+
+```js
+const controller = new AbortController();
+const result = await database.query('SELECT participant, steps FROM readings', undefined, {
+    signal: controller.signal,   // call controller.abort() to stop the statement
+    maxRows: 10000               // a larger result is an error and is never cut short
+});
+```
+
+A statement may use at most 512 MiB of memory and 30 seconds. One MiB is 1,048,576 bytes. Set other limits with the `limits` option of the `Database`.
+
+- The memory of a statement includes the typed copy that the engine keeps of each column the statement reads. A column of one million numbers takes up to 8 million bytes. The count leaves out the objects that you registered, which your own code holds.
+- It also includes what the expressions of the statement compute, for 2,048 rows at a time.
+- A result counts about twice its size for a moment at the end of the statement, when the engine copies it into arrays of its own.
+- A statement that passes a limit ends with the code `TK5001`, also when it passed its time limit in its last step.
+
+### Read the result
+
+| Part of the result | Content |
+|---|---|
+| `columns` | One entry for each column: `position`, `name`, `type`, `nullable`, and `lineage` |
+| `rowCount` | The number of rows |
+| `toRows()` | The rows as objects. A NULL is `null`. |
+| `toColumns()` | The columns as arrays. A column of numbers with no NULL is a typed array. |
+| `diagnostics` | Notes about the result. Each has a `code`, a `severity`, a `count`, and a `message`. |
+
+The `lineage` of a column lists the table columns behind it. Each entry names the table and the column, and it says whether the value flows into the result or only filters, groups, or orders the rows.
+
+The engine reports two diagnostics today.
+
+| Code | Meaning |
+|---|---|
+| `division_by_zero` | A division by zero gave NULL. The count is the number of rows. |
+| `alias_reuse` | The statement used a `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, or a later `SELECT` item. SQL Server rejects that. |
+
+### SQL that the engine runs
+
+The parser accepts the parts below. The single-table probes in the test harness compare each of them with a reference database.
+
+- `SELECT` with expressions, aliases, `*`, and a table name before `*`
+- `FROM` with one registered table and an alias, or no `FROM`
+- `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` with `ASC`, `DESC`, `NULLS FIRST`, and `NULLS LAST`, `LIMIT`, and `OFFSET`
+- The operators `+`, `-`, `*`, `/`, `||`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, and `NOT`
+- `IS NULL`, `IS NOT NULL`, `IN` and `NOT IN` with a list of values, and `CASE WHEN`
+- The functions `COALESCE`, `NULLIF`, `UPPER`, and `LOWER`
+- The aggregates `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX`
+- A `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, and later `SELECT` items
+
+Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Joins, subqueries, window functions, `DISTINCT`, `LIKE`, `CAST`, dates, and parameters are among the parts that are not built.
+
+### Rules that can surprise
+
+These rules come from the [decision records](decisions/README.md).
+
+- A division gives a fraction, also for two whole numbers. `5 / 2` is 2.5.
+- A division by zero gives NULL and the diagnostic `division_by_zero`.
+- NULL sorts last in both directions unless the statement says `NULLS FIRST`.
+- Write a number with a fraction with an exponent, such as `1.5e0`. A number with a decimal point, such as `1.5`, is not built yet.
+- Adding or multiplying two INTEGER values is an error when the result does not fit 32 bits. Multiply one side by `1e0` to compute with DOUBLE.
+- Text plus text joins the two. Text plus a number is an error.
+- Names match without regard to letter case.
+
+### Handle errors
+
+The engine throws one class of error, `TallykeetError`. Its message is safe to show to a person and never holds a data value.
+
+| Property | Content |
+|---|---|
+| `code` | A stable code, such as `TK2002` for an unknown column |
+| `category` | A group of codes, such as "type error" |
+| `position` | The line and column in the statement, when the error belongs to a place in it |
+| `suggestion` | What you can do next, when the engine knows |
+| `profile` | The dialect profile that was active |
+
+```js
+import { TallykeetError } from './dist/tallykeet.js';
+
+try {
+    database.querySync('SELECT stpes FROM readings');
+} catch (error) {
+    if (error instanceof TallykeetError) {
+        console.log(error.code, error.message, error.suggestion);
+        // TK2002 The table "readings" has no column named "stpes". Did you mean "steps"?
+    }
+}
+```
+
+The file `src/core/errors.js` lists every code.
+
+### Conclusion
+
+You can now register a table, run a `SELECT` over it, and read the rows, the diagnostics, and the lineage. To see how the engine works inside, read the [architecture page](architecture.md).
+
+### Additional resources
+
+- [Architecture](architecture.md)
+- [Decision records](decisions/README.md)
+- [Run the test harness](how-to/run-the-test-harness.md)
+- [Technical specification](specification.md)
+- [Documentation index](README.md)
+
+[Back to project README](../README.md)

@@ -169,6 +169,9 @@ test('every probe set is valid, and expected-failures.json lists only probes tha
     }
     assert.equal(probeSets.correctness.probes.length, 59);
     assert.equal(probeSets.analytical.probes.length, 16);
+    for (const name of expectedFailures.benchmark) {
+        assert.ok(Object.prototype.hasOwnProperty.call(benchmarkQueries, name), `expected-failures.json lists "${name}" under "benchmark", and no benchmark statement has that name.`);
+    }
 });
 
 test('the outcome of the Tallykeet engine agrees with expected-failures.json', async () => {
@@ -239,11 +242,35 @@ function createBenchmarkEngine(answer, load = () => {}) {
     return { name: 'test engine', profiles: ['native'], load, query: answer };
 }
 
-test('the benchmark succeeds when the engine does not exist yet, and reports that it was not measured', async () => {
+test('the benchmark succeeds when the engine cannot run the statements that are listed as not built', async () => {
     const outcome = await runBenchmark(RECORDED_SIZES_IN_DAYS[0], createBenchmarkEngine(() => {
         throw new EngineUnavailableError('The engine is not built yet.');
-    }), () => {});
+    }), () => {}, Object.keys(benchmarkQueries));
     assert.deepEqual(outcome, { succeeded: true, engineMeasured: false, failures: [] });
+});
+
+test('the benchmark fails when the engine cannot run a statement that is not listed as not built', async () => {
+    const [firstName, ...otherNames] = Object.keys(benchmarkQueries);
+    const outcome = await runBenchmark(RECORDED_SIZES_IN_DAYS[0], createBenchmarkEngine(() => {
+        throw new EngineUnavailableError('The engine is not built yet.');
+    }), () => {}, otherNames);
+    assert.equal(outcome.succeeded, false);
+    assert.equal(outcome.failures.length, 1);
+    assert.match(outcome.failures[0], new RegExp(`cannot run "${firstName}", and the statement is not listed as not built`));
+});
+
+test('the benchmark fails when a statement that is listed as not built runs, or when the list names no statement', async () => {
+    const days = RECORDED_SIZES_IN_DAYS[0];
+    const tables = generateTables({ glucose: true, hr: true, events: true }, days);
+    const nameBySql = new Map(Object.entries(benchmarkQueries).map(([name, query]) => [query.sql, name]));
+    const engine = createBenchmarkEngine((sql) => baselineOperators[nameBySql.get(sql)](tables));
+    const listedAndRuns = await runBenchmark(days, engine, () => {}, ['dailyStatistics']);
+    assert.equal(listedAndRuns.succeeded, false);
+    assert.match(listedAndRuns.failures[0], /ran "dailyStatistics", which is still listed as not built/);
+
+    const unknownName = await runBenchmark(days, engine, () => {}, ['noSuchStatement']);
+    assert.equal(unknownName.succeeded, false);
+    assert.match(unknownName.failures[0], /names "noSuchStatement", and no benchmark statement has that name/);
 });
 
 test('the benchmark fails when the engine throws on a statement', async () => {

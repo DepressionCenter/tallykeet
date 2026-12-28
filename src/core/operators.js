@@ -20,16 +20,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// What next returns when an operator did part of its work and has no batch to hand over yet.
+export const NOT_READY = Symbol('not ready');
+
 /**
  * What an operator may use while it runs. One context serves one statement.
  * @typedef {object} ExecutionContext
  * @property {import('./platform.js').CancelSignal} [signal] Tells every operator to stop early.
  * @property {import('./platform.js').Clock} clock The one time reading that the whole statement uses.
  * @property {{memoryBytes: number, timeMs: number}} limits The most memory and time the statement may use.
+ * @property {() => number} elapsedMs Returns the time since the statement started, in milliseconds.
  * @property {(diagnostic: import('./diagnostics.js').Diagnostic) => void} report Adds a diagnostic to the result.
  * @property {(bytes: number) => void} reserve Asks for memory before it is used. Throws a
  *     RESOURCE_LIMIT error when the statement's memory limit would be passed.
  * @property {(bytes: number) => void} release Gives reserved memory back.
+ * @property {(bytes: number) => void} reserveTemporary Counts memory that is needed only until the driver has
+ *     handed on the batch of the current step, such as a vector that an expression computes. Throws as reserve does.
+ * @property {() => void} releaseTemporary Gives back everything that reserveTemporary counted. The driver
+ *     calls it after each step. An operator that keeps such memory for longer reserves it with reserve.
  */
 
 /**
@@ -40,11 +48,17 @@
  * also called after an error and after cancellation, and it must release everything the
  * operator holds. Calling close twice is harmless.
  *
+ * One call of next does a bounded amount of work, at most about one batch. An operator
+ * that has to read all of its input before it can answer, such as a sort, returns
+ * NOT_READY after each piece of work. The driver then checks for cancellation and the
+ * time limit, lets other work run, and calls next again.
+ *
  * @typedef {object} Operator
  * @property {string} name Stable name shown by EXPLAIN, such as "hash join".
  * @property {Array<import('./columns.js').ColumnSchema>} schema The columns of every batch this operator returns.
  * @property {(context: ExecutionContext) => void} open Prepares the operator and the operators below it.
- * @property {() => import('./columns.js').Batch|null} next Returns the next batch, or null when there are no more rows.
+ * @property {() => import('./columns.js').Batch|null|typeof NOT_READY} next Returns the next batch, null when there are
+ *     no more rows, or NOT_READY when the operator did part of its work and has no batch yet.
  * @property {() => void} close Releases memory, cached structures, and sources.
  */
 
@@ -55,13 +69,16 @@
  * @property {string} name Stable name shown by EXPLAIN.
  * @property {Array<import('./columns.js').ColumnSchema>} schema The columns of every batch this operator returns.
  * @property {(context: ExecutionContext) => Promise<void>} open Prepares the operator and the operators below it.
- * @property {() => Promise<import('./columns.js').Batch|null>} next Returns the next batch, or null when there are no more rows.
+ * @property {() => Promise<import('./columns.js').Batch|null|typeof NOT_READY>} next Returns the next batch, null when
+ *     there are no more rows, or NOT_READY when the operator has no batch yet.
  * @property {() => Promise<void>} close Releases memory, cached structures, and sources.
  */
 
 /**
  * Runs a plan on the calling thread and hands each batch to a function.
- * The driver checks the signal and the time limit between batches, and it always closes the plan.
+ * The driver checks the signal and the time limit after it opens the plan and after every call
+ * of next, also the call that reports the end of the rows. After each step it gives back the
+ * memory that was counted for that step only. It always closes the plan.
  * @callback RunPlan
  * @param {Operator} root The top operator of the plan.
  * @param {ExecutionContext} context The context of the statement.
@@ -78,5 +95,3 @@
  * @param {(batch: import('./columns.js').Batch) => void|Promise<void>} onBatch Receives each batch in order.
  * @returns {Promise<void>}
  */
-
-export {};

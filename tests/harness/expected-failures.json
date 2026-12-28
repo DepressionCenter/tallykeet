@@ -1,6 +1,8 @@
 {
   "_license": "This file is part of Tallykeet. Copyright © 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
-  "_about": "Identifiers of probes that the Tallykeet engine does not pass yet. Remove an identifier in the same change that makes its probe pass. Never add one to hide a probe that used to pass.",
-  "correctness": ["c1", "c2", "c3", "c4", "c5", "c6", "n1", "n2", "n3", "n4", "n5", "n6", "n8", "n9", "n10", "n11", "n12", "n13", "n14", "n15", "n16", "n17", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a12", "a13", "a14", "a15", "t1", "t2", "t3", "t4", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "o1", "o2", "o3", "o4", "o5", "o6", "o7"],
-  "analytical": ["d01", "d02", "d03", "d04", "d05", "d06", "d07", "d08", "d09", "d10", "d11", "d12", "d13", "d14", "d15", "d16"]
+  "_about": "Identifiers of probes that the Tallykeet engine does not pass yet, and under \"benchmark\" the names of the benchmark statements that it cannot run yet. Remove an entry in the same change that makes its probe pass or its statement run. Never add one to hide a probe or a statement that used to work.",
+  "correctness": ["c1", "c2", "c3", "c4", "c5", "c6", "n1", "n11", "n15", "n16", "n17", "a5", "a7", "a8", "a9", "a10", "a12", "a13", "t1", "t2", "t3", "t4", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "o1", "o2", "o3", "o4", "o5", "o6", "o7"],
+  "analytical": ["d01", "d02", "d03", "d04", "d05", "d06", "d07", "d08", "d09", "d13", "d14", "d15", "d16"],
+  "singleTable": [],
+  "benchmark": ["equalityJoin", "timeWindowJoinAggregated", "timeWindowJoinAllRows", "largestRise"]
 }

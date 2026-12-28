@@ -86,11 +86,6 @@ test('every method that is not built yet throws an error with the code NOT_IMPLE
     const database = new Database();
     const secret = 'participant-0001';
     const calls = [
-        () => database.register(secret, [{ id: secret }]),
-        () => database.replace(secret, []),
-        () => database.unregister(secret),
-        () => database.touch(secret),
-        () => database.querySync(`SELECT '${secret}'`),
         () => database.describe(secret),
         () => database.explain(secret),
         () => database.lineage(secret),
@@ -109,5 +104,6 @@ test('every method that is not built yet throws an error with the code NOT_IMPLE
     for (const call of calls) {
         assert.throws(call, check);
     }
-    await assert.rejects(database.query(`SELECT '${secret}'`), check);
+    assert.throws(() => database.querySync(`SELECT '${secret}' FROM a JOIN b ON 1 = 1`), check);
+    await assert.rejects(database.query(`SELECT CAST('${secret}' AS INTEGER)`), check);
 });

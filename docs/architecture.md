@@ -13,20 +13,28 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-This page describes the parts of Tallykeet that exist in the repository today. The engine's interfaces are written down as files with types and no behavior, and the tools that check every change are in place. The engine itself cannot run a query yet. This page is for contributors and coding agents who are about to add code.
+This page describes the parts of Tallykeet that exist in the repository today. The engine can register an array of objects as a table and run a `SELECT` over one table, from the SQL text to a result. Most of the planned design is not built. This page is for contributors and coding agents who are about to add code.
 
 ### Layout of the repository
 
 | Folder or file | Content |
 |---|---|
 | `src/index.js` | The entry point of the package. It exports the `Database` class and the constants a host needs. |
-| `src/database.js` | The `Database` class. Its options and its `close` method work. Every other method throws an error that says the part is not built. |
-| `src/core` | One file per interface. See the next section. |
+| `src/database.js` | The `Database` class. It registers tables and runs statements. The methods for describing a statement, for functions of the host, and for add-ins throw an error that says the part is not built. |
+| `src/statement.js` | Takes one statement through the parser, the binder, and the planner. |
+| `src/core` | The interfaces and rules that the parts of the engine share. See "Shared files" below. |
+| `src/sql` | The lexer, the parser, and the description of the syntax tree |
+| `src/plan` | The binder, the planner, and the description of a bound statement |
+| `src/exec` | The executor: column vectors, the loops over vectors, compiled expressions, the group table, the two drivers, and the result |
+| `src/exec/operators` | One file for each plan operator |
+| `src/functions` | The function registry and the built-in functions, one family for each file |
+| `src/catalog` | The catalog of one session, which lives in memory |
+| `src/sources` | The source that reads an array of objects as a table |
 | `tests/engine` | Tests of the files under `src`. |
 | `tests/harness` | SQL probes with known answers, and the speed benchmark. See [Run the test harness](how-to/run-the-test-harness.md). |
 | `tests/scripts` | Tests of the scripts. |
 | `scripts` | The build, the size report, and the check for forbidden constructs. |
-| `docs/spec` | The technical specification, one page per section. Everything in it is planned. |
+| `docs/spec` | The technical specification, one page per section. It describes the planned design. |
 | `docs/decisions` | The decisions that the whole engine depends on. |
 | `docs/templates` | Templates for a work package, a method sheet, and a fixture file. |
 | `skills` | Instructions for coding agents. `skills/project-preferences/SKILL.md` holds the rules that are specific to Tallykeet. |
@@ -35,29 +43,74 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 
 The `src` folder also holds files named `code-sample-*`. They are samples of the required file header for several languages and are not part of the engine.
 
-### Interface files
+### Path of a statement
 
-Each file under `src/core` describes one kind of thing that the parts of the engine pass to each other. The files hold type descriptions and lists of constants. They hold no behavior, apart from the error class.
+A statement passes through five stages. Each stage has one entry function.
+
+| Stage | File | Work |
+|---|---|---|
+| Lexer | `src/sql/lexer.js` | Splits the text into tokens and records the line and column of each. |
+| Parser | `src/sql/parser.js` | Builds a syntax tree by recursive descent. A planned part of SQL that is not built ends with an error that names the part. |
+| Binder | `src/plan/binder.js` | Resolves each name against the catalog, gives each expression a type, checks grouping, and records lineage. It reads no data. |
+| Planner | `src/plan/planner.js` | Builds a chain of operators and compiles each expression into a function that computes a whole batch. |
+| Executor | `src/exec` | Pulls batches of column vectors through the operators and collects the result. |
+
+The plan of a statement is a chain, read from the source upward: scan, filter for `WHERE`, hash aggregate, filter for `HAVING`, project, sort, and limit. The planner leaves out a step that the statement does not need. The scan reads only the columns that the statement uses.
+
+**Planned:** section 7 of the specification also designs a normalizer, an optimizer, joins, and window functions. None of them is built.
+
+### Data in the executor
+
+- A column vector holds the values of one column for a run of rows, in a typed array or an array of text. A validity bitmap marks each NULL. Decision 0001 fixes the storage of each type.
+- A batch holds up to 2,048 rows as vectors of equal length. Operators exchange batches.
+- An expression is compiled once into a closure. The closure calls a loop in `src/exec/kernels.js` once for each batch. The work for each row happens inside those loops, and the engine generates no source text.
+- `CASE` and `COALESCE` compute a branch only for the rows that take it. A division in a branch that a row skips therefore reports nothing for that row.
+- The source for an array of objects builds a typed column the first time a statement reads it and keeps it for later statements.
+- The grouping operator counts its group table, the state of every aggregate, and its result. The sort counts the rows that it holds. Text that an operator keeps counts in full, with two bytes for each character, also when the rows of the host hold the same text.
+- The result counts every batch that it gathers. When the statement ends it also counts the arrays of the result, before it builds them, because the batches and the arrays exist together for a moment. It then checks for cancellation and the time limit once more.
+- A filter counts the copy that it makes of the rows that pass. A `CASE` or a `COALESCE` counts the copy of the rows that it gives to a branch, for as long as the branch runs.
+- Each part of an expression counts the vector that it computes for a batch toward the memory limit, through `reserveTemporary` of the context. New text counts in full. Text that a part only passes on counts as one slot for each row. The driver gives this memory back after each step.
+- A scan request carries a function named `reserve`. A source that keeps storage of its own calls it with the size of the columns that the scan reads, before it builds any of them. The source for an array of objects counts a column in every statement that reads it, so a statement counts the same memory every time it runs.
+
+### Two drivers
+
+`querySync` runs a plan to its end on the calling thread. `query` runs the same operators and pauses about every 16 milliseconds, so that other work can run and a request to cancel can arrive. Both drivers check for cancellation and the time limit after the plan opens and after every call of an operator, also the call that reports the end of the rows. A statement that passed its time limit fails even when its result is complete.
+
+One call of an operator does a bounded amount of work. An operator that has to read all of its input first, such as the sort, reads one batch in each call and answers `NOT_READY`. The driver then checks the limits and calls again.
+
+### Patterns to copy
+
+Each of these files is written as the example for more of its kind.
+
+| To add | Copy | Other files to change |
+|---|---|---|
+| A scalar function | An entry of `src/functions/text.js` | None for a function in an existing family. A new family file needs one line in `src/functions/builtins.js`. |
+| An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | None |
+| An operator that works one batch at a time | `src/exec/operators/filter.js` | The planner |
+| An operator that reads all of its input first | `src/exec/operators/aggregate.js` | The planner |
+| A diagnostic | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |
+| A lineage record | The function `lineageOf` in `src/plan/binder.js` | None |
+| An error | A call of `TallykeetError` with a code from `src/core/errors.js` | A new code for a new kind of error |
+
+### Shared files
+
+Each file under `src/core` describes one kind of thing that the parts of the engine pass to each other, or holds rules that several parts apply.
 
 | File | Content |
 |---|---|
 | `types.js` | The names of the SQL types and the form in which a type is written down |
+| `type-rules.js` | The rules that decide which types fit together, and the storage of each type |
 | `columns.js` | A column of values with its NULL bitmap, and a batch of columns |
 | `catalog.js` | Tables, views, materialized views, saved queries, and remote relations |
 | `sources.js` | A data source, which gives the engine batches of columns on the calling thread or asynchronously |
 | `functions.js` | An entry of the function registry: a scalar function, an aggregate, or a table function |
-| `operators.js` | A step of a query plan, and the two programs that run a plan |
+| `operators.js` | A step of a query plan, the `NOT_READY` answer, and the two programs that run a plan |
 | `errors.js` | The error class, the error categories, and the stable error codes |
 | `diagnostics.js` | A note that a successful query returns about its own result |
 | `lineage.js` | A record that says which source column an output column came from |
+| `names.js` | Matching of names without regard to letter case, and the search for a close name |
 | `addins.js` | An importer, an exporter, or a connector that a host installs, and the version of that interface |
 | `platform.js` | The few platform interfaces the engine relies on, described by shape |
-
-### Planned path of a query
-
-**Planned:** the stages below are designed in section 7 of the specification and are not built.
-
-A statement will pass through these stages in order: the lexer, the parser, the binder, the normalizer, the optimizer, the physical planner, and the executor. The binder resolves names against the catalog and records lineage. The planner builds a tree of operators. The executor pulls batches of columns through that tree, from the data sources at the bottom to the result at the top.
 
 ### Rules that the tools enforce
 
@@ -68,10 +121,11 @@ A statement will pass through these stages in order: the lexer, the parser, the 
 
 ### Conclusion
 
-You now know where each kind of file belongs and which interfaces exist. Before you add code, read the project preferences and the decision records, and run `npm run check` before you commit.
+You now know where each kind of file belongs, which stages a statement passes through, and which file to copy for a new function or operator. Before you add code, read the project preferences and the decision records, and run `npm run check` before you commit.
 
 ### Additional resources
 
+- [Usage](usage.md)
 - [Project preferences](../skills/project-preferences/SKILL.md)
 - [Decision records](decisions/README.md)
 - [Check a change before you commit](how-to/check-a-change.md)

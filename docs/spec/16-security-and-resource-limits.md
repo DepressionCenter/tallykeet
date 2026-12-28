@@ -17,7 +17,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 This page is section 16 of the Tallykeet technical specification. It covers the security rules, the resource limits, and the rules for content security policies and environments without a document. It is written for maintainers, contributors, and coding agents who work on that part of the engine.
 
-**Planned:** nothing described on this page has been built yet. Every name, target, and estimate is a proposal. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
+**Planned:** this page describes a design, and most of it is not built. Every name, target, and estimate is a proposal. The [architecture page](../architecture.md) says which parts exist. A reference such as "section 14.9" points to a numbered heading in the page for that section, and the [specification index](../specification.md) lists every page.
 
 These are engineering requirements for the engine. A deployment that handles sensitive research data still needs its own institutional review.
 
@@ -87,6 +87,7 @@ This page described the security rules, the resource limits, and the rules for c
 ### Additional resources
 
 - [Specification index](../specification.md)
+- [Architecture](../architecture.md)
 - [Documentation index](../README.md)
 - [Section 15, Public API](15-public-api.md)
 - [Section 17, Language bridges for R, Python, and Lua](17-language-bridges-for-r-python-and-lua.md)

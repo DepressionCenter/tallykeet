@@ -19,14 +19,15 @@ A decision record states one choice that the whole engine depends on, the reason
 
 | Record | Subject | Status |
 |---|---|---|
-| [0001](0001-value-types.md) | Value types and their storage | Proposed |
-| [0002](0002-null-and-comparison-rules.md) | Rules for NULL, text, and comparison | Proposed |
+| [0001](0001-value-types.md) | Value types and their storage | Accepted on 2026-12-27 |
+| [0002](0002-null-and-comparison-rules.md) | Rules for NULL, text, and comparison | Accepted on 2026-12-27 |
 | [0003](0003-native-profile-rules.md) | Rules of the native profile | Accepted on 2026-12-27 |
 | [0004](0004-calendars.md) | Calendars and period boundaries | Accepted on 2026-12-27 |
-| [0005](0005-source-language-and-tools.md) | Source language, type check, and build tools | Proposed |
-| [0006](0006-interface-conventions.md) | Error codes, default settings, and the default schema | Proposed |
+| [0005](0005-source-language-and-tools.md) | Source language, type check, and build tools | Accepted on 2026-12-27 |
+| [0006](0006-interface-conventions.md) | Error codes, default settings, and the default schema | Accepted on 2026-12-27 |
+| [0007](0007-values-labels-and-unbuilt-sql.md) | Types of values, result labels, and SQL that is not built | Proposed |
 
-A record with the status "Proposed" takes effect when the pull request that adds it is merged. Until then it describes what the first interface files assume.
+A record with the status "Proposed" takes effect when the pull request that adds it is merged. Until then it describes what the code of that pull request assumes.
 
 ### Rules for records
 

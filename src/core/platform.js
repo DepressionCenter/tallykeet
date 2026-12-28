@@ -36,6 +36,20 @@
  */
 
 /**
+ * The platform's timer, which the asynchronous driver uses to let other work run
+ * between batches. The engine always passes a function to it and never text.
+ * @typedef {(callback: () => void, milliseconds: number) => unknown} SetTimer
+ */
+
+/**
+ * The parts of the global object that the engine reads. Each one is optional, because
+ * the engine checks for it before use.
+ * @typedef {object} PlatformGlobals
+ * @property {SetTimer} [setTimeout] Calls a function after a delay.
+ * @property {{now: () => number}} [performance] Measures elapsed time in milliseconds.
+ */
+
+/**
  * A source of the current time. One reading is taken when a statement starts, so every
  * function in that statement sees the same instant. A host can supply its own clock to
  * make a report repeatable.
