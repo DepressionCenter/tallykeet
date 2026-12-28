@@ -2,7 +2,7 @@
 // src/database.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Defines the Database class, which is the interface an application uses to register data and run SQL.
 // Notes: See README file for documentation and full license information.
 //
@@ -20,6 +20,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { runImporter } from './addins/import.js';
+import { jsonLinesAddin } from './addins/json-lines.js';
+import { createAddinStore } from './addins/registry.js';
 import { createCatalog } from './catalog/memory-catalog.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from './core/catalog.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from './core/errors.js';
@@ -28,6 +31,7 @@ import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from '
 import { createResultCollector } from './exec/result.js';
 import { BUILT_IN_FUNCTIONS } from './functions/builtins.js';
 import { createFunctionRegistry } from './functions/registry.js';
+import { createColumnBatchSource } from './sources/column-batches.js';
 import { createObjectRowsSource } from './sources/object-rows.js';
 import { prepareStatement } from './statement.js';
 
@@ -53,6 +57,9 @@ export const DEFAULT_LIMITS = Object.freeze({
     timeMs: 30000
 });
 
+// A statement may use an experimental function unless the host turns that off. The result then carries a diagnostic that names the function.
+export const DEFAULT_ALLOW_EXPERIMENTAL = true;
+
 // The profiles that the specification plans and that the engine cannot run yet.
 const PLANNED_PROFILES = Object.freeze(['sqlserver', 'oracle', 'postgresql', 'legacy']);
 
@@ -76,6 +83,8 @@ const DAYS_IN_MONTH = Object.freeze([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
  * @property {Array<import('./core/addins.js').Addin>} [addins] Add-ins to install. Only the host can install one.
  * @property {Array<string>} [grants] The capabilities the host grants to add-ins, from CAPABILITIES.
  * @property {import('./core/platform.js').Clock} [clock] A clock to use in place of the platform's, to make results repeatable.
+ * @property {boolean} [allowExperimental] False to refuse every statement that uses an experimental function, which is one whose
+ *     method no statistician has reviewed. Defaults to DEFAULT_ALLOW_EXPERIMENTAL.
  */
 
 /**
@@ -84,6 +93,7 @@ const DAYS_IN_MONTH = Object.freeze([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
  * @property {string} timeZone
  * @property {Readonly<CalendarSettings>} calendars
  * @property {Readonly<{memoryBytes: number, timeMs: number}>} limits
+ * @property {boolean} allowExperimental
  */
 
 /**
@@ -194,8 +204,13 @@ function resolveOptions(options) {
     if (typeof profile !== 'string' || profile === '') {
         throw invalidOption('The option profile must be the name of a dialect profile, such as "native".');
     }
+    const allowExperimental = options.allowExperimental ?? DEFAULT_ALLOW_EXPERIMENTAL;
+    if (typeof allowExperimental !== 'boolean') {
+        throw invalidOption('The option allowExperimental must be true or false.');
+    }
     return Object.freeze({
         profile,
+        allowExperimental,
         timeZone: checkTimeZone(options.timeZone ?? DEFAULT_TIME_ZONE),
         calendars: Object.freeze({
             fiscalYearStart: checkMonthAndDay(calendars.fiscalYearStart ?? DEFAULT_CALENDARS.fiscalYearStart, 'calendars.fiscalYearStart'),
@@ -231,10 +246,10 @@ function withProfile(error, profile) {
  * reads only the data that the host registers. Every method that takes SQL text binds
  * values as parameters and never joins them into the text.
  *
- * A Database registers arrays of plain objects as tables and runs a SELECT over one
- * table. The methods describe, explain, lineage, registerFunction, registerAggregate,
- * registerTableFunction, and use have no behavior yet, and each throws a TallykeetError
- * with the code NOT_IMPLEMENTED.
+ * A Database registers arrays of plain objects as tables, imports text or bytes through
+ * an importer, and runs a SELECT over one table. The methods describe, explain, lineage,
+ * registerFunction, registerAggregate, and registerTableFunction have no behavior yet,
+ * and each throws a TallykeetError with the code NOT_IMPLEMENTED.
  */
 export class Database {
     /** @type {Readonly<ResolvedOptions>} */
@@ -256,6 +271,9 @@ export class Database {
     /** @type {import('./core/platform.js').Clock} */
     #clock;
 
+    /** @type {import('./addins/registry.js').AddinStore} */
+    #addins = createAddinStore();
+
     /**
      * @param {DatabaseOptions} [options] Settings for the session.
      * @throws {TallykeetError} With the code INVALID_ARGUMENT when an option has a value the engine does not accept.
@@ -266,6 +284,16 @@ export class Database {
             throw invalidOption('The option clock must be an object with a now function that returns milliseconds since 1970-01-01 UTC.');
         }
         this.#clock = options.clock ?? { now: () => Date.now() };
+        // The importers that ship with the engine use the same interface as an add-in of the host.
+        this.#addins.install(jsonLinesAddin(), [], true);
+        if (options.addins !== undefined || options.grants !== undefined) {
+            if (!Array.isArray(options.addins ?? []) || !Array.isArray(options.grants ?? [])) {
+                throw invalidOption('The options addins and grants must each be a list.');
+            }
+            for (const addin of options.addins ?? []) {
+                this.#addins.install(addin, options.grants ?? []);
+            }
+        }
     }
 
     /**
@@ -345,7 +373,13 @@ export class Database {
     touch(name) {
         this.#checkOpen();
         const existing = this.#existingTable(name);
-        return this.#store(existing.name, this.#registeredData.get(matchKey(existing.name)), existing.revision + 1).revision;
+        const data = this.#registeredData.get(matchKey(existing.name));
+        if (data === undefined) {
+            // The engine holds the rows of an imported table itself, and the host cannot change them in place.
+            this.#catalog.put({ ...existing, revision: existing.revision + 1 });
+            return existing.revision + 1;
+        }
+        return this.#store(existing.name, data, existing.revision + 1).revision;
     }
 
     /**
@@ -468,7 +502,64 @@ export class Database {
      * @throws {TallykeetError}
      */
     use(addin, options) {
-        throw notImplemented('install an add-in');
+        this.#checkOpen();
+        const grants = options !== undefined && options !== null && options.grants !== undefined ? options.grants : [];
+        if (!Array.isArray(grants)) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The option grants must be a list of capabilities, such as ["network"].');
+        }
+        this.#addins.install(addin, grants);
+    }
+
+    /**
+     * Reads text or bytes in a format that an importer knows and keeps the rows as a table.
+     * The engine checks every column that the importer returns and stores its own copy, so
+     * the input can be dropped afterward. The limits of the Database apply to the import.
+     * @param {string} name The name of the new table. Names are matched without regard to letter case.
+     * @param {string|Uint8Array|AsyncIterable<Uint8Array>} input The content of a file as text, as bytes, or as a stream of bytes.
+     *     The host fetches or opens the file. The engine never does.
+     * @param {{format: string, options?: Record<string, unknown>, signal?: import('./core/platform.js').CancelSignal}} settings
+     *     The name of the format, such as "jsonl", the options of its importer, and a signal that stops the import early.
+     * @returns {Promise<{schema: Array<import('./core/columns.js').ColumnSchema>, revision: number, rowCount: number}>}
+     *     The columns of the new table, its revision, and the number of rows.
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT for a name that is taken or a format that no importer has,
+     *     SOURCE_FAILED for an input or an importer that fails, RESOURCE_LIMIT, and CANCELLED. No message holds a value from the input.
+     */
+    async import(name, input, settings) {
+        this.#checkOpen();
+        this.#checkTableName(name);
+        const format = settings !== undefined && settings !== null ? settings.format : undefined;
+        const installed = typeof format === 'string' ? this.#addins.importer(format) : undefined;
+        if (installed === undefined) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'An import needs the option format with the name of a format that an importer reads.',
+                { suggestion: `The formats are: ${this.#addins.formats().join(', ')}. For example, pass { format: 'jsonl' }.` });
+        }
+        const importerOptions = settings.options ?? {};
+        if (importerOptions === null || typeof importerOptions !== 'object' || Array.isArray(importerOptions)) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The option options of an import must be an object with the options of the importer.');
+        }
+        const taken = () => {
+            if (this.#catalog.get(name) !== undefined) {
+                throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `A table named "${name}" already exists.`,
+                    { suggestion: 'Call unregister first, or import under another name.' });
+            }
+        };
+        taken();
+        const { context } = createExecutionContext({ signal: settings.signal, clock: this.#clock, limits: this.#options.limits });
+        // An importer gets its own copy of the options, so that it cannot change the object of the host.
+        const table = await runImporter(installed, input, { ...importerOptions }, context);
+        // The import paused, so the name is checked again before the table is added.
+        this.#checkOpen();
+        taken();
+        this.#catalog.put({
+            schema: DEFAULT_SCHEMA,
+            name,
+            kind: RELATION_KINDS.TABLE,
+            columns: table.schema.map((column) => ({ name: column.name, type: column.type, nullable: column.nullable })),
+            revision: 1,
+            hidden: false,
+            source: createColumnBatchSource(table.schema, table.batches, table.rowCount)
+        });
+        return { schema: table.schema, revision: 1, rowCount: table.rowCount };
     }
 
     /**
@@ -576,7 +667,7 @@ export class Database {
             clock: this.#clock,
             limits: this.#options.limits
         });
-        const prepared = prepareStatement(sql, { catalog: this.#catalog, functions: this.#functions });
+        const prepared = prepareStatement(sql, { catalog: this.#catalog, functions: this.#functions, allowExperimental: this.#options.allowExperimental });
         return { prepared, run, collector: createResultCollector(prepared.columns, run.context, maxRows) };
     }
 

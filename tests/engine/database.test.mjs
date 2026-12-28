@@ -2,7 +2,7 @@
 // tests/engine/database.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Tests the parts of the Database class that have behavior: its options, its close method, and the errors of the methods that are not built yet.
 // Notes: See README file for documentation and full license information.
 //
@@ -91,8 +91,7 @@ test('every method that is not built yet throws an error with the code NOT_IMPLE
         () => database.lineage(secret),
         () => database.registerFunction(secret, { args: [] }, () => 1),
         () => database.registerAggregate(secret, { args: [] }, () => 1),
-        () => database.registerTableFunction(secret, { args: [] }, () => []),
-        () => database.use({ name: secret, version: '1', apiVersion: 1, needs: [], install() {} })
+        () => database.registerTableFunction(secret, { args: [] }, () => [])
     ];
     const check = (/** @type {unknown} */ error) => {
         assert.ok(error instanceof TallykeetError);

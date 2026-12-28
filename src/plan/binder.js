@@ -42,6 +42,7 @@ import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
  * @typedef {object} BindEnvironment
  * @property {import('../core/catalog.js').Catalog} catalog The relations of the session.
  * @property {import('../functions/registry.js').FunctionRegistry} functions The functions of the session.
+ * @property {boolean} [allowExperimental] False when the host refuses functions whose method no statistician has reviewed. Defaults to true.
  */
 
 /**
@@ -67,7 +68,7 @@ export const MAX_BOUND_DEPTH = 400;
 // The functions for empty and blank values, by name. Each one is a form of a part that
 // exists for NULL: IS NULL, COALESCE with a replacement that is returned as it is, or COALESCE.
 /** @type {Map<string, {level: import('../core/missing-values.js').MissingLevel, form: 'test'|'replace'|'first'}>} */
-const MISSING_VALUE_FUNCTIONS = new Map([
+export const MISSING_VALUE_FUNCTIONS = new Map([
     ['ISEMPTY', { level: MISSING_LEVELS.EMPTY, form: 'test' }],
     ['ISBLANK', { level: MISSING_LEVELS.BLANK, form: 'test' }],
     ['IFEMPTY', { level: MISSING_LEVELS.EMPTY, form: 'replace' }],
@@ -157,12 +158,17 @@ export function bindSelect(statement, environment) {
     /**
      * Notes a function that the statement uses, so that the result can say when the function is experimental.
      * @param {import('../core/functions.js').FunctionEntry} entry
+     * @param {SourcePosition} position Where the statement calls the function.
      * @returns {void}
+     * @throws {TallykeetError} With the code UNSUPPORTED_FEATURE when the function is experimental and the host refuses such functions.
      */
-    const noteFunction = (entry) => {
-        // TODO: refuse an experimental function here when the host has turned such functions off.
-        // Section 11.7 of the specification plans a session setting named allow_experimental for that.
+    const noteFunction = (entry, position) => {
         if (entry.status === REVIEW_STATUSES.EXPERIMENTAL) {
+            if (environment.allowExperimental === false) {
+                throw new TallykeetError(ERROR_CODES.UNSUPPORTED_FEATURE,
+                    `The function ${entry.name} is experimental, and this Database is set to refuse experimental functions. No statistician has reviewed its method.`,
+                    { position, suggestion: 'Remove the function from the statement, or create the Database with allowExperimental set to true.' });
+            }
             experimentalFunctions.add(entry.name);
         }
     };
@@ -492,7 +498,7 @@ export function bindSelect(statement, environment) {
         if (entry.kind !== FUNCTION_KINDS.SCALAR) {
             throw notImplemented(`call the ${entry.kind} function ${entry.name} here`, { position: node.position });
         }
-        noteFunction(entry);
+        noteFunction(entry, node.position);
         return { kind: 'call', entry, args, type: typeNamed(entry.signature.returns ?? SQL_TYPES.NULL) };
     };
 
@@ -512,7 +518,7 @@ export function bindSelect(statement, environment) {
         }
         const args = node.args.map((arg) => bindExpression(arg, { ...context, aggregates: 'inside' }));
         const entry = environment.functions.resolve(name, args.map((arg) => arg.type), node.position);
-        noteFunction(entry);
+        noteFunction(entry, node.position);
         const type = typeNamed(entry.signature.returns ?? SQL_TYPES.NULL);
         const key = `${entry.name}(${args.map(fingerprint).join(',')})`;
         let index = aggregateIndexes.get(key);

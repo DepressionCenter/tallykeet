@@ -2,7 +2,7 @@
 // src/core/platform.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Describes the few platform interfaces the engine relies on, so that no file needs the type definitions of a browser or of Node.js.
 // Notes: See README file for documentation and full license information.
 //
@@ -42,11 +42,19 @@
  */
 
 /**
+ * The platform's decoder of UTF-8 bytes. An importer uses it to read a file that arrives as bytes.
+ * @typedef {object} TextDecoderLike
+ * @property {(input?: Uint8Array, options?: {stream?: boolean}) => string} decode Returns the text of the bytes.
+ *     With stream set, a character that is cut off at the end of the bytes waits for the next call.
+ */
+
+/**
  * The parts of the global object that the engine reads. Each one is optional, because
  * the engine checks for it before use.
  * @typedef {object} PlatformGlobals
  * @property {SetTimer} [setTimeout] Calls a function after a delay.
  * @property {{now: () => number}} [performance] Measures elapsed time in milliseconds.
+ * @property {new (label: string, options: {fatal: boolean}) => TextDecoderLike} [TextDecoder] Creates a decoder. With fatal set, bytes that are not valid text are an error.
  */
 
 /**

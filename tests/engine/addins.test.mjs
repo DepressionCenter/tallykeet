@@ -1,0 +1,353 @@
+// This file is part of Tallykeet
+// tests/engine/addins.test.mjs
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-28
+// Last Modified: 2026-12-28
+// Summary: Tests the installing of add-ins, the import of JSON Lines, and the checks on what an importer returns.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+// All data here is synthetic. The word "participant-7" stands for a value from a file
+// that must never appear in an error message.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ADDIN_INTERFACE_VERSION, Database, ERROR_CODES, TallykeetError } from '../../src/index.js';
+import { createEdgeRows } from '../harness/lib/statement-generator.mjs';
+
+const SECRET = 'participant-7';
+const INTEGER = { name: 'INTEGER' };
+const TEXT = { name: 'TEXT' };
+
+/**
+ * Runs something that must fail with an error of the engine.
+ * @param {() => unknown} work May return a promise.
+ * @param {{code: string}} definition An entry of ERROR_CODES.
+ * @param {RegExp} [pattern] What the message must say.
+ * @returns {Promise<TallykeetError>}
+ */
+async function failure(work, definition, pattern) {
+    try {
+        await work();
+    } catch (error) {
+        assert.ok(error instanceof TallykeetError, String(error));
+        assert.equal(error.code, definition.code, error.message);
+        if (pattern !== undefined) {
+            assert.match(error.message, pattern);
+        }
+        assert.doesNotMatch(`${error.message} ${error.suggestion ?? ''}`, new RegExp(SECRET));
+        return error;
+    }
+    throw new assert.AssertionError({ message: 'The call did not fail.' });
+}
+
+/**
+ * Creates an add-in with one importer for tests.
+ * @param {string} format The name of the importer.
+ * @param {(input: any, options: Record<string, unknown>) => any} open
+ * @param {Partial<import('../../src/core/addins.js').Addin>} [changes] Parts of the add-in to replace.
+ * @returns {import('../../src/core/addins.js').Addin}
+ */
+function addinWith(format, open, changes = {}) {
+    return { name: `test-${format}`, version: '1', apiVersion: ADDIN_INTERFACE_VERSION, needs: [], install: (registry) => registry.importer({ name: format, open }), ...changes };
+}
+
+/**
+ * Creates the source of an importer from a schema and batches.
+ * @param {Array<unknown>} schema
+ * @param {Array<unknown>} batches
+ * @returns {any}
+ */
+function sourceOf(schema, batches) {
+    return { describe: async () => ({ schema }), scan: async () => ({ applied: { filters: [], order: false, limit: false }, batches: (async function* give() { yield* batches; })() }) };
+}
+
+/** @param {Array<number>} values @returns {any} An INTEGER column without NULL. */
+const integers = (values) => ({ type: INTEGER, storage: 'int32', length: values.length, values: Int32Array.from(values), validity: null });
+
+/* ### Installing ### */
+
+test('an add-in is checked before it is installed, and a refused add-in leaves nothing behind', async () => {
+    const database = new Database();
+    const open = () => sourceOf([], []);
+    const cases = [
+        [null, ERROR_CODES.ADDIN_REJECTED, /must be an object with a name/],
+        [addinWith('a', open, { name: ' ' }), ERROR_CODES.ADDIN_REJECTED, /must be an object with a name/],
+        [addinWith('a', open, { version: /** @type {any} */ (1) }), ERROR_CODES.ADDIN_REJECTED, /The add-in "test-a" needs a version as text/],
+        [addinWith('a', open, { apiVersion: 2 }), ERROR_CODES.ADDIN_REJECTED, /written for another version of the add-in interface\. This engine serves version 1/],
+        [addinWith('a', open, { needs: ['everything'] }), ERROR_CODES.ADDIN_REJECTED, /asks for a capability that this engine does not know/],
+        [addinWith('a', open, { needs: ['network'] }), ERROR_CODES.CAPABILITY_NOT_GRANTED, /needs the capability "network", and the host did not grant it/],
+        [addinWith('Bad Name', open), ERROR_CODES.ADDIN_REJECTED, /supplied an importer that the engine cannot use/],
+        [addinWith('jsonl', open), ERROR_CODES.ADDIN_REJECTED, /an importer with that name is installed already/],
+        [addinWith('a', open, { install: () => { throw new Error(SECRET); } }), ERROR_CODES.ADDIN_REJECTED, /The add-in "test-a" failed while it was installed/],
+        [addinWith('a', open, { install: (registry) => registry.exporter(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install an exporter/],
+        [addinWith('a', open, { install: (registry) => registry.connector(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a connector/],
+        [addinWith('a', open, { install: (registry) => registry.function(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a function/],
+        [addinWith('a', open, { install: /** @type {any} */ (async () => { throw new Error(SECRET); }) }), ERROR_CODES.ADDIN_REJECTED, /has an install function that works asynchronously/],
+        // The first importer is fine and the second is not, so neither is kept.
+        [addinWith('a', open, { install: (registry) => { registry.importer({ name: 'a', open }); registry.importer({ name: 'a', open }); } }), ERROR_CODES.ADDIN_REJECTED, /installed already/]
+    ];
+    for (const [addin, definition, pattern] of cases) {
+        await failure(() => database.use(/** @type {any} */ (addin)), /** @type {{code: string}} */ (definition), /** @type {RegExp} */ (pattern));
+    }
+    await failure(() => database.use(addinWith('a', open), { grants: /** @type {any} */ ('network') }), ERROR_CODES.INVALID_ARGUMENT, /grants must be a list/);
+    // Nothing of the refused add-ins is installed: the format "a" is unknown, and the name "test-a" is free.
+    const unknown = await failure(() => database.import('t', '', { format: 'a' }), ERROR_CODES.INVALID_ARGUMENT, /needs the option format/);
+    assert.match(String(unknown.suggestion), /The formats are: jsonl\./);
+    database.use(addinWith('a', open, { needs: ['network'] }), { grants: ['network'] });
+    await failure(() => database.use(addinWith('a', open)), ERROR_CODES.ADDIN_REJECTED, /An add-in named "test-a" is installed already/);
+    assert.deepEqual(await database.import('t', '', { format: 'a' }), { schema: [], revision: 1, rowCount: 0 });
+});
+
+test('an add-in can add things only while it is installed, and the options of a Database install add-ins too', async () => {
+    /** @type {any} */
+    let kept = null;
+    const database = new Database({ addins: [addinWith('a', () => sourceOf([], []), { install: (registry) => { kept = registry; registry.importer({ name: 'a', open: () => sourceOf([], []) }); } })] });
+    assert.equal((await database.import('t', '', { format: 'a' })).rowCount, 0);
+    await failure(() => kept.importer({ name: 'late', open: () => sourceOf([], []) }), ERROR_CODES.ADDIN_REJECTED, /tried to add something after it was installed/);
+    assert.ok(Object.isFrozen(kept));
+    await failure(() => new Database({ addins: [addinWith('n', () => null, { needs: ['network'] })] }), ERROR_CODES.CAPABILITY_NOT_GRANTED);
+    assert.doesNotThrow(() => new Database({ addins: [addinWith('n', () => null, { needs: ['network'] })], grants: ['network'] }));
+    await failure(() => new Database({ addins: /** @type {any} */ ('x') }), ERROR_CODES.INVALID_ARGUMENT, /addins and grants must each be a list/);
+    database.close();
+    await failure(() => database.use(addinWith('b', () => null)), ERROR_CODES.INVALID_ARGUMENT, /closed/);
+    await failure(() => database.import('u', '', { format: 'jsonl' }), ERROR_CODES.INVALID_ARGUMENT, /closed/);
+});
+
+/* ### JSON Lines ### */
+
+test('JSON Lines text becomes a table with the types that a registered array of objects gets', async () => {
+    const database = new Database();
+    const text = '{"id": 1, "site": "north", "steps": 100, "x": 1.5, "ok": true, "code": "007"}\r\n\n  \t\r\n{"id": 2, "site": null, "steps": 5000000000, "x": 2, "__proto__": "p"}\n{"id": 3}';
+    const imported = await database.import('Visits', text, { format: 'jsonl' });
+    assert.equal(imported.rowCount, 3);
+    assert.equal(imported.revision, 1);
+    assert.deepEqual(imported.schema.map((column) => [column.name, column.type.name, column.nullable]),
+        [['id', 'INTEGER', false], ['site', 'TEXT', true], ['steps', 'BIGINT', true], ['x', 'DOUBLE', true], ['ok', 'BOOLEAN', true], ['code', 'TEXT', true], ['__proto__', 'TEXT', true]]);
+    const rows = database.querySync('SELECT id, site, steps, x, ok, code, "__proto__" AS proto FROM visits ORDER BY id').toRows();
+    assert.deepEqual(rows, [
+        { id: 1, site: 'north', steps: 100, x: 1.5, ok: true, code: '007', proto: null },
+        { id: 2, site: null, steps: 5000000000, x: 2, ok: null, code: null, proto: 'p' },
+        { id: 3, site: null, steps: null, x: null, ok: null, code: null, proto: null }
+    ]);
+    assert.deepEqual(database.querySync('SELECT COUNT(*) AS n, SUM(steps) AS total FROM visits WHERE site IS NULL').toRows(), [{ n: 2, total: 5000000000 }]);
+    // The table behaves as a registered one: its name is taken, a new revision can be published, and it can be removed.
+    await failure(() => database.import('visits', '{}', { format: 'jsonl' }), ERROR_CODES.INVALID_ARGUMENT, /A table named "visits" already exists/);
+    await failure(() => database.register('VISITS', []), ERROR_CODES.INVALID_ARGUMENT, /already exists/);
+    assert.equal(database.touch('visits'), 2);
+    assert.equal(database.querySync('SELECT COUNT(*) AS n FROM visits').toRows()[0].n, 3);
+    assert.equal(database.unregister('visits'), true);
+    assert.equal((await database.import('visits', '', { format: 'jsonl' })).rowCount, 0);
+    assert.deepEqual(database.querySync('SELECT COUNT(*) AS n FROM visits').toRows(), [{ n: 0 }]);
+});
+
+test('bytes and a stream of bytes are read as UTF-8, also when a piece ends inside a character', async () => {
+    const database = new Database();
+    const bytes = new TextEncoder().encode('\ufeff{"a": "caf\u00e9 \u{1F600}"}\r\n{"a": "x"}\n');
+    assert.deepEqual((await database.import('whole', bytes, { format: 'jsonl' })).rowCount, 2);
+    for (const size of [1, 2, 3, 7]) {
+        const pieces = (async function* give() {
+            for (let start = 0; start < bytes.length; start += size) {
+                yield bytes.subarray(start, start + size);
+            }
+        })();
+        await database.import(`pieces${size}`, pieces, { format: 'jsonl' });
+        assert.deepEqual(database.querySync(`SELECT a FROM pieces${size}`).toRows(), [{ a: 'caf\u00e9 \u{1F600}' }, { a: 'x' }]);
+    }
+    assert.deepEqual(database.querySync('SELECT a FROM whole').toRows(), [{ a: 'caf\u00e9 \u{1F600}' }, { a: 'x' }]);
+    // A byte-order mark at the start of text is dropped as well.
+    assert.equal((await database.import('marked', '\ufeff{"a": 1}', { format: 'jsonl' })).schema[0].name, 'a');
+});
+
+test('an imported table gives the same answers as the same rows registered as objects', async () => {
+    // JSON cannot hold NaN or an infinity, and JSON.stringify writes negative zero as 0, so those rows are left out.
+    // The table has more rows than one batch.
+    const rows = createEdgeRows(7, 5000).filter((row) => typeof row.x !== 'number' || (Number.isFinite(row.x) && !Object.is(row.x, -0)));
+    const database = new Database();
+    database.register('registered', rows);
+    const imported = await database.import('imported', rows.map((row) => JSON.stringify(row)).join('\n'), { format: 'jsonl' });
+    assert.equal(imported.rowCount, rows.length);
+    for (const sql of ['SELECT * FROM $T ORDER BY id', 'SELECT grp, COUNT(*) AS n, SUM(n) AS s, AVG(x) AS a, MIN(label) AS low FROM $T GROUP BY grp ORDER BY grp',
+        "SELECT id, IFBLANK(label, 'none') AS l, x * 2e0 AS twice FROM $T WHERE flag OR big > 12 ORDER BY id LIMIT 50 OFFSET 2100"]) {
+        const expected = database.querySync(sql.replace('$T', 'registered'));
+        const actual = database.querySync(sql.replace('$T', 'imported'));
+        assert.deepEqual(actual.columns.map((column) => [column.name, column.type.name]), expected.columns.map((column) => [column.name, column.type.name]), sql);
+        assert.deepEqual(actual.toRows(), expected.toRows(), sql);
+    }
+});
+
+test('an input that is not valid JSON Lines is an error that names a line and no value', async () => {
+    const database = new Database();
+    const cases = [
+        [`{"id": 1}\n{"id": ${SECRET}}`, ERROR_CODES.SOURCE_FAILED, /Line 2 of the JSON Lines input is not valid JSON/],
+        [`{"id": 1,\n"name": "${SECRET}"}`, ERROR_CODES.SOURCE_FAILED, /Line 1 of the JSON Lines input is not valid JSON/],
+        [`\n["${SECRET}"]`, ERROR_CODES.SOURCE_FAILED, /Line 2 of the JSON Lines input holds a JSON value that is not an object/],
+        [`"${SECRET}"`, ERROR_CODES.SOURCE_FAILED, /not an object/],
+        ['null', ERROR_CODES.SOURCE_FAILED, /not an object/],
+        [`{"id": 9007199254740993, "name": "${SECRET}"}`, ERROR_CODES.NOT_IMPLEMENTED, /store a whole number above 9007199254740991/],
+        ['{"id": -9007199254740992}', ERROR_CODES.NOT_IMPLEMENTED, /store a whole number/],
+        [`{"a": {"name": "${SECRET}"}}`, ERROR_CODES.NOT_IMPLEMENTED, /store a nested value/],
+        [`{"a": 1}\n{"a": "${SECRET}"}`, ERROR_CODES.NOT_IMPLEMENTED, /holds values of more than one kind/],
+        [new Uint8Array([0x7B, 0xFF, 0x7D]), ERROR_CODES.SOURCE_FAILED, /not valid UTF-8 text/],
+        [5, ERROR_CODES.INVALID_ARGUMENT, /must be text, a Uint8Array of bytes, or a stream/],
+        [(async function* give() { yield SECRET; })(), ERROR_CODES.INVALID_ARGUMENT, /must give Uint8Array pieces/]
+    ];
+    for (const [input, definition, pattern] of cases) {
+        const error = await failure(() => database.import('t', /** @type {any} */ (input), { format: 'jsonl' }), /** @type {{code: string}} */ (definition), /** @type {RegExp} */ (pattern));
+        // The platform's own message quotes the input, so it is not attached either.
+        assert.equal(error.cause, undefined);
+    }
+    const big = await failure(() => database.import('t', '{"id": 1}\n\n{"id": 12345678901234567890}', { format: 'jsonl' }), ERROR_CODES.NOT_IMPLEMENTED);
+    assert.match(String(big.suggestion), /Line 3 of the JSON Lines input holds such a number\. Write it as text/);
+    // A long number inside a text, a number with a fraction, and the largest exact whole number are fine.
+    const fine = await database.import('fine', '{"a": "12345678901234567890 \\" 99999999999999999999", "b": 1e300, "c": 12345678901234567890.5, "d": 9007199254740991, "e": -1}', { format: 'jsonl' });
+    assert.deepEqual(fine.schema.map((column) => column.type.name), ['TEXT', 'DOUBLE', 'DOUBLE', 'BIGINT', 'INTEGER']);
+    assert.equal(database.querySync('SELECT d FROM fine').toRows()[0].d, 9007199254740991);
+    // Negative zero in the text stays negative zero.
+    await database.import('zero', '{"z": -0.0}', { format: 'jsonl' });
+    assert.ok(Object.is(database.querySync('SELECT z FROM zero').toRows()[0].z, -0));
+    // No failed import left a table behind.
+    await failure(() => database.querySync('SELECT 1 AS one FROM t'), ERROR_CODES.UNKNOWN_RELATION);
+    await failure(() => database.import('t', '{}', /** @type {any} */ ({})), ERROR_CODES.INVALID_ARGUMENT, /needs the option format/);
+    await failure(() => database.import('t', '{}', { format: 'jsonl', options: { header: true } }), ERROR_CODES.INVALID_ARGUMENT, /The importer "jsonl" has no option named "header"/);
+    await failure(() => database.import('t', '{}', { format: 'jsonl', options: /** @type {any} */ ([1]) }), ERROR_CODES.INVALID_ARGUMENT, /must be an object/);
+    await failure(() => database.import(' ', '{}', { format: 'jsonl' }), ERROR_CODES.INVALID_ARGUMENT, /table name/);
+});
+
+test('an import keeps to the memory limit and the time limit, and it can be cancelled', async () => {
+    const line = `{"id": 1, "name": "${'n'.repeat(90)}"}\n`;
+    const small = new Database({ limits: { memoryBytes: 20000 } });
+    await failure(() => small.import('t', line.repeat(200), { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /The import needs more memory than the limit of 20000 bytes/);
+    // A stream is counted piece by piece, so the import stops before the stream ends.
+    let given = 0;
+    const endless = (async function* give() {
+        for (;;) {
+            given += 1;
+            yield new TextEncoder().encode(line);
+        }
+    })();
+    await failure(() => small.import('t', endless, { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /more memory/);
+    assert.ok(given < 300, String(given));
+    // The stored columns count too: this input fits, and its columns together with it do not.
+    const numbers = Array.from({ length: 1500 }, (_, id) => `{"a":${id}}`).join('\n');
+    await failure(() => new Database({ limits: { memoryBytes: 2 * numbers.length + 4000 } }).import('t', numbers, { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /more memory/);
+    assert.equal((await small.import('fits', line, { format: 'jsonl' })).rowCount, 1);
+
+    const stopped = { aborted: true, addEventListener() {}, removeEventListener() {} };
+    await failure(() => new Database().import('t', line, { format: 'jsonl', signal: stopped }), ERROR_CODES.CANCELLED, /The import was cancelled/);
+    const signal = { aborted: false, addEventListener() {}, removeEventListener() {} };
+    const cancelledLater = (async function* give() {
+        yield new TextEncoder().encode(line);
+        signal.aborted = true;
+        yield new TextEncoder().encode(line);
+    })();
+    await failure(() => new Database().import('t', cancelledLater, { format: 'jsonl', signal }), ERROR_CODES.CANCELLED);
+    const slow = new Database({ limits: { timeMs: 1 } });
+    const late = (async function* give() {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        yield new TextEncoder().encode(line);
+    })();
+    await failure(() => slow.import('t', late, { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /The import ran longer than the time limit of 1 milliseconds/);
+});
+
+/* ### What an importer returns ### */
+
+test('an importer that returns something other than its schema says is an error that names the add-in', async () => {
+    const schema = [{ name: 'n', type: INTEGER, nullable: false }];
+    const text = (/** @type {Array<unknown>} */ values) => ({ type: TEXT, storage: 'strings', length: values.length, values, validity: null });
+    const textSchema = [{ name: 's', type: TEXT, nullable: false }];
+    /** @type {Array<[string, () => any, RegExp]>} */
+    const cases = [
+        // Acceptance example A01 of the specification: a column shorter than its batch.
+        ['short', () => sourceOf(schema, [{ length: 3, columns: [integers([1, 2])] }]), /returned a column "n" with another number of rows than its batch, which has 3/],
+        ['fewer', () => sourceOf(schema, [{ length: 1, columns: [] }]), /does not have a row count and exactly the 1 columns of its schema/],
+        ['nobatch', () => sourceOf(schema, [null]), /does not have a row count/],
+        ['type', () => sourceOf(schema, [{ length: 1, columns: [text(['x'])] }]), /a column "n" that does not have the type INTEGER of its schema/],
+        ['array', () => sourceOf(schema, [{ length: 1, columns: [{ ...integers([1]), values: [1] }] }]), /whose values are not in the kind of array that the type INTEGER needs/],
+        ['nottext', () => sourceOf(textSchema, [{ length: 2, columns: [text(['x', 5])] }]), /a column "s" of the type TEXT with a value that is not text/],
+        ['null', () => sourceOf(schema, [{ length: 2, columns: [{ ...integers([1, 2]), validity: Uint8Array.of(1) }] }]), /with a NULL, although its schema says that the column has none/],
+        ['bitmap', () => sourceOf(schema, [{ length: 9, columns: [{ ...integers([1, 2, 3, 4, 5, 6, 7, 8, 9]), validity: Uint8Array.of(255) }] }]), /whose list of NULL rows is not a Uint8Array with one bit for each row/],
+        ['boolean', () => sourceOf([{ name: 'b', type: { name: 'BOOLEAN' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'BOOLEAN' }, length: 1, values: Uint8Array.of(7), validity: null }] }]), /of the type BOOLEAN with a value other than 0 and 1/],
+        ['bigint', () => sourceOf([{ name: 'b', type: { name: 'BIGINT' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'BIGINT' }, length: 1, values: Float64Array.of(1.5), validity: null }] }]), /of the type BIGINT with a value that is not a whole number/],
+        ['huge', () => sourceOf([], [{ length: 2000000, columns: [] }]), /returned a batch with more than 1048576 rows/],
+        ['twice', () => sourceOf([...schema, ...schema], []), /two columns with one name/],
+        ['date', () => sourceOf([{ name: 'd', type: { name: 'DATE' }, nullable: true }], []), /stated a type for the column "d" that the engine cannot store yet/],
+        ['noschema', () => ({ describe: async () => SECRET, scan: async () => ({}) }), /stated no list of columns/],
+        ['nosource', () => SECRET, /returned no source/],
+        ['noscan', () => ({ describe: async () => ({ schema }), scan: async () => SECRET }), /returned no batches from its scan function/],
+        ['throws', () => { throw new Error(SECRET); }, /The importer "throws" of the add-in "test-throws" failed while it opened its input/],
+        ['later', () => ({ describe: async () => ({ schema }), scan: async () => ({ batches: (async function* give() { yield { length: 1, columns: [integers([1])] }; throw new TallykeetError(ERROR_CODES.SOURCE_FAILED, SECRET); })() }) }), /failed while it read its input/]
+    ];
+    const database = new Database();
+    for (const [format, open, pattern] of cases) {
+        database.use(addinWith(format, open));
+        const error = await failure(() => database.import('t', '', { format }), ERROR_CODES.SOURCE_FAILED, pattern);
+        assert.match(error.message, new RegExp(`^The importer "${format}" of the add-in "test-${format}" `));
+    }
+    await failure(() => database.querySync('SELECT 1 AS one FROM t'), ERROR_CODES.UNKNOWN_RELATION);
+});
+
+test('the engine keeps its own copy of imported columns, splits a large batch, and closes the source', async () => {
+    const values = Int32Array.from({ length: 5000 }, (_, index) => index);
+    const names = Array.from({ length: 5000 }, (_, index) => `n${index}`);
+    const validity = new Uint8Array(625).fill(255);
+    validity[0] = 0b11111110;
+    let closed = 0;
+    /** @type {Record<string, unknown>} */
+    let seenOptions = {};
+    const hostOptions = { sheet: 'one' };
+    const database = new Database();
+    database.use(addinWith('columns', (input, options) => {
+        seenOptions = options;
+        options.sheet = 'changed';
+        return {
+            ...sourceOf([{ name: 'n', type: INTEGER, nullable: true }, { name: 's', type: TEXT, nullable: false }],
+                [{ length: 5000, columns: [{ type: INTEGER, length: 5000, values, validity, extra: SECRET }, { type: TEXT, length: 5000, values: names, validity: null }] }]),
+            close: async () => { closed += 1; throw new Error(SECRET); }
+        };
+    }));
+    assert.equal((await database.import('t', '', { format: 'columns', options: hostOptions })).rowCount, 5000);
+    assert.equal(closed, 1);
+    assert.deepEqual([seenOptions.sheet, hostOptions.sheet], ['changed', 'one']);
+    // The importer changes its arrays afterward, and the table does not change.
+    values.fill(-1);
+    names.fill(SECRET);
+    validity.fill(0);
+    const result = database.querySync('SELECT COUNT(*) AS rows, COUNT(n) AS filled, SUM(n) AS total, MIN(s) AS low, MAX(s) AS high FROM t').toRows();
+    assert.deepEqual(result, [{ rows: 5000, filled: 4999, total: 12497500, low: 'n0', high: 'n999' }]);
+    assert.deepEqual(database.querySync('SELECT n, s FROM t ORDER BY s LIMIT 2').toRows(), [{ n: null, s: 'n0' }, { n: 1, s: 'n1' }]);
+    // A statement counts the stored columns that it reads toward its memory limit.
+    const tight = new Database({ limits: { memoryBytes: 301000 } });
+    tight.use(addinWith('columns', () => sourceOf([{ name: 'n', type: INTEGER, nullable: false }, { name: 's', type: TEXT, nullable: false }],
+        [{ length: 5000, columns: [integers(Array.from({ length: 5000 }, (_, index) => index)), { type: TEXT, length: 5000, values: Array.from({ length: 5000 }, () => 'x'.repeat(20)), validity: null }] }])));
+    await tight.import('t', '', { format: 'columns' });
+    assert.equal(tight.querySync('SELECT SUM(n) AS total FROM t').toRows()[0].total, 12497500);
+    await failure(() => tight.querySync('SELECT s FROM t ORDER BY s'), ERROR_CODES.RESOURCE_LIMIT);
+
+    // Batches without columns still count, so an importer cannot give rows without end for nothing.
+    const rowsOnly = new Database({ limits: { memoryBytes: 100000 } });
+    rowsOnly.use(addinWith('rows', () => ({ describe: async () => ({ schema: [] }), scan: async () => ({ batches: (async function* give() { for (;;) { yield { length: 1000000, columns: [] }; } })() }) })));
+    await failure(() => rowsOnly.import('t', '', { format: 'rows' }), ERROR_CODES.RESOURCE_LIMIT, /more memory/);
+    // A column of the type NULL can be NULL, whatever its importer says, and a table without columns keeps its rows.
+    const odd = new Database();
+    odd.use(addinWith('nulls', () => sourceOf([{ name: 'u', type: { name: 'NULL' }, nullable: false }], [{ length: 2, columns: [{ type: { name: 'NULL' }, length: 2, values: new Uint8Array(2), validity: null }] }])));
+    odd.use(addinWith('bare', () => sourceOf([], [{ length: 3000, columns: [] }])));
+    assert.deepEqual((await odd.import('n', '', { format: 'nulls' })).schema.map((column) => column.nullable), [true]);
+    assert.deepEqual(odd.querySync('SELECT u, COALESCE(u, 1) AS v FROM n').toRows(), [{ u: null, v: 1 }, { u: null, v: 1 }]);
+    assert.equal((await odd.import('b', '', { format: 'bare' })).rowCount, 3000);
+    assert.deepEqual(odd.querySync('SELECT COUNT(*) AS n FROM b').toRows(), [{ n: 3000 }]);
+});

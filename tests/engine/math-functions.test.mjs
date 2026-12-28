@@ -29,7 +29,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Database, DIAGNOSTIC_CODES, LINEAGE_ROLES } from '../../src/index.js';
+import { Database, DIAGNOSTIC_CODES, ERROR_CODES, LINEAGE_ROLES } from '../../src/index.js';
 import { REVIEW_STATUSES } from '../../src/core/functions.js';
 import { BUILT_IN_FUNCTIONS } from '../../src/functions/builtins.js';
 import { decodeValue } from '../harness/lib/fixture-values.mjs';
@@ -61,6 +61,29 @@ test('a result that used an experimental function says so once, and names the fu
     assert.deepEqual(database.querySync('SELECT INV_LOGIT(1 / (id - 1)) AS p FROM t').diagnostics.map((diagnostic) => diagnostic.code).sort(),
         [DIAGNOSTIC_CODES.DIVISION_BY_ZERO, DIAGNOSTIC_CODES.EXPERIMENTAL_FUNCTION]);
     assert.deepEqual(experimentalNotes(database.querySync('SELECT UPPER(secret) AS s, AVG(x) AS a FROM t GROUP BY secret')), []);
+});
+
+test('a Database that refuses experimental functions stops such a statement before it reads data', async () => {
+    assert.equal(new Database().options.allowExperimental, true);
+    const database = new Database({ allowExperimental: false });
+    assert.equal(database.options.allowExperimental, false);
+    // Grain: one row for each id. The values are synthetic.
+    database.register('t', [{ id: 1, x: 0.5, secret: 'participant-7' }]);
+    for (const sql of ['SELECT INV_LOGIT(x) AS p FROM t', 'SELECT id FROM t WHERE inv_logit(x) > 0', 'SELECT MAX(INV_LOGIT(x)) AS top FROM t', 'SELECT id FROM t ORDER BY INV_LOGIT(x) LIMIT 0']) {
+        for (const run of [() => database.querySync(sql), () => database.query(sql)]) {
+            await assert.rejects(async () => run(), (/** @type {any} */ error) => {
+                assert.equal(error.code, ERROR_CODES.UNSUPPORTED_FEATURE.code, sql);
+                assert.match(error.message, /The function INV_LOGIT is experimental, and this Database is set to refuse experimental functions/);
+                assert.match(error.suggestion, /allowExperimental set to true/);
+                assert.ok(error.position !== undefined);
+                assert.doesNotMatch(error.message, /participant|0\.5/);
+                return true;
+            });
+        }
+    }
+    // Every other function still works, and the result has no note about an experimental function.
+    assert.deepEqual(experimentalNotes(database.querySync('SELECT UPPER(secret) AS s, AVG(x) AS a FROM t GROUP BY secret')), []);
+    assert.throws(() => new Database({ allowExperimental: /** @type {any} */ ('no') }), /allowExperimental must be true or false/);
 });
 
 test('every experimental function has a method sheet and a fixture file, and only a signed sheet makes a function reviewed', () => {
