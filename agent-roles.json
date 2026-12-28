@@ -1,0 +1,33 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright © 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Maps each role in skills/project-preferences/SKILL.md to the people and model families that may take it. Only the maintainer changes this file. An agent takes only a role that lists its own model family. A model family is named without a version, so that a new version needs no change here.",
+
+  "roles": {
+    "maintainer": {
+      "people": ["Gabriel Mongefranco"],
+      "models": []
+    },
+    "orchestrator": {
+      "people": [],
+      "models": ["Claude Fable", "Claude Opus"]
+    },
+    "foundationAuthor": {
+      "people": [],
+      "models": ["Claude Fable"]
+    },
+    "packageAuthor": {
+      "people": [],
+      "models": ["Claude Sonnet", "Codex"]
+    },
+    "firstReviewer": {
+      "people": [],
+      "models": ["Claude Sonnet", "Codex"],
+      "rule": "The first reviewer of a pull request is the package-author model family that did not write it."
+    },
+    "statistician": {
+      "people": [],
+      "models": [],
+      "note": "Not assigned yet. Statistical functions stay experimental until a statistician signs their method sheets."
+    }
+  }
+}
