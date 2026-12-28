@@ -13,11 +13,11 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-This record fixes a few conventions that the first interface files had to choose and that the specification leaves open. It is for the maintainer, who should confirm or change each one, and for anyone who raises an error or reads a setting.
+This record fixes a few conventions that the first interface files had to choose and that the specification leaves open. It is for anyone who raises an error or reads a setting.
 
 ### Status
 
-Proposed. The author of the interface files chose each item below while writing them, and nobody has discussed them yet. Merging the pull request that adds this record accepts all of them.
+Accepted on 2026-12-27 by the maintainer, who merged the pull request that added this record. The author of the interface files chose each item below while writing them.
 
 ### Context
 
@@ -53,7 +53,7 @@ The specification says that every error has a stable code and that a session has
 
 ### Conclusion
 
-Code that raises errors or reads settings follows these conventions. If you disagree with one, say so on the pull request before you merge it, because a convention is easiest to change before other code depends on it.
+Code that raises errors or reads settings follows these conventions. To change one, propose a new record first.
 
 ### Additional resources
 

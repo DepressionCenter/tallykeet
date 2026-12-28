@@ -17,7 +17,7 @@ This record fixes the language the engine is written in, the way its types are c
 
 ### Status
 
-Proposed. Merging the pull request that adds this record accepts it.
+Accepted on 2026-12-27 by the maintainer, who merged the pull request that added this record.
 
 ### Context
 

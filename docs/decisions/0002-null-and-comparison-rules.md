@@ -17,7 +17,7 @@ This record fixes how the engine treats NULL, text, and comparisons before any d
 
 ### Status
 
-Proposed. Merging the pull request that adds this record accepts it.
+Accepted on 2026-12-27 by the maintainer, who merged the pull request that added this record.
 
 ### Context
 

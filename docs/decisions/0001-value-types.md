@@ -17,7 +17,7 @@ This record fixes the SQL types the engine supports and the way each one is held
 
 ### Status
 
-Proposed. Merging the pull request that adds this record accepts it.
+Accepted on 2026-12-27 by the maintainer, who merged the pull request that added this record.
 
 ### Context
 
