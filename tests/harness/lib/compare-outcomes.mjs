@@ -160,21 +160,80 @@ export function valuesAgree(left, right, type) {
 }
 
 /**
- * Writes a row as text by which rows can be put in one order on both sides. Numbers are
- * written with nine digits, so that two values that agree within the tolerance sort alike.
+ * Writes a row as text for a message.
  * @param {ReadonlyArray<unknown>} row
  * @returns {string}
  */
-function sortText(row) {
-    return row.map((value) => {
-        if (value === null) {
-            return 'null';
+function rowText(row) {
+    return `[${row.map((value) => (typeof value === 'string' ? JSON.stringify(value) : String(value))).join(', ')}]`;
+}
+
+// The place of each kind of value in the order of orderOfValues.
+const KIND_RANKS = Object.freeze({ boolean: 1, number: 2, string: 3 });
+
+/**
+ * Puts two result values in an order that is the same on both sides of a comparison.
+ * NULL comes first, then BOOLEAN values, then numbers with NaN after every other number, then text.
+ * @param {unknown} left
+ * @param {unknown} right
+ * @returns {number} Negative, zero, or positive. Zero only for two values that are equal, with negative zero equal to zero.
+ */
+function orderOfValues(left, right) {
+    const rank = (/** @type {unknown} */ value) => (value === null || value === undefined ? 0 : KIND_RANKS[/** @type {'boolean'|'number'|'string'} */ (typeof value)] ?? 4);
+    if (rank(left) !== rank(right)) {
+        return rank(left) - rank(right);
+    }
+    if (typeof left === 'number' && typeof right === 'number' && (Number.isNaN(left) || Number.isNaN(right))) {
+        return Number(Number.isNaN(left)) - Number(Number.isNaN(right));
+    }
+    const a = /** @type {any} */ (left);
+    const b = /** @type {any} */ (right);
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Puts two rows in order, by their first values that differ.
+ * @param {ReadonlyArray<unknown>} left
+ * @param {ReadonlyArray<unknown>} right
+ * @returns {number}
+ */
+function orderOfRows(left, right) {
+    for (let index = 0; index < left.length; index += 1) {
+        const outcome = orderOfValues(left[index], right[index]);
+        if (outcome !== 0) {
+            return outcome;
         }
-        if (typeof value === 'number') {
-            return `number ${value === 0 || Number.isNaN(value) || !Number.isFinite(value) ? String(value === 0 ? 0 : value) : value.toPrecision(9)}`;
+    }
+    return 0;
+}
+
+/**
+ * Looks for a row of one collection that has no partner in the other. Each row may be the
+ * partner of one row only, so a row that one side returns twice has to be there twice on
+ * the other side as well.
+ * @param {Array<Array<unknown>>} actualRows
+ * @param {Array<Array<unknown>>} expectedRows As many rows as actualRows.
+ * @param {ReadonlyArray<{type: string}>} columns
+ * @returns {Array<unknown>|null} A row of expectedRows with which no free row of actualRows agrees, or null when every row has a partner.
+ */
+function rowWithoutPartner(actualRows, expectedRows, columns) {
+    const agree = (/** @type {Array<unknown>} */ left, /** @type {Array<unknown>} */ right) => columns.every((column, position) => valuesAgree(left[position], right[position], column.type));
+    const actual = [...actualRows].sort(orderOfRows);
+    const expected = [...expectedRows].sort(orderOfRows);
+    if (expected.every((row, index) => agree(actual[index], row))) {
+        return null;
+    }
+    // Two rows that agree within the tolerance can have different places in the two sorted lists.
+    // Each expected row therefore takes the first free row that agrees with it, wherever that row is.
+    const taken = new Uint8Array(actual.length);
+    for (const row of expected) {
+        const partner = actual.findIndex((candidate, index) => taken[index] === 0 && agree(candidate, row));
+        if (partner < 0) {
+            return row;
         }
-        return `${typeof value} ${String(value).length} ${String(value)}`;
-    }).join('|');
+        taken[partner] = 1;
+    }
+    return null;
 }
 
 /**
@@ -192,18 +251,17 @@ export function differencesBetween(actual, expected) {
     if (JSON.stringify(actual.columns) !== JSON.stringify(expected.columns)) {
         differences.push(`The columns differ: ${JSON.stringify(actual.columns)} from the engine, ${JSON.stringify(expected.columns)} from the slow interpreter.`);
     }
-    const sorted = (/** @type {Array<Array<unknown>>} */ rows) => (expected.ordered ? rows : [...rows].sort((left, right) => (sortText(left) < sortText(right) ? -1 : sortText(left) > sortText(right) ? 1 : 0)));
-    const actualRows = sorted(actual.rows);
-    const expectedRows = sorted(expected.rows);
-    if (actualRows.length !== expectedRows.length) {
-        differences.push(`The engine returned ${actualRows.length} rows, and the slow interpreter returned ${expectedRows.length}.`);
+    if (actual.rows.length !== expected.rows.length) {
+        differences.push(`The engine returned ${actual.rows.length} rows, and the slow interpreter returned ${expected.rows.length}.`);
+    } else if (expected.ordered) {
+        const position = expected.rows.findIndex((row, index) => !expected.columns.every((column, place) => valuesAgree(actual.rows[index][place], row[place], column.type)));
+        if (position >= 0) {
+            differences.push(`Row ${position + 1} differs: ${rowText(actual.rows[position])} from the engine, ${rowText(expected.rows[position])} from the slow interpreter.`);
+        }
     } else {
-        for (let index = 0; index < actualRows.length; index += 1) {
-            const agrees = expected.columns.every((column, position) => valuesAgree(actualRows[index][position], expectedRows[index][position], column.type));
-            if (!agrees) {
-                differences.push(`Row ${index + 1} differs: ${sortText(actualRows[index])} from the engine, ${sortText(expectedRows[index])} from the slow interpreter.`);
-                break;
-            }
+        const alone = rowWithoutPartner(actual.rows, expected.rows, expected.columns);
+        if (alone !== null) {
+            differences.push(`The slow interpreter returned the row ${rowText(alone)}, and no row of the engine is left that agrees with it.`);
         }
     }
     const codes = [...new Set([...Object.keys(actual.diagnostics), ...Object.keys(expected.diagnostics)])].sort();
