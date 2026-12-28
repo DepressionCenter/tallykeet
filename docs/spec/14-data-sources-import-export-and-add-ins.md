@@ -23,7 +23,7 @@ A source exposes a relation. A person can query a registered document without fi
 
 ### 14.1 Source interface
 
-A source describes its columns and returns data in batches. A scan request lists the columns needed, an optional filter, an optional order, and an optional row limit. The source reports exactly which of those it applied, and the engine applies the rest. A source declines a filter when its treatment of text, time, NULLs, or numeric precision could differ from the engine's. A row limit is never applied ahead of a filter, a sort, or a `DISTINCT` that the source did not handle.
+A source describes its columns and returns data in batches. A scan request lists the columns needed, an optional filter, an optional order, and an optional row limit. The source reports exactly which of those it applied, and the engine applies the rest. The request also carries a function that counts memory toward the limit of the statement. A source that keeps storage of its own calls it before it builds that storage. A source declines a filter when its treatment of text, time, NULLs, or numeric precision could differ from the engine's. A row limit is never applied ahead of a filter, a sort, or a `DISTINCT` that the source did not handle.
 
 Built-in sources:
 

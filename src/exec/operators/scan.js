@@ -21,6 +21,8 @@
 // limitations under the License.
 
 
+import { ERROR_CODES, TallykeetError } from '../../core/errors.js';
+
 /** @typedef {import('../../core/columns.js').Batch} Batch */
 
 /**
@@ -32,11 +34,28 @@
 export function scanOperator(source, schema) {
     /** @type {Iterator<Batch>|null} */
     let batches = null;
+    /** @type {import('../../core/operators.js').ExecutionContext|null} */
+    let context = null;
+    // What the source counted toward the memory limit of the statement during this scan.
+    let reservedBytes = 0;
     return {
         name: 'scan',
         schema,
-        open(context) {
-            const scan = source.scan({ columns: schema.map((column) => column.name), signal: context.signal });
+        open(executionContext) {
+            context = executionContext;
+            reservedBytes = 0;
+            const scan = source.scan({
+                columns: schema.map((column) => column.name),
+                signal: executionContext.signal,
+                reserve(bytes) {
+                    // A source can be code of the host. A count that is not a number of bytes would spoil the total.
+                    if (typeof bytes !== 'number' || !(bytes >= 0) || bytes === Infinity) {
+                        throw new TallykeetError(ERROR_CODES.SOURCE_FAILED, 'A source counted an amount of memory that is not a number of bytes.');
+                    }
+                    executionContext.reserve(bytes);
+                    reservedBytes += bytes;
+                }
+            });
             batches = scan.batches[Symbol.iterator]();
         },
         next() {
@@ -51,6 +70,11 @@ export function scanOperator(source, schema) {
                 batches.return();
             }
             batches = null;
+            if (context !== null) {
+                context.release(reservedBytes);
+            }
+            context = null;
+            reservedBytes = 0;
         }
     };
 }

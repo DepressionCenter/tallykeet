@@ -25,6 +25,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { Database, ERROR_CODES, TallykeetError } from '../../src/index.js';
+import { createObjectRowsSource } from '../../src/sources/object-rows.js';
 
 /**
  * Checks that a call fails with a given error code.
@@ -225,6 +226,36 @@ test('a closed Database refuses to register data and to run statements', async (
 });
 
 /* ### Size ### */
+
+test('the source for arrays of objects counts the columns of a scan before it reads a row for them', () => {
+    let reads = 0;
+    // Grain: 100 rows. Reading x is counted, so the test can tell whether a column was built.
+    const rows = Array.from({ length: 100 }, (_, index) => ({ get x() { reads += 1; return index + 0.5; }, y: index }));
+    const source = createObjectRowsSource('t', rows);
+    reads = 0;
+
+    // A scan that may not hold its columns builds none of them.
+    assert.throws(() => source.scan({ columns: ['y', 'x'], reserve: () => { throw new RangeError('no room'); } }), RangeError);
+    assert.equal(reads, 0);
+
+    // One call for the whole request: 8 bytes for each DOUBLE, 4 for each INTEGER, and 13 bytes of validity bitmap for each column.
+    /** @type {Array<number>} */
+    const counted = [];
+    const reserve = (/** @type {number} */ bytes) => { counted.push(bytes); };
+    source.scan({ columns: ['x', 'y', 'x'], reserve });
+    assert.deepEqual(counted, [813 + 413]);
+    assert.equal(reads, 100);
+
+    // A column that an earlier scan built counts again and is not built again.
+    source.scan({ columns: ['x'], reserve });
+    assert.deepEqual(counted, [813 + 413, 813]);
+    assert.equal(reads, 100);
+
+    // A request without the function is served as before.
+    assert.equal([...source.scan({ columns: ['y'] }).batches].length, 1);
+    assert.throws(() => source.scan({ columns: ['z'], reserve }), (error) => error instanceof TallykeetError && error.code === ERROR_CODES.SOURCE_FAILED.code);
+    assert.equal(counted.length, 2);
+});
 
 test('a table larger than one batch gives the same answers as a small one', () => {
     const database = new Database();

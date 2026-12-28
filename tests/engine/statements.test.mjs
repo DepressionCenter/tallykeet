@@ -485,11 +485,12 @@ test('a statement that runs past its time limit stops with the code RESOURCE_LIM
 });
 
 test('a statement that needs more memory than its limit stops with the code RESOURCE_LIMIT', () => {
-    const database = new Database({ limits: { memoryBytes: 20000 } });
+    // The typed column of the 10,000 whole numbers takes 41,250 bytes, so the limit leaves room for that column and little else.
+    const database = new Database({ limits: { memoryBytes: 60000 } });
     database.register('numbers', Array.from({ length: 10000 }, (_, index) => ({ id: index, label: `row ${index}` })));
     assert.equal(database.querySync('SELECT COUNT(*) AS n FROM numbers WHERE id > 5').toRows()[0].n, 9994);
     for (const sql of ['SELECT id, label FROM numbers', 'SELECT id FROM numbers ORDER BY id LIMIT 1', 'SELECT id, COUNT(*) AS n FROM numbers GROUP BY id']) {
-        const error = statementError(database, sql, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 20000 bytes/);
+        const error = statementError(database, sql, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 60000 bytes/);
         assert.match(String(error.suggestion), /limits\.memoryBytes/);
     }
 });
@@ -502,6 +503,26 @@ test('the state of every aggregate counts toward the memory limit', () => {
     const manyAggregates = Array.from({ length: 100 }, (_, index) => `COUNT(id + ${index}) >= 0`).join(' AND ');
     statementError(database, `SELECT 1 AS k FROM t GROUP BY id HAVING ${manyAggregates}`, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 2000 bytes/);
     statementError(database, `SELECT 1 AS k FROM t HAVING ${manyAggregates}`, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 2000 bytes/);
+});
+
+test('the typed columns that a statement reads count toward its memory limit, also when an earlier statement built them', () => {
+    // Grain: one row for each whole number below 10,000. The DOUBLE column takes 81,250 bytes and the INTEGER column 41,250.
+    const rows = Array.from({ length: 10000 }, (_, index) => ({ x: index + 0.5, y: index }));
+    const database = new Database({ limits: { memoryBytes: 100000 } });
+    database.register('t', rows);
+    assert.equal(valueOf(database, 'SELECT COUNT(*) AS n FROM t'), 10000);
+    assert.equal(database.querySync('SELECT x FROM t LIMIT 1').rowCount, 1);
+    assert.equal(database.querySync('SELECT y FROM t LIMIT 1').rowCount, 1);
+    // Both columns exist by now. A statement that reads both still counts both, so it fails every time and not only the first time.
+    for (const sql of ['SELECT x, y FROM t LIMIT 1', 'SELECT x FROM t WHERE y > 5 LIMIT 1', 'SELECT x, y FROM t LIMIT 1']) {
+        statementError(database, sql, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 100000 bytes/);
+    }
+    assert.equal(database.querySync('SELECT x FROM t LIMIT 1').rowCount, 1);
+
+    const small = new Database({ limits: { memoryBytes: 1024 } });
+    small.register('t', rows);
+    statementError(small, 'SELECT x FROM t LIMIT 1', ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 1024 bytes/);
+    assert.equal(valueOf(small, 'SELECT COUNT(*) AS n FROM t'), 10000);
 });
 
 test('the arrays that grouping keeps for each key of a batch count toward the memory limit', () => {

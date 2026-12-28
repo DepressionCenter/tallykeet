@@ -28,6 +28,7 @@ import { NOT_READY } from '../../src/core/operators.js';
 import { BIGINT, BOOLEAN, DOUBLE, INTEGER, NULL_TYPE, TEXT } from '../../src/core/type-rules.js';
 import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from '../../src/exec/driver.js';
 import { GroupTable } from '../../src/exec/group-table.js';
+import { scanOperator } from '../../src/exec/operators/scan.js';
 import { arithmetic, compare, divide, logic, not } from '../../src/exec/kernels.js';
 import { concatVectors, constantVector, createValidity, gather, makeVector, setNull, sliceVector, valueAt } from '../../src/exec/vectors.js';
 import { BUILT_IN_FUNCTIONS } from '../../src/functions/builtins.js';
@@ -258,6 +259,38 @@ test('both drivers hand on every batch, call next again after NOT_READY, and clo
         assert.ok(failure instanceof RangeError);
         assert.equal(failing.calls[failing.calls.length - 1], 'close');
     }
+});
+
+test('the scan operator counts what a source reserves, gives it back when it closes, and refuses a count that is not a number of bytes', () => {
+    const { context } = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 100, timeMs: 1000 } });
+    const tooMuch = (/** @type {unknown} */ error) => error instanceof TallykeetError && error.code === ERROR_CODES.RESOURCE_LIMIT.code;
+    /** @param {unknown} bytes @returns {import('../../src/core/sources.js').Source} A source with no rows that counts this much memory. */
+    const sourceThatCounts = (bytes) => ({
+        describe: () => ({ schema: [] }),
+        scan(request) {
+            if (request.reserve !== undefined) {
+                request.reserve(/** @type {number} */ (bytes));
+            }
+            return { applied: { filters: [], order: false, limit: false }, batches: [] };
+        }
+    });
+    const scan = scanOperator(sourceThatCounts(60), []);
+    scan.open(context);
+    assert.equal(scan.next(), null);
+    assert.throws(() => context.reserve(41), tooMuch);
+    scan.close();
+    context.reserve(100);
+    context.release(100);
+
+    const large = scanOperator(sourceThatCounts(101), []);
+    assert.throws(() => large.open(context), tooMuch);
+    large.close();
+    for (const count of [NaN, -1, Infinity, '8', undefined]) {
+        const faulty = scanOperator(sourceThatCounts(count), []);
+        assert.throws(() => faulty.open(context), (error) => error instanceof TallykeetError && error.code === ERROR_CODES.SOURCE_FAILED.code && /not a number of bytes/.test(error.message), String(count));
+        faulty.close();
+    }
+    context.reserve(100);
 });
 
 test('the context of a statement adds up reports of one kind and enforces the memory limit', () => {

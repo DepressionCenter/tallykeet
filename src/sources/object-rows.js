@@ -24,7 +24,7 @@
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
-import { allocateValues, BATCH_ROWS, createValidity, makeVector, setNull, sliceVector } from '../exec/vectors.js';
+import { allocateValues, BATCH_ROWS, createValidity, makeVector, setNull, sliceVector, slotBytes } from '../exec/vectors.js';
 
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
 /** @typedef {import('../core/types.js').SqlType} SqlType */
@@ -126,7 +126,9 @@ function typeOfProfile(profile, tableName) {
  *
  * The array is read in place and is not copied. Registering inspects every row once to
  * learn the columns and their types. A typed column is built the first time a statement
- * reads it, and it is then kept for later statements. The source reads only the own keys
+ * reads it, and it is then kept for later statements. Every scan counts the typed columns
+ * that it reads toward the memory limit of its statement, before it builds any of them.
+ * The source reads only the own keys
  * of each object, so a key such as "__proto__" is a column like any other. An object from
  * another frame or another script context is a plain object too.
  *
@@ -259,17 +261,35 @@ export function createObjectRowsSource(tableName, rows) {
     };
 
     /**
+     * @param {string} name A name from a scan request.
+     * @returns {SqlType} The type of the column.
+     * @throws {TallykeetError} With the code SOURCE_FAILED when the table has no such column.
+     */
+    const typeOfColumn = (name) => {
+        const type = types.get(name);
+        if (type === undefined) {
+            throw new TallykeetError(ERROR_CODES.SOURCE_FAILED, `The table "${tableName}" has no column named "${name}".`);
+        }
+        return type;
+    };
+
+    /**
+     * Says how much memory the typed column of one key takes. The size is known before the column is built.
+     * The text of a text column stays in the objects of the host, so such a column costs one slot for each row.
+     * @param {SqlType} type
+     * @returns {number} Bytes. A validity bitmap counts whether or not the column holds a NULL,
+     *     because only reading the rows shows whether the column needs one.
+     */
+    const columnBytes = (type) => rowCount * slotBytes(type) + ((rowCount + 7) >> 3);
+
+    /**
      * @param {string} name A column of the schema.
      * @returns {ColumnVector} The whole column.
      */
     const columnNamed = (name) => {
         let column = builtColumns.get(name);
         if (column === undefined) {
-            const type = types.get(name);
-            if (type === undefined) {
-                throw new TallykeetError(ERROR_CODES.SOURCE_FAILED, `The table "${tableName}" has no column named "${name}".`);
-            }
-            column = buildColumn(name, type);
+            column = buildColumn(name, typeOfColumn(name));
             builtColumns.set(name, column);
         }
         return column;
@@ -292,6 +312,15 @@ export function createObjectRowsSource(tableName, rows) {
         scan(request) {
             if (rows.length !== rowCount) {
                 throw changedError();
+            }
+            if (request.reserve !== undefined) {
+                // The whole request is counted before any column is built, so a statement that
+                // may not hold its columns leaves no column behind.
+                let bytes = 0;
+                for (const name of new Set(request.columns)) {
+                    bytes += columnBytes(typeOfColumn(name));
+                }
+                request.reserve(bytes);
             }
             const columns = request.columns.map(columnNamed);
             // This source applies no filter, order, or limit. The engine applies all three.

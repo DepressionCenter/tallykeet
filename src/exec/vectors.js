@@ -141,6 +141,22 @@ export function allocateValues(type, length) {
 }
 
 /**
+ * Says what one slot of the array that allocateValues creates costs.
+ * @param {SqlType} type
+ * @returns {number} Bytes. A slot of an array of text holds a reference to the text, and the text itself does not count.
+ */
+export function slotBytes(type) {
+    switch (storageOf(type)) {
+        case 'uint8':
+            return 1;
+        case 'int32':
+            return 4;
+        default:
+            return 8;
+    }
+}
+
+/**
  * Wraps values and a validity bitmap as a column vector.
  * @param {SqlType} type
  * @param {NumberArray|Array<string>} values One slot for each row.

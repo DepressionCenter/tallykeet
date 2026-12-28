@@ -55,6 +55,12 @@ export const FILTER_OPERATORS = Object.freeze({
  * @property {number} [limit] The most rows the query needs. A source must not apply it
  *     ahead of a filter or an order that it did not also apply.
  * @property {import('./platform.js').CancelSignal} [signal] Tells the source to stop early.
+ * @property {(bytes: number) => void} [reserve] Counts memory toward the limit of the statement. A source
+ *     that keeps storage of its own for the columns of this request, such as a typed copy of the data,
+ *     calls it with the size of that storage before it builds any of it. It counts storage that an
+ *     earlier scan built in the same way, so that a statement counts the same memory every time it runs.
+ *     The call throws an error with the code RESOURCE_LIMIT when the statement would pass its memory
+ *     limit, and the source lets that error pass. Absent when the caller sets no limit.
  */
 
 /**
