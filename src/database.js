@@ -3,7 +3,7 @@
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
 // Last Modified: 2026-12-27
-// Summary: Defines the Database class, which is the interface an application uses to register data and run SQL. The methods exist and have no behavior yet.
+// Summary: Defines the Database class, which is the interface an application uses to register data and run SQL.
 // Notes: See README file for documentation and full license information.
 //
 // Copyright © 2026-2027 The Regents of the University of Michigan
@@ -20,7 +20,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { createCatalog } from './catalog/memory-catalog.js';
+import { DEFAULT_SCHEMA, RELATION_KINDS } from './core/catalog.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from './core/errors.js';
+import { matchKey } from './core/names.js';
+import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from './exec/driver.js';
+import { createResultCollector } from './exec/result.js';
+import { BUILT_IN_FUNCTIONS } from './functions/builtins.js';
+import { createFunctionRegistry } from './functions/registry.js';
+import { createObjectRowsSource } from './sources/object-rows.js';
+import { prepareStatement } from './statement.js';
 
 /* ### Defaults ### */
 
@@ -43,6 +52,9 @@ export const DEFAULT_LIMITS = Object.freeze({
     memoryBytes: 512 * 1024 * 1024,
     timeMs: 30000
 });
+
+// The profiles that the specification plans and that the engine cannot run yet.
+const PLANNED_PROFILES = Object.freeze(['sqlserver', 'oracle', 'postgresql', 'legacy']);
 
 const WEEK_DAYS = Object.freeze(['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']);
 // February has 28 days here, because a year that starts on February 29 would not exist in most years.
@@ -98,7 +110,8 @@ const DAYS_IN_MONTH = Object.freeze([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
  * @property {number} rowCount Number of rows.
  * @property {Array<import('./core/diagnostics.js').Diagnostic>} diagnostics Notes about the result.
  * @property {() => Array<Record<string, unknown>>} toRows Returns the rows as objects keyed by column label. NULL is always null.
- * @property {() => Record<string, unknown>} toColumns Returns the columns as arrays keyed by column label.
+ * @property {() => Record<string, unknown>} toColumns Returns the columns as arrays keyed by column label. A column of numbers
+ *     with no NULL is a typed array. Every other column is a plain array in which each NULL is null. The arrays belong to the result.
  */
 
 /* ### Option checks ### */
@@ -196,6 +209,19 @@ function resolveOptions(options) {
     });
 }
 
+/**
+ * Records the active profile on an error of the engine, so that a host can show which rules were in force.
+ * @param {unknown} error The error that stopped a statement.
+ * @param {string} profile The profile the statement ran under.
+ * @returns {unknown} The same error.
+ */
+function withProfile(error, profile) {
+    if (error instanceof TallykeetError && error.profile === undefined) {
+        error.profile = profile;
+    }
+    return error;
+}
+
 /* ### Database ### */
 
 /**
@@ -205,8 +231,10 @@ function resolveOptions(options) {
  * reads only the data that the host registers. Every method that takes SQL text binds
  * values as parameters and never joins them into the text.
  *
- * Only the constructor, the options, and close have behavior so far. Every other
- * method throws a TallykeetError with the code NOT_IMPLEMENTED.
+ * A Database registers arrays of plain objects as tables and runs a SELECT over one
+ * table. The methods describe, explain, lineage, registerFunction, registerAggregate,
+ * registerTableFunction, and use have no behavior yet, and each throws a TallykeetError
+ * with the code NOT_IMPLEMENTED.
  */
 export class Database {
     /** @type {Readonly<ResolvedOptions>} */
@@ -215,12 +243,29 @@ export class Database {
     /** @type {boolean} */
     #closed = false;
 
+    /** @type {import('./core/catalog.js').Catalog} */
+    #catalog = createCatalog();
+
+    // The data of each registered table, by table name, so that touch can read it again.
+    /** @type {Map<string, ReadonlyArray<unknown>>} */
+    #registeredData = new Map();
+
+    /** @type {import('./functions/registry.js').FunctionRegistry} */
+    #functions = createFunctionRegistry(BUILT_IN_FUNCTIONS);
+
+    /** @type {import('./core/platform.js').Clock} */
+    #clock;
+
     /**
      * @param {DatabaseOptions} [options] Settings for the session.
      * @throws {TallykeetError} With the code INVALID_ARGUMENT when an option has a value the engine does not accept.
      */
     constructor(options = {}) {
         this.#options = resolveOptions(options);
+        if (options.clock !== undefined && (options.clock === null || typeof options.clock.now !== 'function')) {
+            throw invalidOption('The option clock must be an object with a now function that returns milliseconds since 1970-01-01 UTC.');
+        }
+        this.#clock = options.clock ?? { now: () => Date.now() };
     }
 
     /**
@@ -240,16 +285,27 @@ export class Database {
     }
 
     /**
-     * Makes data available to queries under a name. An array of objects is read in place
-     * and is not copied.
-     * @param {string} name The table name.
-     * @param {unknown} data An array of objects, an object of column arrays, or another value that can be read as a table.
-     * @param {{schema?: Record<string, string>, copy?: boolean}} [options] A declared schema, which wins over inference, and whether to copy the data.
+     * Makes data available to queries under a name. An array of plain objects is read in
+     * place and is not copied: each object is a row, and each key is a column. The engine
+     * inspects every row once to learn the columns and their types.
+     * @param {string} name The table name. Names are matched without regard to letter case.
+     * @param {unknown} data An array of plain objects. Other kinds of value are not accepted yet.
+     * @param {{schema?: Record<string, string>, copy?: boolean}} [options] A declared schema and whether to copy the data. Neither is built yet.
      * @returns {{schema: Array<import('./core/columns.js').ColumnSchema>, revision: number}} The schema and the revision of the new table.
-     * @throws {TallykeetError}
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT for a name that is already taken, and
+     *     NOT_IMPLEMENTED for data that the engine cannot store yet.
      */
     register(name, data, options) {
-        throw notImplemented('register a table');
+        this.#checkOpen();
+        this.#checkTableName(name);
+        if (options !== undefined && options !== null && (options.schema !== undefined || options.copy !== undefined)) {
+            throw notImplemented('apply a declared schema or copy registered data');
+        }
+        if (this.#catalog.get(name) !== undefined) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `A table named "${name}" already exists.`,
+                { suggestion: 'Call replace to give the table new data, or call unregister first.' });
+        }
+        return this.#store(name, data, 1);
     }
 
     /**
@@ -258,55 +314,79 @@ export class Database {
      * @param {string} name The table name.
      * @param {unknown} data The new data, in any form that register accepts.
      * @returns {{schema: Array<import('./core/columns.js').ColumnSchema>, revision: number}} The schema and the new revision.
-     * @throws {TallykeetError}
+     * @throws {TallykeetError} With the code UNKNOWN_RELATION when no table has the name.
      */
     replace(name, data) {
-        throw notImplemented('replace the data of a table');
+        this.#checkOpen();
+        const existing = this.#existingTable(name);
+        return this.#store(existing.name, data, existing.revision + 1);
     }
 
     /**
      * Removes a registered table.
      * @param {string} name The table name.
      * @returns {boolean} False when there was no such table.
-     * @throws {TallykeetError}
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT when the Database is closed.
      */
     unregister(name) {
-        throw notImplemented('remove a table');
+        this.#checkOpen();
+        this.#checkTableName(name);
+        this.#registeredData.delete(matchKey(name));
+        return this.#catalog.remove(name);
     }
 
     /**
-     * Publishes a new revision of a table whose data the host changed in place.
+     * Publishes a new revision of a table whose data the host changed in place. The engine
+     * inspects the data again, so the columns and their types can differ afterward.
      * @param {string} name The table name.
      * @returns {number} The new revision.
-     * @throws {TallykeetError}
+     * @throws {TallykeetError} With the code UNKNOWN_RELATION when no table has the name.
      */
     touch(name) {
-        throw notImplemented('publish a new revision of a table');
+        this.#checkOpen();
+        const existing = this.#existingTable(name);
+        return this.#store(existing.name, this.#registeredData.get(matchKey(existing.name)), existing.revision + 1).revision;
     }
 
     /**
-     * Runs one statement and collects its result. This form works with every kind of source.
+     * Runs one statement and collects its result. The engine pauses at regular intervals,
+     * so that other work can run and a request to cancel can arrive.
      * @param {string} sql One SQL statement.
-     * @param {Array<unknown>|Record<string, unknown>} [params] Values for the statement's parameters. A value can never stand for a name or for SQL syntax.
+     * @param {Array<unknown>|Record<string, unknown>} [params] Values for the statement's parameters. Parameters are not built yet,
+     *     so passing any value is an error. A value can never stand for a name or for SQL syntax.
      * @param {QueryOptions} [options] Profile, cancellation, and result limits for this statement.
      * @returns {Promise<QueryResult>} The result.
-     * @throws {TallykeetError}
+     * @throws {TallykeetError} For a statement that is wrong or not built, for cancellation, and for a limit that was passed.
      */
     async query(sql, params, options) {
-        throw notImplemented('run a query');
+        const profile = this.#profileOf(options);
+        try {
+            const statement = this.#prepare(sql, params, options, profile);
+            await runPlanAsync(asAsyncOperator(statement.prepared.root), statement.run.context, (batch) => statement.collector.add(batch));
+            return statement.collector.finish([...statement.prepared.diagnostics, ...statement.run.diagnostics]);
+        } catch (error) {
+            throw withProfile(error, profile);
+        }
     }
 
     /**
-     * Runs one statement on the calling thread. It accepts only sources that answer on
-     * the calling thread, and it refuses a plan that needs any other kind.
+     * Runs one statement on the calling thread, without pauses. It accepts only sources
+     * that answer on the calling thread, and it refuses a plan that needs any other kind.
      * @param {string} sql One SQL statement.
-     * @param {Array<unknown>|Record<string, unknown>} [params] Values for the statement's parameters.
+     * @param {Array<unknown>|Record<string, unknown>} [params] Values for the statement's parameters. Parameters are not built yet.
      * @param {QueryOptions} [options] Profile, cancellation, and result limits for this statement.
      * @returns {QueryResult} The result.
-     * @throws {TallykeetError}
+     * @throws {TallykeetError} For a statement that is wrong or not built, for cancellation, and for a limit that was passed.
      */
     querySync(sql, params, options) {
-        throw notImplemented('run a query on the calling thread');
+        const profile = this.#profileOf(options);
+        try {
+            const statement = this.#prepare(sql, params, options, profile);
+            runPlan(statement.prepared.root, statement.run.context, (batch) => statement.collector.add(batch));
+            return statement.collector.finish([...statement.prepared.diagnostics, ...statement.run.diagnostics]);
+        } catch (error) {
+            throw withProfile(error, profile);
+        }
     }
 
     /**
@@ -392,10 +472,120 @@ export class Database {
     }
 
     /**
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT when close has been called.
+     */
+    #checkOpen() {
+        if (this.#closed) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'This Database is closed.',
+                { suggestion: 'Create a new Database to register data or run statements.' });
+        }
+    }
+
+    /**
+     * @param {unknown} name The table name the caller gave.
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT when the name is not text or is blank.
+     */
+    #checkTableName(name) {
+        if (typeof name !== 'string' || name.trim() === '') {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'A table name must be text with at least one character that is not a space.');
+        }
+    }
+
+    /**
+     * @param {string} name The table name the caller gave.
+     * @returns {import('./core/catalog.js').RelationEntry} The table.
+     * @throws {TallykeetError} With the code UNKNOWN_RELATION when no table has the name.
+     */
+    #existingTable(name) {
+        this.#checkTableName(name);
+        const existing = this.#catalog.get(name);
+        if (existing === undefined) {
+            throw new TallykeetError(ERROR_CODES.UNKNOWN_RELATION, `There is no table named "${name}".`,
+                { suggestion: 'Call register to add the table first.' });
+        }
+        return existing;
+    }
+
+    /**
+     * Inspects data and puts it into the catalog as one revision of a table.
+     * @param {string} name The table name as it is shown.
+     * @param {unknown} data The data the caller gave.
+     * @param {number} revision The revision this data becomes.
+     * @returns {{schema: Array<import('./core/columns.js').ColumnSchema>, revision: number}}
+     * @throws {TallykeetError} With the code NOT_IMPLEMENTED for data that the engine cannot store yet.
+     */
+    #store(name, data, revision) {
+        if (!Array.isArray(data)) {
+            throw notImplemented('register this kind of value as a table', { suggestion: 'Register an array of plain objects, with one object for each row.' });
+        }
+        const source = createObjectRowsSource(name, data);
+        const schema = source.describe().schema;
+        this.#catalog.put({
+            schema: DEFAULT_SCHEMA,
+            name,
+            kind: RELATION_KINDS.TABLE,
+            columns: schema.map((column) => ({ name: column.name, type: column.type, nullable: column.nullable })),
+            revision,
+            hidden: false,
+            source
+        });
+        this.#registeredData.set(matchKey(name), data);
+        return { schema, revision };
+    }
+
+    /**
+     * @param {QueryOptions} [options] The options of one statement.
+     * @returns {string} The profile the statement runs under.
+     */
+    #profileOf(options) {
+        return options !== undefined && options !== null && options.profile !== undefined ? options.profile : this.#options.profile;
+    }
+
+    /**
+     * Checks the arguments of a statement, plans it, and creates what running it needs.
+     * @param {string} sql One SQL statement.
+     * @param {Array<unknown>|Record<string, unknown>|undefined} params The parameters the caller gave.
+     * @param {QueryOptions|undefined} options The options the caller gave.
+     * @param {string} profile The profile the statement runs under.
+     * @returns {{prepared: import('./statement.js').PreparedStatement, run: ReturnType<typeof createExecutionContext>, collector: ReturnType<typeof createResultCollector>}}
+     * @throws {TallykeetError}
+     */
+    #prepare(sql, params, options, profile) {
+        this.#checkOpen();
+        if (profile !== DEFAULT_PROFILE) {
+            if (PLANNED_PROFILES.includes(profile)) {
+                throw notImplemented(`run a statement under the profile "${profile}"`, { suggestion: `Use the profile "${DEFAULT_PROFILE}".` });
+            }
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The option profile does not name a dialect profile.', { suggestion: `Use the profile "${DEFAULT_PROFILE}".` });
+        }
+        if (params !== undefined && params !== null) {
+            if (typeof params !== 'object') {
+                throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The parameters of a statement must be an array or an object.');
+            }
+            if ((Array.isArray(params) ? params.length : Object.keys(params).length) > 0) {
+                throw notImplemented('bind parameters');
+            }
+        }
+        const maxRows = options !== undefined && options !== null ? options.maxRows : undefined;
+        if (maxRows !== undefined && (typeof maxRows !== 'number' || !Number.isInteger(maxRows) || maxRows < 0)) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The option maxRows must be a whole number that is not negative.');
+        }
+        const prepared = prepareStatement(sql, { catalog: this.#catalog, functions: this.#functions });
+        const run = createExecutionContext({
+            signal: options !== undefined && options !== null ? options.signal : undefined,
+            clock: this.#clock,
+            limits: this.#options.limits
+        });
+        return { prepared, run, collector: createResultCollector(prepared.columns, run.context, maxRows) };
+    }
+
+    /**
      * Ends the session and releases everything it holds. Calling it again is harmless.
      * @returns {void}
      */
     close() {
         this.#closed = true;
+        this.#catalog = createCatalog();
+        this.#registeredData.clear();
     }
 }

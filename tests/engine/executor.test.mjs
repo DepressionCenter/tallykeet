@@ -1,0 +1,258 @@
+// This file is part of Tallykeet
+// tests/engine/executor.test.mjs
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-27
+// Last Modified: 2026-12-27
+// Summary: Tests for the parts of the executor: vectors, the loops over vectors, the group table, the aggregates, the function registry, and the drivers.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ERROR_CODES, FUNCTION_KINDS, TallykeetError } from '../../src/index.js';
+import { NOT_READY } from '../../src/core/operators.js';
+import { BIGINT, BOOLEAN, DOUBLE, INTEGER, NULL_TYPE, TEXT } from '../../src/core/type-rules.js';
+import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from '../../src/exec/driver.js';
+import { GroupTable } from '../../src/exec/group-table.js';
+import { arithmetic, compare, divide, logic, not } from '../../src/exec/kernels.js';
+import { concatVectors, constantVector, createValidity, gather, makeVector, setNull, sliceVector, valueAt } from '../../src/exec/vectors.js';
+import { BUILT_IN_FUNCTIONS } from '../../src/functions/builtins.js';
+import { createFunctionRegistry } from '../../src/functions/registry.js';
+
+/**
+ * Builds a vector from JavaScript values, where null stands for NULL.
+ * @param {import('../../src/core/types.js').SqlType} type
+ * @param {Array<number|string|boolean|null>} values
+ * @returns {import('../../src/core/columns.js').ColumnVector}
+ */
+function vectorOf(type, values) {
+    const length = values.length;
+    const filled = values.map((value) => (value === null ? (type === TEXT ? '' : 0) : value === true ? 1 : value === false ? 0 : value));
+    const storage = type === TEXT ? filled : type === INTEGER ? Int32Array.from(/** @type {number[]} */ (filled)) : type === DOUBLE || type === BIGINT ? Float64Array.from(/** @type {number[]} */ (filled)) : Uint8Array.from(/** @type {number[]} */ (filled));
+    let validity = null;
+    values.forEach((value, row) => {
+        if (value === null) {
+            validity = validity ?? createValidity(length, true);
+            setNull(validity, row);
+        }
+    });
+    return makeVector(type, /** @type {any} */ (storage), validity, length);
+}
+
+/** @param {import('../../src/core/columns.js').ColumnVector} vector @returns {Array<unknown>} The rows as JavaScript values. */
+const valuesOf = (vector) => Array.from({ length: vector.length }, (_, row) => valueAt(vector, row));
+
+/* ### Vectors ### */
+
+test('a slice that starts inside a byte of the validity bitmap keeps the right NULLs', () => {
+    const values = Array.from({ length: 20 }, (_, row) => (row % 3 === 0 ? null : row));
+    const vector = vectorOf(INTEGER, values);
+    assert.deepEqual(valuesOf(sliceVector(vector, 5, 17)), values.slice(5, 17));
+    assert.deepEqual(valuesOf(sliceVector(vector, 8, 20)), values.slice(8, 20));
+    assert.deepEqual(valuesOf(sliceVector(vectorOf(TEXT, ['a', null, 'c']), 1, 3)), [null, 'c']);
+});
+
+test('gather and concatVectors keep values and NULLs, and a constant vector repeats one value', () => {
+    const vector = vectorOf(DOUBLE, [1.5, null, -2, NaN]);
+    assert.deepEqual(valuesOf(gather(vector, Int32Array.of(3, 1, 0, 0), 3)), [NaN, null, 1.5]);
+    assert.deepEqual(valuesOf(concatVectors(TEXT, [vectorOf(TEXT, ['a', null]), vectorOf(TEXT, []), vectorOf(TEXT, ['b'])])), ['a', null, 'b']);
+    assert.equal(concatVectors(INTEGER, [vectorOf(INTEGER, [1]), vectorOf(INTEGER, [2])]).validity, null);
+    assert.deepEqual(valuesOf(constantVector(BOOLEAN, true, 3)), [true, true, true]);
+    assert.deepEqual(valuesOf(constantVector(TEXT, null, 2)), [null, null]);
+    assert.deepEqual(valuesOf(constantVector(NULL_TYPE, null, 2)), [null, null]);
+});
+
+/* ### Loops over vectors ### */
+
+test('AND, OR, and NOT follow the three-valued logic of SQL', () => {
+    const left = vectorOf(BOOLEAN, [true, true, true, false, false, false, null, null, null]);
+    const right = vectorOf(BOOLEAN, [true, false, null, true, false, null, true, false, null]);
+    assert.deepEqual(valuesOf(logic('AND', left, right)), [true, false, null, false, false, false, null, false, null]);
+    assert.deepEqual(valuesOf(logic('OR', left, right)), [true, true, true, true, false, null, true, null, null]);
+    assert.deepEqual(valuesOf(not(vectorOf(BOOLEAN, [true, false, null]))), [false, true, null]);
+    assert.deepEqual(valuesOf(logic('AND', vectorOf(BOOLEAN, [true, false]), vectorOf(BOOLEAN, [true, true]))), [true, false]);
+});
+
+test('a comparison is NULL when a side is NULL, and a value that is not a number has a place in the order', () => {
+    assert.deepEqual(valuesOf(compare('<', vectorOf(INTEGER, [1, 2, null, 4]), vectorOf(DOUBLE, [1.5, 2, 3, null]))), [true, false, null, null]);
+    assert.deepEqual(valuesOf(compare('=', vectorOf(DOUBLE, [NaN, NaN, 1]), vectorOf(DOUBLE, [NaN, 1, NaN]))), [true, false, false]);
+    assert.deepEqual(valuesOf(compare('>', vectorOf(DOUBLE, [NaN, Infinity]), vectorOf(DOUBLE, [Infinity, NaN]))), [true, false]);
+    assert.deepEqual(valuesOf(compare('<=', vectorOf(TEXT, ['B', 'a', '10']), vectorOf(TEXT, ['a', 'B', '9']))), [true, false, true]);
+});
+
+test('arithmetic raises an overflow only for a row that is not NULL, whatever the slot of a NULL row holds', () => {
+    const large = vectorOf(INTEGER, [2147483647, 2147483647]);
+    const withNull = makeVector(INTEGER, Int32Array.of(1, 2147483647), Uint8Array.of(0b01), 2);
+    assert.deepEqual(valuesOf(arithmetic('+', large, makeVector(INTEGER, Int32Array.of(-1, 2147483647), Uint8Array.of(0b01), 2), INTEGER)), [2147483646, null]);
+    assert.deepEqual(valuesOf(arithmetic('*', withNull, withNull, INTEGER)), [1, null]);
+    assert.throws(() => arithmetic('+', large, vectorOf(INTEGER, [0, 1]), INTEGER), (error) => error instanceof TallykeetError && error.code === ERROR_CODES.NUMERIC_OVERFLOW.code);
+    assert.deepEqual(valuesOf(arithmetic('+', large, vectorOf(INTEGER, [0, 1]), BIGINT)), [2147483647, 2147483648]);
+});
+
+test('a division counts a zero divisor only in a row where neither side is NULL, and leaves its inputs unchanged', () => {
+    const divisor = vectorOf(INTEGER, [0, 0, 2, null]);
+    const dividend = vectorOf(INTEGER, [1, null, 5, 7]);
+    const result = divide(dividend, divisor, DOUBLE);
+    assert.deepEqual(valuesOf(result.vector), [null, null, 2.5, null]);
+    assert.equal(result.zeroDivisors, 1);
+    assert.deepEqual(valuesOf(divisor), [0, 0, 2, null]);
+    assert.deepEqual(valuesOf(dividend), [1, null, 5, 7]);
+    const noNulls = divide(vectorOf(INTEGER, [1, 2]), vectorOf(INTEGER, [0, 4]), DOUBLE);
+    assert.deepEqual([valuesOf(noNulls.vector), noNulls.zeroDivisors], [[null, 0.5], 1]);
+});
+
+/* ### Group table ### */
+
+test('the group table gives equal keys one group across batches, and NULL, NaN, and the two zeros each form one group', () => {
+    const table = new GroupTable([DOUBLE, TEXT]);
+    const first = table.assign([vectorOf(DOUBLE, [1.5, NaN, 0, null, 1.5]), vectorOf(TEXT, ['a', 'a', null, null, 'b'])], 5);
+    assert.deepEqual([...first.subarray(0, 5)], [0, 1, 2, 3, 4]);
+    const second = table.assign([vectorOf(DOUBLE, [NaN, -0, null, 1.5, 1.5]), vectorOf(TEXT, ['a', null, null, 'b', 'c'])], 5);
+    assert.deepEqual([...second.subarray(0, 5)], [1, 2, 3, 4, 5]);
+    assert.equal(table.count, 6);
+    const [numbers, texts] = table.keyVectors();
+    assert.deepEqual(valuesOf(numbers), [1.5, NaN, 0, null, 1.5, 1.5]);
+    assert.deepEqual(valuesOf(texts), ['a', 'a', null, null, 'b', 'c']);
+});
+
+test('the group table grows past its first size and keeps every group', () => {
+    const table = new GroupTable([INTEGER, BIGINT, BOOLEAN]);
+    const keyCount = 5000;
+    const integers = vectorOf(INTEGER, Array.from({ length: keyCount }, (_, row) => row - 2500));
+    const larges = vectorOf(BIGINT, Array.from({ length: keyCount }, (_, row) => 4294967296 * (row % 7)));
+    const flags = vectorOf(BOOLEAN, Array.from({ length: keyCount }, (_, row) => (row % 5 === 0 ? null : row % 2 === 0)));
+    const once = [...table.assign([integers, larges, flags], keyCount)];
+    assert.deepEqual(once, Array.from({ length: keyCount }, (_, row) => row));
+    assert.deepEqual([...table.assign([integers, larges, flags], keyCount)], once);
+    assert.equal(table.count, keyCount);
+    assert.deepEqual(table.keyVectors().map((vector) => valueAt(vector, 4999)), [2499, 4294967296 * 1, false]);
+    assert.ok(table.bytes > 0);
+});
+
+/* ### Aggregates ### */
+
+test('merging two states of an aggregate gives the same result as one pass over all rows', () => {
+    const registry = createFunctionRegistry(BUILT_IN_FUNCTIONS);
+    const inputs = {
+        whole: vectorOf(INTEGER, [5, null, -3, 8, 8, null, 2, 100]),
+        fraction: vectorOf(DOUBLE, [0.5, 2.25, null, -1, NaN, 3, null, 7]),
+        text: vectorOf(TEXT, ['b', 'B', null, 'a', 'zz', null, '', 'b']),
+        flag: vectorOf(BOOLEAN, [true, null, false, true, null, null, true, false])
+    };
+    // Rows 0 to 7 belong to groups 0, 1, 2, 0, 1, 2, 0, 3. The second state numbers its groups in another order.
+    const groups = Int32Array.of(0, 1, 2, 0, 1, 2, 0, 3);
+    const groupsOfFirstHalf = groups.slice(0, 4);
+    const groupsOfSecondHalf = Int32Array.of(2, 0, 3, 1);
+    const secondToFirst = Int32Array.of(2, 3, 1, 0);
+    /** @type {Array<[string, keyof typeof inputs|null, import('../../src/core/types.js').SqlType|null]>} */
+    const calls = [['COUNT', null, null], ['COUNT', 'text', TEXT], ['SUM', 'whole', INTEGER], ['SUM', 'fraction', DOUBLE], ['AVG', 'whole', INTEGER], ['AVG', 'fraction', DOUBLE],
+        ['MIN', 'whole', INTEGER], ['MAX', 'whole', INTEGER], ['MIN', 'fraction', DOUBLE], ['MAX', 'fraction', DOUBLE], ['MIN', 'text', TEXT], ['MAX', 'text', TEXT], ['MIN', 'flag', BOOLEAN], ['MAX', 'flag', BOOLEAN]];
+    for (const [name, input, type] of calls) {
+        const entry = registry.resolve(name, type === null ? [] : [type]);
+        assert.equal(entry.kind, FUNCTION_KINDS.AGGREGATE);
+        const aggregate = /** @type {import('../../src/core/functions.js').GroupedAggregate<any>} */ (entry.implementation);
+        const whole = input === null ? [] : [inputs[input]];
+        const onePass = aggregate.init();
+        aggregate.step(onePass, 4, groups, 8, whole);
+        const first = aggregate.init();
+        aggregate.step(first, 3, groupsOfFirstHalf, 4, whole.map((vector) => sliceVector(vector, 0, 4)));
+        const second = aggregate.init();
+        aggregate.step(second, 4, groupsOfSecondHalf, 4, whole.map((vector) => sliceVector(vector, 4, 8)));
+        aggregate.merge(first, 4, second, secondToFirst, 4);
+        assert.deepEqual(valuesOf(aggregate.final(first, 4)), valuesOf(aggregate.final(onePass, 4)), `${name}(${input ?? '*'})`);
+        assert.deepEqual(valuesOf(aggregate.final(aggregate.init(), 2)), name === 'COUNT' ? [0, 0] : [null, null], `${name}(${input ?? '*'}) over no rows`);
+    }
+});
+
+test('the registry chooses the form of a function that fits the argument types most closely', () => {
+    const registry = createFunctionRegistry(BUILT_IN_FUNCTIONS);
+    assert.equal(registry.kindOf('upper'), FUNCTION_KINDS.SCALAR);
+    assert.equal(registry.kindOf('Sum'), FUNCTION_KINDS.AGGREGATE);
+    assert.equal(registry.kindOf('nothing'), undefined);
+    assert.equal(registry.resolve('SUM', [INTEGER]).signature.returns, 'BIGINT');
+    assert.equal(registry.resolve('sum', [DOUBLE]).signature.returns, 'DOUBLE');
+    assert.equal(registry.resolve('MAX', [TEXT]).signature.returns, 'TEXT');
+    assert.equal(registry.resolve('COUNT', [BOOLEAN]).signature.returns, 'BIGINT');
+    assert.equal(registry.resolve('UPPER', [NULL_TYPE]).signature.returns, 'TEXT');
+    assert.deepEqual(registry.names().sort(), ['AVG', 'COUNT', 'LOWER', 'MAX', 'MIN', 'SUM', 'UPPER']);
+});
+
+/* ### Drivers ### */
+
+/**
+ * Creates an operator that returns a prepared list of answers and records the calls it receives.
+ * @param {Array<unknown>} answers What next returns, in order. An Error is thrown.
+ * @returns {{operator: import('../../src/core/operators.js').Operator, calls: Array<string>}}
+ */
+function scriptedOperator(answers) {
+    /** @type {Array<string>} */
+    const calls = [];
+    let index = 0;
+    return {
+        calls,
+        operator: {
+            name: 'scripted',
+            schema: [],
+            open: () => { calls.push('open'); },
+            next() {
+                calls.push('next');
+                const answer = answers[index];
+                index += 1;
+                if (answer instanceof Error) {
+                    throw answer;
+                }
+                return /** @type {any} */ (answer);
+            },
+            close: () => { calls.push('close'); }
+        }
+    };
+}
+
+test('both drivers hand on every batch, call next again after NOT_READY, and close the plan also after an error', async () => {
+    const batch = { length: 1, columns: [] };
+    const limits = { memoryBytes: 1000, timeMs: 60000 };
+    for (const run of [runPlan, (/** @type {any} */ root, /** @type {any} */ context, /** @type {any} */ onBatch) => runPlanAsync(asAsyncOperator(root), context, onBatch)]) {
+        const plan = scriptedOperator([NOT_READY, batch, NOT_READY, batch, null]);
+        let received = 0;
+        await run(plan.operator, createExecutionContext({ clock: { now: () => 0 }, limits }).context, () => { received += 1; });
+        assert.equal(received, 2);
+        assert.deepEqual(plan.calls, ['open', 'next', 'next', 'next', 'next', 'next', 'close']);
+
+        const failing = scriptedOperator([batch, new RangeError('inner failure')]);
+        let failure = null;
+        try {
+            await run(failing.operator, createExecutionContext({ clock: { now: () => 0 }, limits }).context, () => {});
+        } catch (error) {
+            failure = error;
+        }
+        assert.ok(failure instanceof RangeError);
+        assert.equal(failing.calls[failing.calls.length - 1], 'close');
+    }
+});
+
+test('the context of a statement adds up reports of one kind and enforces the memory limit', () => {
+    const { context, diagnostics } = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 100, timeMs: 1000 } });
+    context.report({ code: 'division_by_zero', severity: 'warning', count: 2, message: 'm' });
+    context.report({ code: 'division_by_zero', severity: 'warning', count: 3, message: 'm' });
+    context.report({ code: 'alias_reuse', severity: 'information', count: 1, message: 'n' });
+    assert.deepEqual(diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.count]), [['division_by_zero', 5], ['alias_reuse', 1]]);
+    context.reserve(60);
+    assert.throws(() => context.reserve(41), (error) => error instanceof TallykeetError && error.code === ERROR_CODES.RESOURCE_LIMIT.code);
+    context.release(60);
+    context.reserve(100);
+    assert.ok(context.elapsedMs() >= 0);
+});

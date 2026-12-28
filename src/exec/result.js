@@ -1,0 +1,147 @@
+// This file is part of Tallykeet
+// src/exec/result.js
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-27
+// Last Modified: 2026-12-27
+// Summary: Collects the batches of a statement into a result, and turns the result into rows or columns on request.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+import { ERROR_CODES, TallykeetError } from '../core/errors.js';
+import { SQL_TYPES } from '../core/types.js';
+import { concatVectors, isValid, vectorBytes } from './vectors.js';
+
+/** @typedef {import('../core/columns.js').Batch} Batch */
+/** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
+
+// A key that sets the prototype of an object when it is assigned. A column with this
+// label is written with defineProperty, so that it becomes an ordinary key.
+const PROTOTYPE_KEY = '__proto__';
+
+/**
+ * Sets a key of an object, also when the key is one that assignment treats specially.
+ * @param {Record<string, unknown>} target
+ * @param {string} key
+ * @param {unknown} value
+ */
+function setKey(target, key, value) {
+    if (key === PROTOTYPE_KEY) {
+        Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+    } else {
+        target[key] = value;
+    }
+}
+
+/**
+ * Reads one row of a result column as a JavaScript value.
+ * @param {ColumnVector} vector
+ * @param {boolean} isBoolean True for a BOOLEAN column, which is stored as 0 and 1.
+ * @param {number} row
+ * @returns {unknown} null for a NULL.
+ */
+function readValue(vector, isBoolean, row) {
+    if (!isValid(vector.validity, row)) {
+        return null;
+    }
+    const value = /** @type {ArrayLike<unknown>} */ (vector.values)[row];
+    return isBoolean ? value === 1 : value;
+}
+
+/**
+ * Says whether any row of a vector is NULL. A vector can have a validity bitmap in which every row has a value.
+ * @param {ColumnVector} vector
+ * @returns {boolean}
+ */
+function hasNull(vector) {
+    if (vector.validity !== null) {
+        for (let row = 0; row < vector.length; row += 1) {
+            if (!isValid(vector.validity, row)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Creates the object that gathers the batches of one statement.
+ * @param {Array<import('../database.js').ResultColumn>} columns The columns of the result.
+ * @param {import('../core/operators.js').ExecutionContext} context The context of the statement, for the memory limit.
+ * @param {number} [maxRows] The most rows the result may hold.
+ * @returns {{add: (batch: Batch) => void, finish: (diagnostics: Array<import('../core/diagnostics.js').Diagnostic>) => import('../database.js').QueryResult}}
+ *     add takes the next batch, and finish returns the result.
+ */
+export function createResultCollector(columns, context, maxRows) {
+    /** @type {Array<Batch>} */
+    const batches = [];
+    let rowCount = 0;
+    return {
+        add(batch) {
+            rowCount += batch.length;
+            if (maxRows !== undefined && rowCount > maxRows) {
+                throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT, `The result has more rows than the limit of ${maxRows} that the caller set.`,
+                    { suggestion: 'Add LIMIT to the statement, or raise maxRows.' });
+            }
+            context.reserve(batch.columns.reduce((total, column) => total + vectorBytes(column), 0));
+            batches.push(batch);
+        },
+        finish(diagnostics) {
+            // The result gets arrays of its own, so that it never shares memory with a registered table.
+            const vectors = columns.map((column, index) => concatVectors(column.type, batches.map((batch) => batch.columns[index])));
+            return {
+                columns,
+                rowCount,
+                diagnostics,
+                toRows() {
+                    /** @type {Array<Record<string, unknown>>} */
+                    const rows = new Array(rowCount);
+                    for (let row = 0; row < rowCount; row += 1) {
+                        rows[row] = {};
+                    }
+                    columns.forEach((column, index) => {
+                        const vector = vectors[index];
+                        const isBoolean = column.type.name === SQL_TYPES.BOOLEAN;
+                        const everyRowNull = column.type.name === SQL_TYPES.NULL;
+                        for (let row = 0; row < rowCount; row += 1) {
+                            setKey(rows[row], column.name, everyRowNull ? null : readValue(vector, isBoolean, row));
+                        }
+                    });
+                    return rows;
+                },
+                toColumns() {
+                    /** @type {Record<string, unknown>} */
+                    const byName = {};
+                    columns.forEach((column, index) => {
+                        const vector = vectors[index];
+                        const isBoolean = column.type.name === SQL_TYPES.BOOLEAN;
+                        const everyRowNull = column.type.name === SQL_TYPES.NULL;
+                        if (!isBoolean && !everyRowNull && !Array.isArray(vector.values) && !hasNull(vector)) {
+                            setKey(byName, column.name, vector.values);
+                            return;
+                        }
+                        const values = new Array(rowCount);
+                        for (let row = 0; row < rowCount; row += 1) {
+                            values[row] = everyRowNull ? null : readValue(vector, isBoolean, row);
+                        }
+                        setKey(byName, column.name, values);
+                    });
+                    return byName;
+                }
+            };
+        }
+    };
+}

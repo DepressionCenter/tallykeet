@@ -1,0 +1,452 @@
+// This file is part of Tallykeet
+// tests/engine/statements.test.mjs
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-27
+// Last Modified: 2026-12-27
+// Summary: Tests for running statements: the result object, the rules of the native profile, diagnostics, lineage, errors, limits, and cancellation.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+// The single-table probes in tests/harness compare the engine with a reference database.
+// The tests here cover what a reference database cannot judge: the engine's own
+// interface, the rules that the native profile sets on purpose, and every error.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Database, DIAGNOSTIC_CODES, ERROR_CODES, LINEAGE_KINDS, LINEAGE_ROLES, TallykeetError } from '../../src/index.js';
+import { checkStatement } from '../../src/exec/driver.js';
+
+/**
+ * Creates a Database with a small synthetic table.
+ * Grain of emp: one row per employee. The last row has NULL in every column except id.
+ * @param {import('../../src/database.js').DatabaseOptions} [options]
+ * @returns {Database}
+ */
+function createDatabase(options) {
+    const database = new Database(options);
+    database.register('emp', [
+        { id: 1, name: 'Ann', dept: 'A', salary: 100, bonus: null, rate: 1.5 },
+        { id: 2, name: 'Bob', dept: 'A', salary: 200, bonus: 10, rate: 0 },
+        { id: 3, name: 'Cy', dept: 'B', salary: 300, bonus: null, rate: 2.5 },
+        { id: 4, name: 'Di', dept: 'B', salary: 300, bonus: 20, rate: null },
+        { id: 5, name: null, dept: null, salary: null, bonus: null, rate: null }
+    ]);
+    return database;
+}
+
+/**
+ * Checks that a statement fails with a given error code.
+ * @param {Database} database
+ * @param {string} sql
+ * @param {{code: string}} definition An entry of ERROR_CODES.
+ * @param {RegExp} [pattern] What the message must say.
+ * @returns {TallykeetError}
+ */
+function statementError(database, sql, definition, pattern) {
+    try {
+        database.querySync(sql);
+    } catch (error) {
+        assert.ok(error instanceof TallykeetError, `${sql}: ${String(error)}`);
+        assert.equal(error.code, definition.code, `${sql}: ${error.message}`);
+        if (pattern !== undefined) {
+            assert.match(error.message, pattern, sql);
+        }
+        return error;
+    }
+    throw new assert.AssertionError({ message: `The statement did not fail: ${sql}` });
+}
+
+/** @param {Database} database @param {string} sql @returns {unknown} The one value of a statement that returns one row with one column. */
+const valueOf = (database, sql) => Object.values(database.querySync(sql).toRows()[0])[0];
+
+/* ### The result object ### */
+
+test('a result describes its columns and gives its rows as objects or as columns', () => {
+    const result = createDatabase().querySync('SELECT id, name, salary / 2 AS half, bonus, salary > 150 AS high FROM emp ORDER BY id');
+    assert.equal(result.rowCount, 5);
+    assert.deepEqual(result.columns.map((column) => [column.position, column.name, column.type.name, column.nullable]), [
+        [1, 'id', 'INTEGER', false], [2, 'name', 'TEXT', true], [3, 'half', 'DOUBLE', true], [4, 'bonus', 'INTEGER', true], [5, 'high', 'BOOLEAN', true]
+    ]);
+    assert.deepEqual(result.toRows()[1], { id: 2, name: 'Bob', half: 100, bonus: 10, high: true });
+    assert.deepEqual(result.toRows()[4], { id: 5, name: null, half: null, bonus: null, high: null });
+    const columns = result.toColumns();
+    assert.ok(columns.id instanceof Int32Array);
+    assert.deepEqual([...(/** @type {Int32Array} */ (columns.id))], [1, 2, 3, 4, 5]);
+    assert.deepEqual(columns.bonus, [null, 10, null, 20, null]);
+    assert.deepEqual(columns.high, [false, true, true, true, null]);
+    assert.deepEqual(columns.name, ['Ann', 'Bob', 'Cy', 'Di', null]);
+});
+
+test('a result with no rows still has its columns', () => {
+    const result = createDatabase().querySync('SELECT id, name FROM emp WHERE id < 0');
+    assert.equal(result.rowCount, 0);
+    assert.deepEqual(result.columns.map((column) => column.name), ['id', 'name']);
+    assert.deepEqual(result.toRows(), []);
+    assert.ok(result.toColumns().id instanceof Int32Array);
+});
+
+test('a column of DOUBLE or BIGINT values without NULL comes back as a Float64Array', () => {
+    const columns = createDatabase().querySync('SELECT salary * 1e0 AS d, id + 5000000000 AS big FROM emp WHERE id <= 2 ORDER BY id').toColumns();
+    assert.ok(columns.d instanceof Float64Array && columns.big instanceof Float64Array);
+    assert.deepEqual([...(/** @type {Float64Array} */ (columns.big))], [5000000001, 5000000002]);
+});
+
+test('a column without an alias is named after the table column, or after the expression as written', () => {
+    const database = createDatabase();
+    assert.deepEqual(database.querySync('SELECT ID, e.NAME, salary + 1, COUNT ( * ) FROM emp e GROUP BY id, name, salary').columns.map((column) => column.name), ['id', 'name', 'salary + 1', 'COUNT ( * )']);
+    assert.deepEqual(database.querySync('SELECT *, id AS again FROM emp').columns.map((column) => column.name), ['id', 'name', 'dept', 'salary', 'bonus', 'rate', 'again']);
+    assert.deepEqual(database.querySync('SELECT e.* FROM emp AS e').columns.length, 6);
+    statementError(database, 'SELECT id, id FROM emp', ERROR_CODES.NOT_IMPLEMENTED, /two columns that are both named "id"/);
+    statementError(database, 'SELECT emp.* FROM emp e', ERROR_CODES.UNKNOWN_RELATION, /no table that it calls "emp"/);
+    statementError(database, 'SELECT *', ERROR_CODES.PARSE_ERROR, /asterisk needs a table/);
+    statementError(database, 'SELECT UPPER(*) FROM emp', ERROR_CODES.PARSE_ERROR, /asterisk cannot be the argument of UPPER/);
+    statementError(database, 'SELECT 1 + * FROM emp', ERROR_CODES.PARSE_ERROR, /asterisk can stand only for a whole item/);
+});
+
+test('a column labelled __proto__ is an ordinary key of each row', () => {
+    const rows = createDatabase().querySync('SELECT id AS "__proto__", name AS "constructor" FROM emp WHERE id = 1').toRows();
+    assert.equal(Object.getPrototypeOf(rows[0]), Object.prototype);
+    assert.deepEqual(Object.entries(Object.getOwnPropertyDescriptors(rows[0])).map(([key, descriptor]) => [key, descriptor.value]), [['__proto__', 1], ['constructor', 'Ann']]);
+});
+
+test('query gives the same result as querySync', async () => {
+    const database = createDatabase();
+    for (const sql of ['SELECT dept, COUNT(*) AS n, AVG(salary) AS mean FROM emp GROUP BY dept ORDER BY dept', 'SELECT id, salary / bonus AS ratio FROM emp ORDER BY id DESC LIMIT 3']) {
+        const asynchronous = await database.query(sql);
+        const synchronous = database.querySync(sql);
+        assert.deepEqual(asynchronous.toRows(), synchronous.toRows(), sql);
+        assert.deepEqual(asynchronous.columns, synchronous.columns, sql);
+        assert.deepEqual(asynchronous.diagnostics, synchronous.diagnostics, sql);
+    }
+});
+
+/* ### Lineage ### */
+
+test('each result column records the table columns behind it, with a role and a kind', () => {
+    const result = createDatabase().querySync(
+        "SELECT dept AS d, SUM(salary + bonus) AS paid, CASE WHEN MAX(rate) > 1 THEN 'x' ELSE dept END AS mark FROM emp WHERE id > 0 GROUP BY dept ORDER BY MIN(name)");
+    const edgesOf = (/** @type {number} */ index) => result.columns[index].lineage.map((edge) => `${edge.sourceRelation}.${edge.sourceColumn} ${edge.role} ${edge.kind}`);
+    const shared = ['emp.id filter expression', 'emp.dept group expression', 'emp.name order expression'];
+    assert.deepEqual(edgesOf(0), ['emp.dept value copy', ...shared]);
+    assert.deepEqual(edgesOf(1), ['emp.salary value aggregate', 'emp.bonus value aggregate', ...shared]);
+    assert.deepEqual(edgesOf(2), ['emp.rate condition aggregate', 'emp.dept value expression', ...shared]);
+    assert.deepEqual(result.columns[1].lineage[0], {
+        relation: '', column: 'paid', ordinal: 2, sourceRelation: 'emp', sourceColumn: 'salary', role: LINEAGE_ROLES.VALUE, kind: LINEAGE_KINDS.AGGREGATE, hop: 1, via: []
+    });
+    assert.deepEqual(createDatabase().querySync('SELECT 1 AS one').columns[0].lineage, []);
+});
+
+/* ### Rules of the native profile, from decision record 0003 ### */
+
+test('the operator + joins two text values, and text plus a number is an error', () => {
+    const database = createDatabase();
+    assert.equal(valueOf(database, "SELECT 'a' + 'b' AS v"), 'ab');
+    assert.equal(valueOf(database, "SELECT 'a' + name AS v FROM emp WHERE id = 5"), null);
+    assert.equal(valueOf(database, "SELECT NULL || 'a' AS v"), null);
+    assert.equal(valueOf(database, 'SELECT NULL || NULL AS v'), null);
+    const error = statementError(database, "SELECT 'a' + 1 AS v", ERROR_CODES.TYPE_MISMATCH, /operator \+ needs two numbers, and it was given values of the types TEXT and INTEGER/);
+    assert.match(String(error.suggestion), /Text plus a number is an error/);
+    statementError(database, "SELECT 'a' || 1 AS v", ERROR_CODES.TYPE_MISMATCH, /operator \|\| joins two text values/);
+});
+
+test('a division by zero gives NULL and a diagnostic that counts the rows', () => {
+    const result = createDatabase().querySync('SELECT id, salary / rate AS per_rate, 10 / (id - id) AS never FROM emp ORDER BY id');
+    assert.deepEqual(result.toRows().map((row) => [row.per_rate, row.never]), [[100 / 1.5, null], [null, null], [120, null], [null, null], [null, null]]);
+    assert.deepEqual(result.diagnostics, [{
+        code: DIAGNOSTIC_CODES.DIVISION_BY_ZERO, severity: 'warning', count: 6, message: 'A division by zero gave NULL. Under the native profile that is not an error.'
+    }]);
+});
+
+test('CASE and COALESCE compute a branch only for the rows that take it, so a skipped division reports nothing', () => {
+    const database = createDatabase();
+    const guarded = database.querySync('SELECT id, CASE WHEN rate <> 0 THEN salary / rate ELSE -1 END AS v FROM emp ORDER BY id');
+    assert.deepEqual(guarded.toRows().map((row) => row.v), [100 / 1.5, -1, 120, -1, -1]);
+    assert.deepEqual(guarded.diagnostics, []);
+    const fallback = database.querySync('SELECT id, COALESCE(bonus, salary / 0) AS v FROM emp ORDER BY id');
+    assert.deepEqual(fallback.toRows().map((row) => row.v), [null, 10, null, 20, null]);
+    assert.deepEqual(fallback.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.count]), [[DIAGNOSTIC_CODES.DIVISION_BY_ZERO, 2]]);
+});
+
+test('a result that leaves the range of its type is an error and never wraps around', () => {
+    const database = createDatabase();
+    database.register('edges', [{ small: -2147483648, large: 2147483647, huge: 9007199254740991, empty: null }]);
+    for (const sql of ['SELECT large + 1 AS v FROM edges', 'SELECT small - 1 AS v FROM edges', 'SELECT large * 2 AS v FROM edges', 'SELECT -small AS v FROM edges']) {
+        statementError(database, sql, ERROR_CODES.NUMERIC_OVERFLOW, /too large for the type INTEGER/);
+    }
+    statementError(database, 'SELECT huge + 1 AS v FROM edges', ERROR_CODES.NUMERIC_OVERFLOW, /too large for the type BIGINT/);
+    statementError(database, 'SELECT SUM(huge + huge * 0) + SUM(huge) AS v FROM edges', ERROR_CODES.NUMERIC_OVERFLOW, /too large for the type BIGINT/);
+    assert.equal(valueOf(database, 'SELECT large + 1e0 AS v FROM edges'), 2147483648);
+    assert.equal(valueOf(database, 'SELECT large + empty AS v FROM edges'), null);
+    assert.equal(valueOf(database, 'SELECT -2147483648 AS v'), -2147483648);
+    assert.equal(valueOf(database, 'SELECT 1e308 * 10 AS v'), Infinity);
+});
+
+test('SUM of whole numbers is an error when it leaves the range a BIGINT holds exactly', () => {
+    const database = new Database();
+    database.register('t', [{ v: 9007199254740991 }, { v: 9007199254740991 }, { v: null }]);
+    statementError(database, 'SELECT SUM(v) AS total FROM t', ERROR_CODES.NUMERIC_OVERFLOW, /result of SUM is too large for the type BIGINT/);
+    assert.equal(valueOf(database, 'SELECT AVG(v) AS mean FROM t'), 9007199254740991);
+});
+
+test('numbers in a statement have the type their form gives them', () => {
+    const database = createDatabase();
+    const typeOf = (/** @type {string} */ expression) => database.querySync(`SELECT ${expression} AS v`).columns[0].type.name;
+    assert.deepEqual(['1', '2147483647', '2147483648', '-2147483648', '1e0', '1.5e0', '5 / 2', '2 * 3', 'NULL', "'x'", 'TRUE', '1 = 1', 'COALESCE(NULL, 1, 2e0)'].map(typeOf),
+        ['INTEGER', 'INTEGER', 'BIGINT', 'INTEGER', 'DOUBLE', 'DOUBLE', 'DOUBLE', 'INTEGER', 'NULL', 'TEXT', 'BOOLEAN', 'BOOLEAN', 'DOUBLE']);
+    const decimal = statementError(database, 'SELECT 1.5 AS v', ERROR_CODES.NOT_IMPLEMENTED, /number with a decimal point/);
+    assert.match(String(decimal.suggestion), /1\.5e0/);
+    statementError(database, 'SELECT 99999999999999999999 AS v', ERROR_CODES.NOT_IMPLEMENTED, /whole number above 9007199254740991/);
+    statementError(database, 'SELECT 1e999 AS v', ERROR_CODES.NUMERIC_OVERFLOW, /too large for the type DOUBLE/);
+});
+
+// DuckDB 2.0.1 returned the same rows for the six statements of this test on 2026-12-27.
+test('a value that is not a number equals itself, sorts after every number, and forms one group', () => {
+    const database = new Database();
+    database.register('t', [{ id: 1, v: NaN }, { id: 2, v: 1.5 }, { id: 3, v: null }, { id: 4, v: -Infinity }, { id: 5, v: NaN }, { id: 6, v: Infinity }, { id: 7, v: -0 }, { id: 8, v: 0 }]);
+    assert.deepEqual(database.querySync('SELECT id FROM t ORDER BY v, id').toRows().map((row) => row.id), [4, 7, 8, 2, 6, 1, 5, 3]);
+    assert.deepEqual(database.querySync('SELECT id FROM t ORDER BY v DESC, id').toRows().map((row) => row.id), [1, 5, 6, 2, 7, 8, 4, 3]);
+    assert.deepEqual(database.querySync('SELECT id FROM t WHERE v = v ORDER BY id').toRows().map((row) => row.id), [1, 2, 4, 5, 6, 7, 8]);
+    assert.deepEqual(database.querySync('SELECT id FROM t WHERE v > 1e300 ORDER BY id').toRows().map((row) => row.id), [1, 5, 6]);
+    assert.deepEqual(database.querySync('SELECT COUNT(*) AS n FROM t GROUP BY v ORDER BY n DESC, v').toRows().map((row) => row.n), [2, 2, 1, 1, 1, 1]);
+    const extremes = database.querySync('SELECT MIN(v) AS lo, MAX(v) AS hi FROM t').toRows()[0];
+    assert.equal(extremes.lo, -Infinity);
+    assert.ok(Number.isNaN(extremes.hi));
+});
+
+/* ### Alias reuse, from section 9.4 of the specification ### */
+
+test('using a SELECT alias elsewhere in the statement adds a diagnostic, and ORDER BY does not', () => {
+    const database = createDatabase();
+    const reused = database.querySync('SELECT salary * 2 AS doubled, doubled + 1 AS more FROM emp WHERE doubled > 300 ORDER BY more');
+    assert.deepEqual(reused.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.severity, diagnostic.count]), [[DIAGNOSTIC_CODES.ALIAS_REUSE, 'information', 2]]);
+    assert.deepEqual(database.querySync('SELECT salary * 2 AS doubled FROM emp ORDER BY doubled').diagnostics, []);
+    statementError(database, 'SELECT more + 1 AS first, salary AS more FROM emp', ERROR_CODES.UNKNOWN_COLUMN, /no column named "more"/);
+    const inWhere = statementError(database, 'SELECT dept, SUM(salary) AS total FROM emp WHERE total > 1 GROUP BY dept', ERROR_CODES.GROUPING_ERROR, /aggregate SUM cannot be used in WHERE/);
+    assert.match(String(inWhere.suggestion), /HAVING/);
+});
+
+/* ### Errors ### */
+
+test('an unknown name is an error that suggests a close name', () => {
+    const database = createDatabase();
+    assert.match(String(statementError(database, 'SELECT id FROM emps', ERROR_CODES.UNKNOWN_RELATION, /no table named "emps"/).suggestion), /Did you mean "emp"\?/);
+    assert.match(String(statementError(database, 'SELECT id FROM completely_different', ERROR_CODES.UNKNOWN_RELATION).suggestion), /register/);
+    assert.match(String(statementError(database, 'SELECT nme FROM emp', ERROR_CODES.UNKNOWN_COLUMN, /table "emp" has no column named "nme"/).suggestion), /Did you mean "name"\?/);
+    assert.match(String(statementError(database, 'SELECT UPER(name) FROM emp', ERROR_CODES.UNKNOWN_FUNCTION, /no function named "UPER"/).suggestion), /Did you mean "UPPER"\?/);
+    statementError(database, 'SELECT x.id FROM emp', ERROR_CODES.UNKNOWN_RELATION, /no table that it calls "x"/);
+    statementError(database, 'SELECT id', ERROR_CODES.UNKNOWN_COLUMN, /statement has no FROM/);
+    statementError(database, 'SELECT id FROM other.emp', ERROR_CODES.UNKNOWN_RELATION);
+    statementError(database, 'SELECT a.b.c.d FROM emp', ERROR_CODES.NOT_IMPLEMENTED, /schema name or inside a nested value/);
+});
+
+test('two columns whose names differ only in letter case are told apart by an exact name', () => {
+    const database = new Database();
+    database.register('t', [{ Ab: 1, aB: 2 }]);
+    assert.deepEqual(database.querySync('SELECT Ab AS first, "aB" AS second FROM t').toRows(), [{ first: 1, second: 2 }]);
+    const error = statementError(database, 'SELECT ab FROM t', ERROR_CODES.AMBIGUOUS_COLUMN, /more than one column that "ab" can mean/);
+    assert.match(String(error.suggestion), /same letter case/);
+});
+
+test('values of types that do not fit together are an error that names the types and no value', () => {
+    const database = createDatabase();
+    const cases = [
+        ["SELECT id FROM emp WHERE id = '1'", /operator = cannot compare values of the types INTEGER and TEXT/],
+        ["SELECT id FROM emp WHERE name IN ('Ann', 2)", /IN cannot compare a value of the type TEXT with a value of the type INTEGER/],
+        ['SELECT id FROM emp WHERE salary', /WHERE needs a condition that is true or false, and it was given a value of the type INTEGER/],
+        ['SELECT id FROM emp GROUP BY id HAVING id', /HAVING needs a condition/],
+        ['SELECT id FROM emp WHERE NOT salary', /NOT needs a condition/],
+        ['SELECT id FROM emp WHERE salary AND TRUE', /AND needs two conditions/],
+        ['SELECT -name FROM emp', /sign - needs a number/],
+        ['SELECT salary * name FROM emp', /operator \* needs two numbers/],
+        ['SELECT TRUE + 1 AS v', /operator \+ needs two numbers/],
+        ["SELECT CASE WHEN id = 1 THEN 1 ELSE 'x' END FROM emp", /THEN and ELSE in a CASE expression need one common type/],
+        ['SELECT CASE WHEN salary THEN 1 END FROM emp', /WHEN needs a condition/],
+        ["SELECT COALESCE(salary, 'none') FROM emp", /values of COALESCE need one common type/],
+        ['SELECT COALESCE() FROM emp', /COALESCE needs at least one value/],
+        ['SELECT NULLIF(salary) FROM emp', /NULLIF needs two values of one type/],
+        ['SELECT UPPER(salary) FROM emp', /function UPPER does not take \(INTEGER\)\. It takes \(TEXT\)/],
+        ['SELECT UPPER(name, name) FROM emp', /function UPPER does not take \(TEXT, TEXT\)/],
+        ['SELECT SUM(name) FROM emp', /function SUM does not take \(TEXT\)/],
+        ['SELECT SUM(*) FROM emp', /function SUM does not take no arguments/]
+    ];
+    for (const [sql, pattern] of cases) {
+        const error = statementError(database, sql, ERROR_CODES.TYPE_MISMATCH, pattern);
+        assert.ok(error.position !== undefined, sql);
+        assert.equal(error.profile, 'native', sql);
+    }
+});
+
+test('a column that is neither grouped nor aggregated is an error, and so is an aggregate in the wrong place', () => {
+    const database = createDatabase();
+    const loose = statementError(database, 'SELECT name, COUNT(*) FROM emp GROUP BY dept', ERROR_CODES.GROUPING_ERROR, /column "name" has to appear in GROUP BY or inside an aggregate/);
+    assert.match(String(loose.suggestion), /Add "name" to GROUP BY/);
+    statementError(database, 'SELECT id, COUNT(*) FROM emp', ERROR_CODES.GROUPING_ERROR, /column "id"/);
+    statementError(database, 'SELECT dept FROM emp GROUP BY dept ORDER BY salary', ERROR_CODES.GROUPING_ERROR, /column "salary"/);
+    statementError(database, 'SELECT dept FROM emp GROUP BY dept HAVING salary > 1', ERROR_CODES.GROUPING_ERROR, /column "salary"/);
+    statementError(database, 'SELECT id FROM emp WHERE COUNT(*) > 1', ERROR_CODES.GROUPING_ERROR, /aggregate COUNT cannot be used in WHERE/);
+    statementError(database, 'SELECT COUNT(*) FROM emp GROUP BY MAX(id)', ERROR_CODES.GROUPING_ERROR, /aggregate MAX cannot be used in GROUP BY/);
+    statementError(database, 'SELECT SUM(MAX(id)) FROM emp', ERROR_CODES.GROUPING_ERROR, /aggregate MAX cannot be used inside another aggregate/);
+    statementError(database, 'SELECT dept, COUNT(*) FROM emp GROUP BY 1', ERROR_CODES.NOT_IMPLEMENTED, /group by the position of a column/);
+    statementError(database, 'SELECT dept FROM emp ORDER BY 1', ERROR_CODES.NOT_IMPLEMENTED, /order by the position of a column/);
+    assert.deepEqual(database.querySync('SELECT dept, salary + 1 AS next FROM emp GROUP BY dept, salary + 1 ORDER BY dept, next').toRows(),
+        [{ dept: 'A', next: 101 }, { dept: 'A', next: 201 }, { dept: 'B', next: 301 }, { dept: null, next: null }]);
+});
+
+test('no error of a statement repeats a value from the statement or from the data', () => {
+    const database = createDatabase();
+    const secret = 'participant-0001';
+    database.register('private', [{ code: secret, amount: 987654321 }]);
+    const statements = [
+        `SELECT code + 987654321 FROM private WHERE code = '${secret}'`,
+        `SELECT amount FROM private WHERE code = 987654321`,
+        `SELECT missing FROM private WHERE code = '${secret}'`,
+        `SELECT amount * 987654321 FROM private`,
+        `SELECT amount / 0 FROM private WHERE code = '${secret}' AND UPPER(amount) = '${secret}'`
+    ];
+    for (const sql of statements) {
+        assert.throws(() => database.querySync(sql), (error) => {
+            assert.ok(error instanceof TallykeetError, sql);
+            assert.ok(!error.message.includes(secret) && !error.message.includes('987654321'), error.message);
+            assert.ok(error.suggestion === undefined || (!error.suggestion.includes(secret) && !error.suggestion.includes('987654321')), String(error.suggestion));
+            return true;
+        }, sql);
+    }
+});
+
+/* ### Arguments, limits, and cancellation ### */
+
+test('the arguments of a statement are checked', async () => {
+    const database = createDatabase();
+    assert.deepEqual(database.querySync('SELECT 1 AS one', []).toRows(), [{ one: 1 }]);
+    assert.deepEqual(database.querySync('SELECT 1 AS one', {}, {}).toRows(), [{ one: 1 }]);
+    const invalid = (/** @type {() => unknown} */ call, /** @type {{code: string}} */ definition, /** @type {RegExp} */ pattern) => assert.throws(call, (error) => {
+        assert.ok(error instanceof TallykeetError);
+        assert.equal(error.code, definition.code);
+        assert.match(error.message, pattern);
+        return true;
+    });
+    invalid(() => database.querySync(/** @type {any} */ (5)), ERROR_CODES.INVALID_ARGUMENT, /statement must be text/);
+    invalid(() => database.querySync('SELECT 1 AS one', [1]), ERROR_CODES.NOT_IMPLEMENTED, /bind parameters/);
+    invalid(() => database.querySync('SELECT 1 AS one', { a: 1 }), ERROR_CODES.NOT_IMPLEMENTED, /bind parameters/);
+    invalid(() => database.querySync('SELECT 1 AS one', /** @type {any} */ ('a')), ERROR_CODES.INVALID_ARGUMENT, /parameters of a statement must be an array or an object/);
+    invalid(() => database.querySync('SELECT 1 AS one', undefined, { profile: 'oracle' }), ERROR_CODES.NOT_IMPLEMENTED, /profile "oracle"/);
+    invalid(() => database.querySync('SELECT 1 AS one', undefined, { profile: 'made-up' }), ERROR_CODES.INVALID_ARGUMENT, /does not name a dialect profile/);
+    invalid(() => database.querySync('SELECT 1 AS one', undefined, { maxRows: -1 }), ERROR_CODES.INVALID_ARGUMENT, /maxRows/);
+    invalid(() => new Database({ clock: /** @type {any} */ ({}) }), ERROR_CODES.INVALID_ARGUMENT, /clock/);
+    await assert.rejects(database.query('SELECT 1 AS one', [1]), /bind parameters/);
+    await assert.rejects(new Database({ profile: 'sqlserver' }).query('SELECT 1 AS one'), /profile "sqlserver"/);
+});
+
+test('maxRows stops a result that has more rows, and never cuts one short', () => {
+    const database = createDatabase();
+    assert.equal(database.querySync('SELECT id FROM emp', undefined, { maxRows: 5 }).rowCount, 5);
+    assert.equal(database.querySync('SELECT id FROM emp LIMIT 2', undefined, { maxRows: 2 }).rowCount, 2);
+    assert.throws(() => database.querySync('SELECT id FROM emp', undefined, { maxRows: 4 }), (thrown) => {
+        assert.ok(thrown instanceof TallykeetError);
+        assert.equal(thrown.code, ERROR_CODES.RESOURCE_LIMIT.code);
+        assert.match(thrown.message, /more rows than the limit of 4/);
+        return true;
+    });
+});
+
+/**
+ * Creates a signal that reports cancellation from a given check onward.
+ * @param {number} checksBeforeAbort How many times the engine may read the signal before it says aborted.
+ * @returns {import('../../src/core/platform.js').CancelSignal}
+ */
+function signalThatAbortsAfter(checksBeforeAbort) {
+    let checks = 0;
+    return {
+        get aborted() {
+            checks += 1;
+            return checks > checksBeforeAbort;
+        },
+        addEventListener() {},
+        removeEventListener() {}
+    };
+}
+
+test('a statement stops with the code CANCELLED when its signal says so, before it starts or between batches', async () => {
+    const database = new Database();
+    // Grain: one row per whole number. The table spans several batches.
+    database.register('numbers', Array.from({ length: 10000 }, (_, index) => ({ id: index })));
+    const cancelled = (/** @type {unknown} */ error) => {
+        assert.ok(error instanceof TallykeetError);
+        assert.equal(error.code, ERROR_CODES.CANCELLED.code);
+        return true;
+    };
+    for (const checksBeforeAbort of [0, 3]) {
+        assert.throws(() => database.querySync('SELECT COUNT(*) AS n FROM numbers', undefined, { signal: signalThatAbortsAfter(checksBeforeAbort) }), cancelled);
+        await assert.rejects(database.query('SELECT id FROM numbers ORDER BY id', undefined, { signal: signalThatAbortsAfter(checksBeforeAbort) }), cancelled);
+    }
+    assert.equal(database.querySync('SELECT COUNT(*) AS n FROM numbers', undefined, { signal: signalThatAbortsAfter(1000) }).toRows()[0].n, 10000);
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(database.query('SELECT 1 AS one', undefined, { signal: controller.signal }), cancelled);
+});
+
+test('a statement that runs past its time limit stops with the code RESOURCE_LIMIT', () => {
+    const context = /** @type {any} */ ({ limits: { timeMs: 5, memoryBytes: 1 }, elapsedMs: () => 6 });
+    assert.throws(() => checkStatement(context), (error) => {
+        assert.ok(error instanceof TallykeetError);
+        assert.equal(error.code, ERROR_CODES.RESOURCE_LIMIT.code);
+        assert.match(error.message, /longer than its time limit of 5 milliseconds/);
+        assert.match(String(error.suggestion), /limits\.timeMs/);
+        return true;
+    });
+    assert.doesNotThrow(() => checkStatement(/** @type {any} */ ({ limits: { timeMs: 5, memoryBytes: 1 }, elapsedMs: () => 5 })));
+});
+
+test('a statement that needs more memory than its limit stops with the code RESOURCE_LIMIT', () => {
+    const database = new Database({ limits: { memoryBytes: 20000 } });
+    database.register('numbers', Array.from({ length: 10000 }, (_, index) => ({ id: index, label: `row ${index}` })));
+    assert.equal(database.querySync('SELECT COUNT(*) AS n FROM numbers WHERE id > 5').toRows()[0].n, 9994);
+    for (const sql of ['SELECT id, label FROM numbers', 'SELECT id FROM numbers ORDER BY id LIMIT 1', 'SELECT id, COUNT(*) AS n FROM numbers GROUP BY id']) {
+        const error = statementError(database, sql, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 20000 bytes/);
+        assert.match(String(error.suggestion), /limits\.memoryBytes/);
+    }
+});
+
+/* ### Grouping at size ### */
+
+test('grouping finds every distinct key among many, for whole numbers, text, and NULL', () => {
+    const database = new Database();
+    const keyCount = 20000;
+    // Grain: two rows for each of 20,000 keys, and three rows without a key.
+    const rows = Array.from({ length: keyCount * 2 }, (_, index) => ({ key: index % keyCount, name: `key ${index % keyCount}`, amount: 1 }));
+    rows.push({ key: /** @type {any} */ (null), name: /** @type {any} */ (null), amount: 1 }, { key: /** @type {any} */ (null), name: /** @type {any} */ (null), amount: 1 }, { key: /** @type {any} */ (null), name: /** @type {any} */ (null), amount: 1 });
+    database.register('t', rows);
+    for (const key of ['key', 'name', 'key, name']) {
+        const groups = database.querySync(`SELECT COUNT(*) AS n, SUM(amount) AS total, MIN(key) AS lo FROM t GROUP BY ${key}`).toRows();
+        assert.equal(groups.length, keyCount + 1, key);
+        assert.equal(groups.filter((group) => group.n === 2 && group.total === 2).length, keyCount, key);
+        assert.deepEqual(groups.filter((group) => group.lo === null), [{ n: 3, total: 3, lo: null }], key);
+    }
+    assert.deepEqual(database.querySync('SELECT key, COUNT(*) AS n FROM t GROUP BY key ORDER BY key DESC LIMIT 2').toRows(), [{ key: keyCount - 1, n: 2 }, { key: keyCount - 2, n: 2 }]);
+});
+
+test('rows that tie on every sort key keep the order in which they arrived', () => {
+    const database = new Database();
+    database.register('t', Array.from({ length: 6000 }, (_, index) => ({ id: index, bucket: index % 3 })));
+    const ids = database.querySync('SELECT id FROM t ORDER BY bucket DESC').toRows().map((row) => /** @type {number} */ (row.id));
+    assert.equal(ids.length, 6000);
+    assert.deepEqual(ids.slice(0, 3), [2, 5, 8]);
+    for (let index = 1; index < ids.length; index += 1) {
+        const sameBucket = ids[index] % 3 === ids[index - 1] % 3;
+        assert.ok(sameBucket ? ids[index] > ids[index - 1] : ids[index] % 3 < ids[index - 1] % 3);
+    }
+});

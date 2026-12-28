@@ -1,0 +1,166 @@
+// This file is part of Tallykeet
+// src/plan/planner.js
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-27
+// Last Modified: 2026-12-27
+// Summary: Turns a bound SELECT statement into a tree of operators that the executor runs.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+import { internalError } from '../core/errors.js';
+import { compileExpression } from '../exec/expressions.js';
+import { aggregateOperator } from '../exec/operators/aggregate.js';
+import { filterOperator } from '../exec/operators/filter.js';
+import { limitOperator } from '../exec/operators/limit.js';
+import { projectOperator } from '../exec/operators/project.js';
+import { scanOperator, singleRowOperator } from '../exec/operators/scan.js';
+import { sortOperator } from '../exec/operators/sort.js';
+import { childrenOf, isNullable, mapChildren } from './bound.js';
+
+/** @typedef {import('../core/columns.js').ColumnSchema} ColumnSchema */
+/** @typedef {import('./bound.js').BoundExpression} BoundExpression */
+
+/**
+ * Plans one bound SELECT statement.
+ *
+ * The plan is a chain, read from the source upward: scan, filter for WHERE, hash
+ * aggregate, filter for HAVING, project, sort, and limit. A step that the statement does
+ * not need is left out. The scan reads only the columns that the statement uses.
+ * @param {import('./bound.js').BoundSelect} statement The bound statement.
+ * @returns {{root: import('../core/operators.js').Operator, schema: Array<ColumnSchema>}} The top operator of
+ *     the plan, and the columns of the result.
+ */
+export function planSelect(statement) {
+    /* ### Choose the columns to read ### */
+
+    // The expressions that read the rows of the table, before any grouping.
+    /** @type {Array<BoundExpression>} */
+    const overTable = [];
+    if (statement.where !== null) {
+        overTable.push(statement.where);
+    }
+    if (statement.aggregate !== null) {
+        overTable.push(...statement.aggregate.keys, ...statement.aggregate.calls.flatMap((call) => call.args));
+    } else {
+        overTable.push(...statement.outputs.map((output) => output.expression));
+        statement.order.forEach((entry) => {
+            if (entry.expression !== null) {
+                overTable.push(entry.expression);
+            }
+        });
+    }
+    /** @type {Set<number>} */
+    const usedColumns = new Set();
+    /** @param {BoundExpression} expression */
+    const collect = (expression) => {
+        if (expression.kind === 'column') {
+            usedColumns.add(expression.index);
+        } else {
+            childrenOf(expression).forEach(collect);
+        }
+    };
+    overTable.forEach(collect);
+    const readColumns = [...usedColumns].sort((left, right) => left - right);
+    const positions = new Map(readColumns.map((column, position) => [column, position]));
+
+    /**
+     * Rewrites an expression over the table as one over the columns that the scan returns.
+     * @param {BoundExpression} expression
+     * @returns {BoundExpression}
+     */
+    const overScan = (expression) => {
+        if (expression.kind === 'column') {
+            return { ...expression, index: /** @type {number} */ (positions.get(expression.index)) };
+        }
+        return mapChildren(expression, overScan);
+    };
+
+    /* ### Read and filter ### */
+
+    /** @type {import('../core/operators.js').Operator} */
+    let root;
+    if (statement.relation === null) {
+        root = singleRowOperator();
+    } else {
+        const relation = statement.relation;
+        if (relation.source === undefined) {
+            throw internalError(`The table "${relation.name}" has no source.`);
+        }
+        // TODO: plan a source that answers asynchronously. Every source is read on the calling thread today.
+        const source = /** @type {import('../core/sources.js').Source} */ (relation.source);
+        root = scanOperator(source, readColumns.map((column) => {
+            const definition = relation.columns[column];
+            return { name: definition.name, type: definition.type, nullable: definition.nullable };
+        }));
+    }
+    if (statement.where !== null) {
+        root = filterOperator(root, compileExpression(overScan(statement.where)));
+    }
+
+    /* ### Group ### */
+
+    const groups = statement.aggregate !== null;
+    if (statement.aggregate !== null) {
+        const keys = statement.aggregate.keys.map(overScan);
+        /** @type {Array<ColumnSchema>} */
+        const groupedSchema = [
+            ...keys.map((key) => ({ name: '', type: key.type, nullable: isNullable(key) })),
+            ...statement.aggregate.calls.map((call) => ({ name: '', type: call.type, nullable: call.nullable }))
+        ];
+        const steps = statement.aggregate.calls.map((call) => ({
+            aggregate: /** @type {import('../core/functions.js').GroupedAggregate<any>} */ (call.entry.implementation),
+            args: call.args.map((arg) => compileExpression(overScan(arg)))
+        }));
+        root = aggregateOperator(root, keys.map(compileExpression), steps, groupedSchema);
+        if (statement.having !== null) {
+            root = filterOperator(root, compileExpression(statement.having));
+        }
+    }
+
+    /* ### Compute the result columns, with any sort key that is not one of them ### */
+
+    // In a statement that groups, the binder already wrote these expressions over the grouped rows.
+    /** @param {BoundExpression} expression */
+    const overInput = (expression) => (groups ? expression : overScan(expression));
+    /** @type {Array<ColumnSchema>} */
+    const schema = statement.outputs.map((output) => ({ name: output.name, type: output.type, nullable: output.nullable }));
+    const projected = statement.outputs.map((output) => compileExpression(overInput(output.expression)));
+    const projectedSchema = [...schema];
+    const sortKeys = statement.order.map((entry) => {
+        if (entry.expression === null) {
+            return { column: entry.output, descending: entry.descending, nullsFirst: entry.nullsFirst };
+        }
+        projected.push(compileExpression(overInput(entry.expression)));
+        projectedSchema.push({ name: '', type: entry.expression.type, nullable: true });
+        return { column: projected.length - 1, descending: entry.descending, nullsFirst: entry.nullsFirst };
+    });
+    root = projectOperator(root, projected, projectedSchema);
+
+    /* ### Order, limit, and drop the extra sort keys ### */
+
+    if (sortKeys.length > 0) {
+        root = sortOperator(root, sortKeys);
+    }
+    if (statement.limit !== null || statement.offset > 0) {
+        root = limitOperator(root, statement.limit, statement.offset);
+    }
+    if (projected.length > schema.length) {
+        const resultColumns = schema.map((column, index) => compileExpression({ kind: 'column', index, type: column.type, nullable: column.nullable }));
+        root = projectOperator(root, resultColumns, schema);
+    }
+    return { root, schema };
+}
