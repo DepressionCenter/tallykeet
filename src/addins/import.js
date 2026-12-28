@@ -293,11 +293,13 @@ function countInput(input, hold, pause, own) {
                 yield piece;
             }
         } finally {
-            if (typeof pieces.return === 'function') {
-                // The stream is told that nobody reads on. The import does not wait for the answer, which may never
-                // come, and a failure of that call changes nothing.
-                Promise.resolve().then(() => /** @type {() => Promise<unknown>} */ (pieces.return)()).catch(() => undefined);
-            }
+            // The stream is told that nobody reads on. The import does not wait for the answer, which may never
+            // come. Reading the function and calling it both happen inside the promise, so a failure of either
+            // changes nothing about the import.
+            Promise.resolve().then(() => {
+                const end = pieces.return;
+                return typeof end === 'function' ? end.call(pieces) : undefined;
+            }).catch(() => undefined);
         }
     })();
 }

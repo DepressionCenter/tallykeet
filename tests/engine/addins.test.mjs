@@ -204,6 +204,10 @@ test('an input that is not valid JSON Lines is an error that names a line and no
         [`"${SECRET}"`, ERROR_CODES.SOURCE_FAILED, /not an object/],
         ['null', ERROR_CODES.SOURCE_FAILED, /not an object/],
         [`{"id": 9007199254740993, "name": "${SECRET}"}`, ERROR_CODES.NOT_IMPLEMENTED, /store a whole number above 9007199254740991/],
+        [`{"id": 9007199254740993e0, "name": "${SECRET}"}`, ERROR_CODES.NOT_IMPLEMENTED, /store a whole number above 9007199254740991/],
+        [`{"id": 9007199254740993.0, "name": "${SECRET}"}`, ERROR_CODES.NOT_IMPLEMENTED, /store a whole number above 9007199254740991/],
+        [`{"id": -900719925474099.3E+1, "name": "${SECRET}"}`, ERROR_CODES.NOT_IMPLEMENTED, /store a whole number above 9007199254740991/],
+        [`{"id": 1e999, "name": "${SECRET}"}`, ERROR_CODES.NOT_IMPLEMENTED, /store a whole number above 9007199254740991/],
         ['{"id": -9007199254740992}', ERROR_CODES.NOT_IMPLEMENTED, /store a whole number/],
         [`{"a": {"name": "${SECRET}"}}`, ERROR_CODES.NOT_IMPLEMENTED, /store a nested value/],
         [`{"a": 1}\n{"a": "${SECRET}"}`, ERROR_CODES.NOT_IMPLEMENTED, /holds values of more than one kind/],
@@ -301,6 +305,16 @@ test('an import keeps to the memory limit and the time limit, and it can be canc
     // The columns that an importer builds for a scan count before they exist. Here each line has a key of its own.
     const sparse = Array.from({ length: 2000 }, (_, index) => `{"k${index}": ${index}}`).join('\n');
     await failure(() => new Database({ limits: { memoryBytes: 512000 } }).import('t', sparse, { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /more memory/);
+    // A stream whose function for the end of reading cannot be read changes nothing about the import.
+    const guarded = {
+        [Symbol.asyncIterator]() {
+            let given = false;
+            const pieces = { next: async () => (given ? { done: true, value: undefined } : ((given = true), { done: false, value: new TextEncoder().encode('{"a": 1}') })) };
+            Object.defineProperty(pieces, 'return', { get() { throw new TallykeetError(ERROR_CODES.SOURCE_FAILED, 'synthetic private value'); } });
+            return pieces;
+        },
+    };
+    assert.equal((await new Database().import('t', guarded, { format: 'jsonl' })).rowCount, 1);
     // A stream that never gives its next piece does not hold the import: a cancel request and the time limit still end it.
     const never = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => undefined) }) });
     const stalled = new AbortController();

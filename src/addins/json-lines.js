@@ -96,6 +96,42 @@ async function readText(input, context) {
     }
 }
 
+// The parts of a JSON number: the digits before the point, the digits after it, and the exponent.
+const NUMBER_PARTS = /^-?([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/;
+
+/**
+ * Says whether a JSON number that is written with a decimal point or an exponent is a whole number above
+ * 9007199254740991 whose written digits a DOUBLE does not keep. 6.02e23 keeps its three digits and is
+ * accepted. 9007199254740993e0 would be read as 9007199254740992 and is refused.
+ * @param {string} token The number as the line writes it.
+ * @returns {boolean}
+ */
+function losesWholeNumberDigits(token) {
+    const parts = NUMBER_PARTS.exec(token);
+    if (parts === null) {
+        // Not a JSON number. JSON.parse refuses the line.
+        return false;
+    }
+    const value = Number(token);
+    if (!Number.isFinite(value)) {
+        return true;
+    }
+    if (Math.abs(value) <= Number.MAX_SAFE_INTEGER) {
+        return false;
+    }
+    const fraction = parts[2] === undefined ? '' : parts[2];
+    const written = (parts[1] + fraction).replace(/^0+/, '');
+    const digits = written.replace(/0+$/, '');
+    const exponent = (parts[3] === undefined ? 0 : Number(parts[3])) - fraction.length + (written.length - digits.length);
+    if (exponent < 0) {
+        // The number has a fraction, so it is no identifier.
+        return false;
+    }
+    // toExponential without an argument gives the fewest digits that name this DOUBLE and no other.
+    const kept = value.toExponential().replace(/e.*$/, '').replace(/[-.]/g, '').replace(/0+$/, '');
+    return kept !== digits;
+}
+
 /**
  * Says whether a line of JSON holds a whole number that a DOUBLE cannot keep exact. JSON.parse
  * would round such a number without a sign of it, and a rounded identifier can match the wrong row.
@@ -121,7 +157,7 @@ function hasInexactWholeNumber(line) {
                 end += 1;
             }
             const token = line.slice(index, end);
-            if (/^-?[0-9]+$/.test(token) && !Number.isSafeInteger(Number(token))) {
+            if (/^-?[0-9]+$/.test(token) ? !Number.isSafeInteger(Number(token)) : losesWholeNumberDigits(token)) {
                 return true;
             }
             index = end - 1;
