@@ -13,7 +13,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-The test harness checks the Tallykeet engine against SQL statements with known answers, and it times five statements on synthetic study data. This page shows you how to run it and how to read the output. It is for contributors and coding agents who change the engine or the tests. The engine runs a `SELECT` over one table today, so every statement that needs more ends with an error that names the missing part.
+The test harness checks the Tallykeet engine against SQL statements with known answers, compares it with a slow interpreter, and times five statements on synthetic study data. This page shows you how to run it and how to read the output. It is for contributors and coding agents who change the engine or the tests. The engine runs a `SELECT` over one table today, so every statement that needs more ends with an error that names the missing part.
 
 ### Requirements
 
@@ -71,6 +71,25 @@ Each statement has two versions: hand-written JavaScript over typed arrays, and 
 
 A statement that needs a part of the engine that is not built is reported as not measured. That does not fail the command as long as `expected-failures.json` lists the statement under `benchmark`. When your change makes such a statement run, remove it from that list in the same change.
 
+### Comparison with the slow interpreter
+
+The slow interpreter in `tests/harness/reference/slow-interpreter.mjs` runs a statement one row at a time, in the plainest code that follows from the SQL definition. The [architecture page](../architecture.md) describes it. `npm test` compares the engine with it in four ways:
+
+- On every probe statement.
+- On 2,000 statements that `tests/harness/lib/statement-generator.mjs` writes from four seeds. They read a table of 40 rows that holds NULL, an empty text, NaN, the infinities, negative zero, and the largest whole numbers of each type.
+- On tables of 2,048, 2,049, and 5,000 rows, which end at a batch, just past a batch, and after several batches.
+- On hand-written tables: an empty one, one with key names such as `__proto__`, and one with values that are not finite.
+
+The interpreter itself is checked first. It has to return the rows that DuckDB confirmed for every probe that the engine passes.
+
+When the two differ, the test fails and shows each statement with the difference. Then follow these steps:
+
+1. Find the right answer. Read the rule in the decision records, or run the statement on a reference database.
+2. Correct the side that is wrong. Never change the engine or the interpreter only to make the difference go away.
+3. Add the statement as a probe with the rows of the reference, so that the case stays covered.
+
+A change that adds an aggregate, a form of expression, or a clause adds it to the slow interpreter and to the statement generator in the same pull request. A scalar function needs nothing there, because the interpreter calls the function itself.
+
 ### Fixture files
 
 | File | Content |
@@ -91,11 +110,12 @@ Change an expected row only when a reference database disagrees with it. Never c
 
 ### Conclusion
 
-You can now run the probes and the benchmark, and you know how the lists of expected failures work. When you add engine code, start with `npm run probes` to see which statements your change makes pass.
+You can now run the probes and the benchmark, and you know how the lists of expected failures and the comparison with the slow interpreter work. When you add engine code, start with `npm run probes` to see which statements your change makes pass.
 
 ### Additional resources
 
 - [Check a change before you commit](check-a-change.md)
+- [Architecture](../architecture.md)
 - [Technical specification](../specification.md)
 - [Documentation index](../README.md)
 - [Project instructions](../../AGENTS.md)

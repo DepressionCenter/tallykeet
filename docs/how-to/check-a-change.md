@@ -32,7 +32,7 @@ This runs every check below in order and stops at the first one that fails.
 | Command | Purpose |
 |---|---|
 | `npm run typecheck` | Checks the types written in the JSDoc comments of the source. It also fails when the source uses a document, a window, a worker, or a Node.js module. |
-| `npm test` | Runs the tests under `tests`. |
+| `npm test` | Runs the tests under `tests`. They include the comparison of the engine with the slow interpreter. |
 | `npm run probes` | Runs the SQL probes and compares the outcome with the list of expected failures. |
 | `npm run benchmark` | Times the benchmark statements on two days of synthetic data and checks the results. |
 | `npm run size` | Builds the engine and reports the size of each built file next to its target. |

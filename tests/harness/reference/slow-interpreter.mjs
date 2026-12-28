@@ -1,0 +1,552 @@
+// This file is part of Tallykeet
+// tests/harness/reference/slow-interpreter.mjs
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-28
+// Last Modified: 2026-12-28
+// Summary: The slow reference interpreter. It runs a bound SELECT statement one row at a time, with no plan and no batches, so that tests can compare its result with the result of the engine's executor.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This file states the rules of the native profile a second time, in the simplest code
+// that follows from the SQL definition. It shares the parser, the binder, and the type
+// inference of a registered table with the engine, and nothing after that: it does not
+// import the planner, the operators, the kernels, the column vectors, or the built-in
+// aggregates. A difference between the two results is therefore a defect in one of them.
+//
+// Keep the code here slow and plain. Do not add a batch, a cache, or a shortcut, and do
+// not copy a loop from the executor. A rule that is hard to write simply is a reason to
+// ask whether the rule is right.
+//
+// Four choices of the executor are rules here as well, because a statement can observe them:
+// - Both sides of an operator are computed for every row. AND and OR do not stop at the
+//   first side that decides the answer, so an error on the other side still happens.
+// - An operator with an operand of the type NULL gives NULL, and it computes neither side.
+// - CASE computes a branch only for a row that reaches it, and COALESCE computes an
+//   argument only for a row in which every earlier argument is NULL.
+// - A statement with LIMIT 0 computes nothing for any row, so no row can fail and no
+//   diagnostic counts a row.
+//
+// The interpreter reads every row of a table. The engine may stop early for a statement
+// with LIMIT and no ORDER BY and no grouping, so the two can differ for such a statement
+// in whether a later row fails and in how many rows a diagnostic counts.
+
+import { createCatalog } from '../../../src/catalog/memory-catalog.js';
+import { DEFAULT_SCHEMA, RELATION_KINDS } from '../../../src/core/catalog.js';
+import { DIAGNOSTIC_CODES } from '../../../src/core/diagnostics.js';
+import { ERROR_CODES, TallykeetError } from '../../../src/core/errors.js';
+import { NULL_HANDLING } from '../../../src/core/functions.js';
+import { SQL_TYPES } from '../../../src/core/types.js';
+import { BUILT_IN_FUNCTIONS } from '../../../src/functions/builtins.js';
+import { createFunctionRegistry } from '../../../src/functions/registry.js';
+import { bindSelect } from '../../../src/plan/binder.js';
+import { createObjectRowsSource } from '../../../src/sources/object-rows.js';
+import { parseStatement } from '../../../src/sql/parser.js';
+import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
+
+/** @typedef {import('../../../src/plan/bound.js').BoundExpression} BoundExpression */
+/** @typedef {import('../../../src/plan/bound.js').BoundSelect} BoundSelect */
+/** @typedef {import('../../../src/core/types.js').SqlType} SqlType */
+
+/**
+ * One value of a row. NULL is null, a number of any numeric type is a JavaScript number,
+ * and a BOOLEAN is true or false.
+ * @typedef {number|string|boolean|null} Value
+ */
+
+/**
+ * What the interpreter returns for a statement.
+ * @typedef {object} SlowResult
+ * @property {Array<{name: string, type: string}>} columns The label and the SQL type name of each column.
+ * @property {Array<Array<Value>>} rows The rows in order. Each row lists its values in the order of the columns.
+ * @property {Array<{code: string, count: number}>} diagnostics The code of each diagnostic and the number of rows it counts.
+ * @property {boolean} ordered True when the statement has ORDER BY, so that the order of the rows is part of the result.
+ */
+
+/* ### Value rules ### */
+
+// The ranges of the two whole-number types, as exact integers.
+const INTEGER_RANGE = Object.freeze({ lowest: -2147483648n, highest: 2147483647n });
+const BIGINT_RANGE = Object.freeze({ lowest: -9007199254740991n, highest: 9007199254740991n });
+
+/**
+ * @param {SqlType} type
+ * @returns {boolean} True for the type of an untyped NULL.
+ */
+function isNullType(type) {
+    return type.name === SQL_TYPES.NULL;
+}
+
+/**
+ * @param {SqlType} type
+ * @returns {boolean} True for INTEGER and BIGINT, the two types that hold whole numbers only.
+ */
+function isWhole(type) {
+    return type.name === SQL_TYPES.INTEGER || type.name === SQL_TYPES.BIGINT;
+}
+
+/**
+ * Creates the error for a whole number that does not fit its type.
+ * @returns {TallykeetError}
+ */
+function overflow() {
+    return new TallykeetError(ERROR_CODES.NUMERIC_OVERFLOW, 'The slow interpreter computed a whole number that is too large for its type.');
+}
+
+/**
+ * Checks an exact whole number against the range of its type.
+ * @param {bigint} exact
+ * @param {SqlType} type INTEGER or BIGINT.
+ * @returns {number} The same number as a JavaScript number.
+ * @throws {TallykeetError} With the code NUMERIC_OVERFLOW when the number is outside the range.
+ */
+function wholeResult(exact, type) {
+    const range = type.name === SQL_TYPES.INTEGER ? INTEGER_RANGE : BIGINT_RANGE;
+    if (exact < range.lowest || exact > range.highest) {
+        throw overflow();
+    }
+    return Number(exact);
+}
+
+/**
+ * Orders two values of one kind: two numbers, two texts, or two BOOLEAN values. Text is
+ * ordered by code unit. FALSE comes before TRUE. A value that is not a number (NaN) is
+ * equal to itself and comes after every number.
+ * @param {number|string|boolean} left
+ * @param {number|string|boolean} right
+ * @returns {number} Negative when the left value comes first, positive when the right one does, zero when they are equal.
+ */
+function order(left, right) {
+    if (typeof left === 'number' && typeof right === 'number') {
+        const leftIsNaN = Number.isNaN(left);
+        const rightIsNaN = Number.isNaN(right);
+        if (leftIsNaN || rightIsNaN) {
+            return leftIsNaN === rightIsNaN ? 0 : leftIsNaN ? 1 : -1;
+        }
+    }
+    return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/**
+ * Applies a comparison operator to the outcome of order.
+ * @param {'='|'<>'|'<'|'<='|'>'|'>='} operator
+ * @param {number} outcome
+ * @returns {boolean}
+ */
+function comparisonHolds(operator, outcome) {
+    switch (operator) {
+        case '=':
+            return outcome === 0;
+        case '<>':
+            return outcome !== 0;
+        case '<':
+            return outcome < 0;
+        case '<=':
+            return outcome <= 0;
+        case '>':
+            return outcome > 0;
+        default:
+            return outcome >= 0;
+    }
+}
+
+/**
+ * The three-valued OR of SQL. TRUE OR NULL is TRUE, and FALSE OR NULL is NULL.
+ * @param {Value} left TRUE, FALSE, or NULL.
+ * @param {Value} right
+ * @returns {boolean|null}
+ */
+function or(left, right) {
+    if (left === true || right === true) {
+        return true;
+    }
+    return left === null || right === null ? null : false;
+}
+
+/**
+ * The three-valued AND of SQL. FALSE AND NULL is FALSE, and TRUE AND NULL is NULL.
+ * @param {Value} left TRUE, FALSE, or NULL.
+ * @param {Value} right
+ * @returns {boolean|null}
+ */
+function and(left, right) {
+    if (left === false || right === false) {
+        return false;
+    }
+    return left === null || right === null ? null : true;
+}
+
+/* ### Expressions ### */
+
+/**
+ * Computes one expression for one row.
+ * @param {BoundExpression} expression
+ * @param {ReadonlyArray<Value>} row The values that a column of the expression reads, by position.
+ * @param {{zeroDivisors: number}} notes Counts what the diagnostics of the statement report.
+ * @returns {Value}
+ * @throws {TallykeetError} With the code NUMERIC_OVERFLOW for a whole number outside the range of its type.
+ */
+function evaluate(expression, row, notes) {
+    const compute = (/** @type {BoundExpression} */ inner) => evaluate(inner, row, notes);
+    switch (expression.kind) {
+        case 'column':
+            return row[expression.index];
+        case 'constant':
+            return expression.value;
+        case 'negate': {
+            const value = compute(expression.operand);
+            if (value === null) {
+                return null;
+            }
+            return isWhole(expression.type) ? wholeResult(-BigInt(/** @type {number} */ (value)), expression.type) : -(/** @type {number} */ (value));
+        }
+        case 'not': {
+            const value = compute(expression.operand);
+            return value === null ? null : value !== true;
+        }
+        case 'isNull':
+            return (compute(expression.operand) === null) !== expression.negated;
+        case 'logic': {
+            const left = compute(expression.left);
+            const right = compute(expression.right);
+            return expression.operator === 'AND' ? and(left, right) : or(left, right);
+        }
+        case 'arithmetic':
+        case 'concat':
+        case 'compare': {
+            if (isNullType(expression.left.type) || isNullType(expression.right.type)) {
+                return null;
+            }
+            const left = compute(expression.left);
+            const right = compute(expression.right);
+            if (left === null || right === null) {
+                return null;
+            }
+            if (expression.kind === 'concat') {
+                return String(left) + String(right);
+            }
+            if (expression.kind === 'compare') {
+                return comparisonHolds(expression.operator, order(left, right));
+            }
+            const a = /** @type {number} */ (left);
+            const b = /** @type {number} */ (right);
+            if (expression.operator === '/') {
+                // A division gives a DOUBLE, and a division by zero gives NULL under the native profile.
+                if (b === 0) {
+                    notes.zeroDivisors += 1;
+                    return null;
+                }
+                return a / b;
+            }
+            if (!isWhole(expression.type)) {
+                return expression.operator === '+' ? a + b : expression.operator === '-' ? a - b : a * b;
+            }
+            const x = BigInt(a);
+            const y = BigInt(b);
+            return wholeResult(expression.operator === '+' ? x + y : expression.operator === '-' ? x - y : x * y, expression.type);
+        }
+        case 'in': {
+            // IN is a chain of comparisons joined by OR. Every item of the list is computed.
+            const value = compute(expression.operand);
+            /** @type {boolean|null} */
+            let found = false;
+            for (const item of expression.list) {
+                const candidate = compute(item);
+                const untyped = isNullType(expression.operand.type) || isNullType(item.type);
+                found = or(found, untyped || value === null || candidate === null ? null : order(value, candidate) === 0);
+            }
+            return found === null ? null : found !== expression.negated;
+        }
+        case 'nullif': {
+            const value = compute(expression.left);
+            const other = compute(expression.right);
+            if (isNullType(expression.left.type) || isNullType(expression.right.type) || value === null || other === null) {
+                return value;
+            }
+            return order(value, other) === 0 ? null : value;
+        }
+        case 'case': {
+            for (const branch of expression.branches) {
+                if (compute(branch.when) === true) {
+                    return compute(branch.then);
+                }
+            }
+            return expression.otherwise === null ? null : compute(expression.otherwise);
+        }
+        case 'coalesce': {
+            for (const arg of expression.args) {
+                const value = compute(arg);
+                if (value !== null) {
+                    return value;
+                }
+            }
+            return null;
+        }
+        case 'call': {
+            // A scalar function has one definition, which already works on one row. The interpreter
+            // decides only when to call it. The fixtures of a function judge the function itself.
+            const values = expression.args.map(compute);
+            if (expression.entry.signature.onNull !== NULL_HANDLING.CALL && values.includes(null)) {
+                return null;
+            }
+            const result = /** @type {(...values: Array<Value>) => unknown} */ (expression.entry.implementation)(...values);
+            if (result === null || result === undefined) {
+                return null;
+            }
+            return expression.type.name === SQL_TYPES.BOOLEAN ? result === true : /** @type {Value} */ (result);
+        }
+        default:
+            throw new Error(`The slow interpreter met an expression of the kind "${expression.kind}" outside the place where the binder allows it.`);
+    }
+}
+
+/* ### Aggregates ### */
+
+/**
+ * Computes one aggregate over the rows of one group, from the definition of the aggregate
+ * in SQL. Every aggregate skips NULL, and every aggregate except COUNT gives NULL for a
+ * group that has no value.
+ *
+ * An aggregate that is new to the engine needs its definition here before the comparison
+ * with the executor can cover it. Write the definition in the plainest way, over all the
+ * values of the group at once.
+ * @param {import('../../../src/plan/bound.js').BoundAggregateCall} call
+ * @param {Array<Array<Value>>} argumentRows For each row of the group, the values of the arguments of the call.
+ * @returns {Value}
+ * @throws {TallykeetError} With the code NUMERIC_OVERFLOW when a sum of whole numbers is outside the range of BIGINT.
+ */
+function aggregate(call, argumentRows) {
+    if (call.entry.name === 'COUNT' && call.args.length === 0) {
+        return argumentRows.length;
+    }
+    const values = argumentRows.map((values) => values[0]).filter((value) => value !== null);
+    const whole = isWhole(call.args[0].type);
+    switch (call.entry.name) {
+        case 'COUNT':
+            return values.length;
+        case 'SUM':
+        case 'AVG': {
+            if (values.length === 0) {
+                return null;
+            }
+            // Whole numbers are added exactly. The sum of a DOUBLE column is added in the order of the rows.
+            const numbers = /** @type {Array<number>} */ (values);
+            const sum = whole ? numbers.reduce((total, value) => total + BigInt(value), 0n) : numbers.reduce((total, value) => total + value, 0);
+            if (call.entry.name === 'AVG') {
+                return Number(sum) / values.length;
+            }
+            return typeof sum === 'bigint' ? wholeResult(sum, call.type) : sum;
+        }
+        case 'MIN':
+        case 'MAX': {
+            if (values.length === 0) {
+                return null;
+            }
+            const direction = call.entry.name === 'MAX' ? 1 : -1;
+            return /** @type {Array<number|string|boolean>} */ (values).reduce((best, value) => (order(value, best) * direction > 0 ? value : best));
+        }
+        default:
+            throw new Error(`The slow interpreter has no definition of the aggregate ${call.entry.name}. Add one to tests/harness/reference/slow-interpreter.mjs.`);
+    }
+}
+
+/**
+ * Writes the values of the GROUP BY expressions of a row as one text. Two rows are in the
+ * same group exactly when their texts are equal: NULL groups with NULL, NaN with NaN, and
+ * negative zero with zero.
+ * @param {Array<Value>} keys
+ * @returns {string}
+ */
+function groupName(keys) {
+    return keys.map((key) => {
+        if (key === null) {
+            return 'null';
+        }
+        if (typeof key === 'string') {
+            // The length in front keeps two lists of texts apart when a text holds the separator.
+            return `text ${key.length} ${key}`;
+        }
+        return typeof key === 'number' ? `number ${key === 0 ? 0 : key}` : `boolean ${key}`;
+    }).join('|');
+}
+
+/**
+ * Groups rows and computes the aggregates of each group.
+ * @param {NonNullable<BoundSelect['aggregate']>} grouping
+ * @param {Array<Array<Value>>} rows The rows that passed WHERE.
+ * @param {{zeroDivisors: number}} notes
+ * @returns {Array<Array<Value>>} One row for each group: the value of each GROUP BY expression, then the result of each aggregate call.
+ */
+function group(grouping, rows, notes) {
+    /** @type {Map<string, {keys: Array<Value>, argumentRows: Array<Array<Array<Value>>>}>} */
+    const groups = new Map();
+    if (grouping.keys.length === 0) {
+        // A statement with an aggregate and no GROUP BY has one group, also over no rows.
+        groups.set('', { keys: [], argumentRows: grouping.calls.map(() => []) });
+    }
+    for (const row of rows) {
+        const keys = grouping.keys.map((key) => evaluate(key, row, notes));
+        const name = groupName(keys);
+        let entry = groups.get(name);
+        if (entry === undefined) {
+            entry = { keys, argumentRows: grouping.calls.map(() => []) };
+            groups.set(name, entry);
+        }
+        const members = entry.argumentRows;
+        grouping.calls.forEach((call, index) => {
+            members[index].push(call.args.map((arg) => evaluate(arg, row, notes)));
+        });
+    }
+    return [...groups.values()].map((entry) => [...entry.keys, ...grouping.calls.map((call, index) => aggregate(call, entry.argumentRows[index]))]);
+}
+
+/* ### Statements ### */
+
+/**
+ * Reads the rows of a registered table from the objects of the host, one value for each
+ * column of the table. Only an own key counts, and a missing key is NULL. A JavaScript
+ * BigInt is a whole number like any other. A table holds one only when a BIGINT holds it
+ * exactly, because the engine refuses to register a larger one.
+ * @param {import('../../../src/core/catalog.js').RelationEntry} relation
+ * @param {ReadonlyArray<Record<string, unknown>>} records
+ * @returns {Array<Array<Value>>}
+ */
+function tableRows(relation, records) {
+    return records.map((record) => relation.columns.map((column) => {
+        const value = Object.prototype.hasOwnProperty.call(record, column.name) ? record[column.name] : null;
+        if (value === undefined) {
+            return null;
+        }
+        return typeof value === 'bigint' ? Number(value) : /** @type {Value} */ (value);
+    }));
+}
+
+/**
+ * Runs one bound statement.
+ * @param {BoundSelect} statement
+ * @param {ReadonlyArray<Record<string, unknown>>} records The rows of the table of the statement. Empty for a statement without FROM.
+ * @returns {SlowResult}
+ */
+function runBound(statement, records) {
+    const notes = { zeroDivisors: 0 };
+    const columns = statement.outputs.map((output) => ({ name: output.name, type: output.type.name }));
+    const found = statement.diagnostics.map((diagnostic) => ({ code: diagnostic.code, count: diagnostic.count }));
+    if (statement.limit === 0) {
+        return { columns, rows: [], diagnostics: found, ordered: statement.order.length > 0 };
+    }
+    // A statement without FROM reads one row that has no column.
+    let rows = statement.relation === null ? [[]] : tableRows(statement.relation, records);
+    const where = statement.where;
+    if (where !== null) {
+        rows = rows.filter((row) => evaluate(where, row, notes) === true);
+    }
+    if (statement.aggregate !== null) {
+        rows = group(statement.aggregate, rows, notes);
+    }
+    const having = statement.having;
+    if (having !== null) {
+        rows = rows.filter((row) => evaluate(having, row, notes) === true);
+    }
+    let results = rows.map((row) => {
+        const values = statement.outputs.map((output) => evaluate(output.expression, row, notes));
+        // A sort key is a column of the result or an expression of its own over the same row.
+        const keys = statement.order.map((key) => (key.expression === null ? values[key.output] : evaluate(key.expression, row, notes)));
+        return { values, keys };
+    });
+    if (statement.order.length > 0) {
+        // The sort of JavaScript keeps rows that tie on every key in the order in which they arrived.
+        results = [...results].sort((left, right) => {
+            for (let index = 0; index < statement.order.length; index += 1) {
+                const key = statement.order[index];
+                const a = left.keys[index];
+                const b = right.keys[index];
+                if (a === null || b === null) {
+                    if (a !== b) {
+                        return (a === null) === key.nullsFirst ? -1 : 1;
+                    }
+                } else {
+                    const outcome = order(a, b);
+                    if (outcome !== 0) {
+                        return key.descending ? -outcome : outcome;
+                    }
+                }
+            }
+            return 0;
+        });
+    }
+    const kept = results.slice(statement.offset, statement.limit === null ? undefined : statement.offset + statement.limit);
+    if (notes.zeroDivisors > 0) {
+        found.push({ code: DIAGNOSTIC_CODES.DIVISION_BY_ZERO, count: notes.zeroDivisors });
+    }
+    return { columns, rows: kept.map((result) => result.values), diagnostics: found, ordered: statement.order.length > 0 };
+}
+
+/**
+ * Runs one SELECT statement over tables that are arrays of plain objects.
+ * @param {string} sql One statement.
+ * @param {Record<string, ReadonlyArray<Record<string, unknown>>>} tables The rows of each table, by table name.
+ * @returns {SlowResult}
+ * @throws {TallykeetError} For everything the parser and the binder of the engine refuse, with the
+ *     same code as the engine, and with the code NUMERIC_OVERFLOW for a whole number outside its range.
+ */
+export function runSlowly(sql, tables) {
+    const catalog = createCatalog();
+    /** @type {Map<string, ReadonlyArray<Record<string, unknown>>>} */
+    const recordsOf = new Map();
+    for (const [name, records] of Object.entries(tables)) {
+        // The source is used for one thing: the names and types of the columns, which the engine infers the same way.
+        const source = createObjectRowsSource(name, /** @type {Array<Record<string, unknown>>} */ (records));
+        catalog.put({
+            schema: DEFAULT_SCHEMA,
+            name,
+            kind: RELATION_KINDS.TABLE,
+            columns: source.describe().schema.map((column) => ({ name: column.name, type: column.type, nullable: column.nullable })),
+            revision: 1,
+            hidden: false,
+            source
+        });
+        recordsOf.set(name, records);
+    }
+    const statement = bindSelect(parseStatement(sql), { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS) });
+    return runBound(statement, statement.relation === null ? [] : /** @type {ReadonlyArray<Record<string, unknown>>} */ (recordsOf.get(statement.relation.name)));
+}
+
+/**
+ * Creates the engine object through which the probe runner drives the interpreter.
+ * @returns {import('../lib/probe-runner.mjs').Engine} An engine for the harness. A statement that needs a
+ *     part of SQL that is not built throws EngineUnavailableError, as the engine's own adapter does.
+ */
+export function createSlowInterpreterEngine() {
+    /** @type {Record<string, ReadonlyArray<Record<string, unknown>>>} */
+    let loaded = {};
+    return {
+        name: 'slow interpreter',
+        profiles: ['native'],
+        load(tables) {
+            loaded = Object.fromEntries(Object.entries(tables).map(([name, table]) => [name, table.rows]));
+        },
+        query(sql) {
+            try {
+                const result = runSlowly(sql, loaded);
+                return result.rows.map((row) => Object.fromEntries(result.columns.map((column, index) => [column.name, row[index]])));
+            } catch (error) {
+                if (error instanceof TallykeetError && error.code === ERROR_CODES.NOT_IMPLEMENTED.code) {
+                    throw new EngineUnavailableError(error.message);
+                }
+                throw error;
+            }
+        }
+    };
+}

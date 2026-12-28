@@ -1,0 +1,223 @@
+// This file is part of Tallykeet
+// tests/harness/lib/statement-generator.mjs
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-28
+// Last Modified: 2026-12-28
+// Summary: Writes SELECT statements and a table of edge values from a seed, for the test that compares the engine with the slow interpreter.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// The same seed always gives the same table and the same statements, so a failure can be
+// run again. The statements use only the parts of SQL that the engine runs, and they keep
+// to the types of the columns, so that most of them reach the executor and do not stop in
+// the binder. All data here is synthetic.
+
+/**
+ * Creates a source of random numbers that gives the same numbers for the same seed.
+ * @param {number} seed A whole number.
+ * @returns {() => number} Returns the next number, at least 0 and below 1.
+ */
+export function createRandom(seed) {
+    let state = seed >>> 0;
+    return () => {
+        // The generator known as mulberry32.
+        state = (state + 0x6D2B79F5) >>> 0;
+        let mixed = state;
+        mixed = Math.imul(mixed ^ (mixed >>> 15), mixed | 1);
+        mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+        return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+// The values that each column of the table draws from. Each list holds NULL, and the
+// values at which the rules of the engine are easiest to get wrong.
+const VALUE_POOLS = Object.freeze({
+    grp: ['a', 'b', 'B', '', 'ab', null],
+    n: [0, 1, -1, 2, 7, 100, -50, 3, null, null],
+    big: [0, 12, 5000000000, -5000000000, 4000000000000, null],
+    x: [0.5, -0.5, 2.25, 0, -0, 0.1, 1e300, 1e-300, NaN, Infinity, -Infinity, null],
+    flag: [true, false, null],
+    label: ['north', 'South', 'south', '', 'caf\u00e9', 'stra\u00dfe', null]
+});
+
+// Values that are rare in the table, because most arithmetic on them leaves the range of its type.
+const RARE_VALUES = Object.freeze({
+    n: [2147483647, -2147483648],
+    big: [9007199254740991, -9007199254740991]
+});
+
+/**
+ * Creates the rows of the table that the generated statements read.
+ * Grain: one row for each id, counted from 1.
+ * Columns: id INTEGER without NULL, grp TEXT, n INTEGER, big BIGINT, x DOUBLE, flag BOOLEAN, label TEXT.
+ * @param {number} seed
+ * @param {number} rowCount At least 8, so that every column shows its type.
+ * @returns {Array<Record<string, number|string|boolean|null>>}
+ */
+export function createEdgeRows(seed, rowCount) {
+    const random = createRandom(seed);
+    const pick = (/** @type {ReadonlyArray<any>} */ values) => values[Math.floor(random() * values.length)];
+    const rows = [];
+    for (let id = 1; id <= rowCount; id += 1) {
+        rows.push({
+            id,
+            grp: pick(VALUE_POOLS.grp),
+            n: random() < 0.02 ? pick(RARE_VALUES.n) : pick(VALUE_POOLS.n),
+            big: random() < 0.02 ? pick(RARE_VALUES.big) : pick(VALUE_POOLS.big),
+            x: pick(VALUE_POOLS.x),
+            flag: pick(VALUE_POOLS.flag),
+            label: pick(VALUE_POOLS.label)
+        });
+    }
+    // The first rows fix the type of every column, whatever the seed drew.
+    Object.assign(rows[0], { grp: 'a', n: 1, big: 5000000000, x: 0.5, flag: true, label: 'north' });
+    Object.assign(rows[1], { grp: null, n: null, big: null, x: null, flag: null, label: null });
+    return rows;
+}
+
+/**
+ * Creates a writer of statements over the table of createEdgeRows, registered as "m".
+ * @param {number} seed
+ * @returns {() => string} Returns the next statement.
+ */
+export function createStatementGenerator(seed) {
+    const random = createRandom(seed);
+    const chance = (/** @type {number} */ share) => random() < share;
+    const pick = (/** @type {ReadonlyArray<any>} */ values) => values[Math.floor(random() * values.length)];
+
+    const numberLeaf = () => (chance(0.6)
+        ? pick(['id', 'n', 'n', 'big', 'x', 'x'])
+        : chance(0.03) ? pick(['2147483647', '9007199254740991']) : pick(['0', '1', '2', '3', '10', '5e-1', '2e0', '1e308']));
+    const textLeaf = () => (chance(0.7) ? pick(['grp', 'label']) : pick(["'a'", "''", "'B'", "'north'"]));
+    const comparison = () => pick(['=', '<>', '<', '<=', '>', '>=']);
+
+    /** @param {number} depth @returns {string} An expression that gives a number. */
+    const number = (depth) => {
+        if (depth <= 0 || chance(0.3)) {
+            return numberLeaf();
+        }
+        switch (pick(['operator', 'operator', 'operator', 'negate', 'case', 'coalesce', 'nullif'])) {
+            case 'operator':
+                return `(${number(depth - 1)} ${pick(['+', '-', '*', '/'])} ${number(depth - 1)})`;
+            case 'negate':
+                return `(-${number(depth - 1)})`;
+            case 'case':
+                return `CASE WHEN ${condition(depth - 1)} THEN ${number(depth - 1)}${chance(0.7) ? ` ELSE ${number(depth - 1)}` : ''} END`;
+            case 'coalesce':
+                return `COALESCE(${number(depth - 1)}, ${number(depth - 1)})`;
+            default:
+                return `NULLIF(${number(depth - 1)}, ${number(depth - 1)})`;
+        }
+    };
+
+    /** @param {number} depth @returns {string} An expression that gives text. */
+    const text = (depth) => {
+        if (depth <= 0 || chance(0.4)) {
+            return textLeaf();
+        }
+        switch (pick(['upper', 'lower', 'concat', 'case', 'coalesce', 'nullif'])) {
+            case 'upper':
+                return `UPPER(${text(depth - 1)})`;
+            case 'lower':
+                return `LOWER(${text(depth - 1)})`;
+            case 'concat':
+                return `(${text(depth - 1)} || ${text(depth - 1)})`;
+            case 'case':
+                return `CASE WHEN ${condition(depth - 1)} THEN ${text(depth - 1)}${chance(0.7) ? ` ELSE ${text(depth - 1)}` : ''} END`;
+            case 'coalesce':
+                return `COALESCE(${text(depth - 1)}, ${text(depth - 1)})`;
+            default:
+                return `NULLIF(${text(depth - 1)}, ${text(depth - 1)})`;
+        }
+    };
+
+    /** @param {number} depth @returns {string} An expression that gives TRUE, FALSE, or NULL. */
+    function condition(depth) {
+        if (depth <= 0 || chance(0.25)) {
+            return pick([
+                () => 'flag',
+                () => `${numberLeaf()} ${comparison()} ${numberLeaf()}`,
+                () => `${textLeaf()} ${comparison()} ${textLeaf()}`,
+                () => `${pick(['n', 'x', 'grp', 'flag', 'big'])} IS ${chance(0.5) ? 'NOT ' : ''}NULL`,
+                () => pick(['TRUE', 'FALSE'])
+            ])();
+        }
+        switch (pick(['and', 'or', 'not', 'compare', 'compareText', 'in', 'inText', 'isNull', 'null'])) {
+            case 'and':
+                return `(${condition(depth - 1)} AND ${condition(depth - 1)})`;
+            case 'or':
+                return `(${condition(depth - 1)} OR ${condition(depth - 1)})`;
+            case 'not':
+                return `(NOT ${condition(depth - 1)})`;
+            case 'compare':
+                return `${number(depth - 1)} ${comparison()} ${number(depth - 1)}`;
+            case 'compareText':
+                return `${text(depth - 1)} ${comparison()} ${text(depth - 1)}`;
+            case 'in':
+                return `${number(depth - 1)} ${chance(0.3) ? 'NOT ' : ''}IN (${number(depth - 1)}, ${numberLeaf()}${chance(0.3) ? ', NULL' : ''})`;
+            case 'inText':
+                return `${text(depth - 1)} ${chance(0.3) ? 'NOT ' : ''}IN (${textLeaf()}, ${textLeaf()}${chance(0.3) ? ', NULL' : ''})`;
+            case 'isNull':
+                return `(${pick([number, text])(depth - 1)}) IS ${chance(0.5) ? 'NOT ' : ''}NULL`;
+            default:
+                return `(NULL ${pick(['AND', 'OR'])} ${condition(depth - 1)})`;
+        }
+    }
+
+    const anyValue = (/** @type {number} */ depth) => pick([number, number, text, condition])(depth);
+    const direction = () => `${chance(0.4) ? ' DESC' : ''}${chance(0.4) ? pick([' NULLS FIRST', ' NULLS LAST']) : ''}`;
+    const limit = () => (chance(0.3) ? ` LIMIT ${pick([0, 1, 3, 10])}${chance(0.4) ? ` OFFSET ${pick([0, 1, 5])}` : ''}` : '');
+
+    /** @returns {string} A statement that does not group. */
+    const plain = () => {
+        const items = Array.from({ length: 1 + Math.floor(random() * 3) }, (_, index) => `${anyValue(3)} AS c${index}`);
+        const where = chance(0.5) ? ` WHERE ${condition(2)}` : '';
+        if (chance(0.35)) {
+            return `SELECT ${items.join(', ')} FROM m${where}`;
+        }
+        // The id at the end leaves no two rows tied, so LIMIT keeps the same rows in every engine.
+        // A sort key of its own starts from a column, because a bare number in ORDER BY means the position of a result column.
+        const ownKey = () => `(${pick(['n', 'x', 'big', 'id'])} ${pick(['+', '-', '*', '/'])} ${number(1)})${direction()}`;
+        const keys = [...items.map((_, index) => `c${index}${direction()}`).filter(() => chance(0.6)), ...(chance(0.3) ? [ownKey()] : []), 'id'];
+        return `SELECT ${items.join(', ')} FROM m${where} ORDER BY ${keys.join(', ')}${limit()}`;
+    };
+
+    /** @returns {string} A statement with aggregates, with or without GROUP BY. */
+    const grouped = () => {
+        const keys = Array.from({ length: Math.floor(random() * 3) }, () => pick(['grp', 'flag', 'label', 'n', 'x', 'UPPER(grp)', 'COALESCE(n, 0)', '(n > 0)', '(x * 0)', '(grp || label)']));
+        const distinctKeys = [...new Set(keys)];
+        const aggregate = () => pick([
+            () => 'COUNT(*)',
+            () => `COUNT(${anyValue(1)})`,
+            () => `SUM(${number(1)})`,
+            () => `AVG(${number(1)})`,
+            () => `${pick(['MIN', 'MAX'])}(${anyValue(1)})`
+        ])();
+        const aggregates = Array.from({ length: 1 + Math.floor(random() * 3) }, aggregate);
+        const items = [...distinctKeys.map((key, index) => `${key} AS k${index}`), ...aggregates.map((call, index) => `${call} AS a${index}`)];
+        const where = chance(0.4) ? ` WHERE ${condition(2)}` : '';
+        const groupBy = distinctKeys.length > 0 ? ` GROUP BY ${distinctKeys.join(', ')}` : '';
+        const having = chance(0.25) ? ` HAVING ${pick(['COUNT(*) > 1', `${aggregates[0]} IS NOT NULL`, 'COUNT(*) < 5 OR COUNT(n) = 0'])}` : '';
+        if (chance(0.4)) {
+            return `SELECT ${items.join(', ')} FROM m${where}${groupBy}${having}`;
+        }
+        // The group keys differ from group to group, so an order over every column leaves no two rows tied.
+        const order = [...distinctKeys.map((_, index) => `k${index}${direction()}`), ...aggregates.map((_, index) => `a${index}${direction()}`)];
+        return `SELECT ${items.join(', ')} FROM m${where}${groupBy}${having} ORDER BY ${order.join(', ')}${limit()}`;
+    };
+
+    return () => (chance(0.55) ? plain() : grouped());
+}
