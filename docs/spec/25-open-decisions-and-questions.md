@@ -65,7 +65,7 @@ Each row gives the assumption this draft works under, so that work can start wit
 | 15 | Which browser versions are the minimum? | The current versions of the four main browsers | Phase 1 |
 | 16 | Is the nine-tab data dictionary export still the goal for DataLaVista? | Not assumed. `DATA_DICTIONARY` returns one flat relation, and a host can shape it into either export. | Phase 5 |
 | 17 | Should `ISBLANK` count a value that is not a number (NaN) as blank? The maintainer answered the other points of section 9.9 on 2026-12-28. | Yes | Phase 1 |
-| 18 | Which needs of section 23.6, on cleaning data and combining files, come first? | Reading many files with the file name as a column, finding the header line, and `UNION ALL BY NAME`, because the glucose exports need all three | Phase 4 |
+| 18 | Which ideas of sections 23.6 and 23.7 are worth building after version 1.0, and in which order? | None is committed. Reading many files with the file name as a column, finding the header line, and `UNION ALL BY NAME` would come first, because the glucose exports need all three. | After 1.0 |
 
 ### Conclusion
 
