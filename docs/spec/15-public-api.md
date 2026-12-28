@@ -105,7 +105,7 @@ db.importCatalog(saved);
 | `exportCatalog`, `importCatalog` | Save and restore tables, views, materialized views, saved queries, comments, properties, and SQL functions. A broken saved query never stops an import. |
 | `sql` as a template tag | Binds every interpolated value as a parameter. A value in a `FROM` position becomes a relation. Nothing is pasted into the SQL text. |
 | `lineage(name or sql, options)` | Returns the lineage edges of section 13.5, upstream or downstream. It reads no data. |
-| `result.export(format, options)`, `import(handle, options)` | Run an exporter or an importer, built in or added, as in section 14.8. |
+| `result.export(format, options)`, `import(name, input, { format })` | Run an exporter or an importer, built in or added, as in section 14.8. |
 | `addins` option, `use(addin)` | Install an add-in and grant the capabilities it needs. Only the host can do this. |
 | `touch(name)` | Publishes a new revision of data that the host changed in place. |
 | `cancel`, `close` | Cancellation by signal or request identifier. Closing twice is harmless and frees everything. |
