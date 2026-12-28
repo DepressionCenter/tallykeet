@@ -28,6 +28,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Database, DIAGNOSTIC_CODES, ERROR_CODES, LINEAGE_KINDS, LINEAGE_ROLES, TallykeetError } from '../../src/index.js';
+import { closestNames } from '../../src/core/names.js';
 import { checkStatement } from '../../src/exec/driver.js';
 import { MAX_ALIAS_EXPANSION, MAX_BOUND_DEPTH } from '../../src/plan/binder.js';
 
@@ -307,6 +308,22 @@ test('an unknown name is an error that suggests a close name', () => {
     statementError(database, 'SELECT id', ERROR_CODES.UNKNOWN_COLUMN, /statement has no FROM/);
     statementError(database, 'SELECT id FROM other.emp', ERROR_CODES.UNKNOWN_RELATION);
     statementError(database, 'SELECT a.b.c.d FROM emp', ERROR_CODES.NOT_IMPLEMENTED, /schema name or inside a nested value/);
+});
+
+test('the search for a close name does a bounded amount of work, whatever the names are', () => {
+    // Two names of 6,000 characters that differ in the last one. Comparing them takes 36 million steps, so the search leaves them out.
+    const long = 'n'.repeat(6000);
+    assert.deepEqual(closestNames(`${long}b`, [`${long}a`]), []);
+    const error = statementError(createDatabase(), `SELECT 1 AS ${long}a, ${long}b AS other FROM emp`, ERROR_CODES.UNKNOWN_COLUMN);
+    assert.equal(error.suggestion, undefined);
+
+    // A name that is much longer or shorter than the wanted one is not compared at all.
+    assert.deepEqual(closestNames('steps', ['step', 'stepstepstep']), ['step']);
+
+    // 20,000 names of the same length as the wanted one use up the work of one search. A close name before them is found, and one after them is not.
+    const others = Array.from({ length: 20000 }, (_, index) => `zzzzzzzzz${String(index).padStart(5, '0')}`);
+    assert.deepEqual(closestNames('participant_ix', ['participant_id', ...others]), ['participant_id']);
+    assert.deepEqual(closestNames('participant_ix', [...others, 'participant_id']), []);
 });
 
 test('two columns whose names differ only in letter case are told apart by an exact name', () => {

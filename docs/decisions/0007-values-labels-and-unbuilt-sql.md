@@ -89,6 +89,7 @@ A statement that uses a `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, or a la
 5. A scan request carries a function named `reserve`, which the source interface of the first foundation pull request did not have. A source that keeps storage of its own calls it with the size of that storage for the columns of the request, before it builds any of it. The memory of a statement therefore includes the typed columns that it reads from an array of objects. A column counts in every statement that reads it, and not only in the one that built it, so the same statement on the same table always counts the same memory.
 6. The drivers check for cancellation and the time limit after the plan opens and after every call of `next`, also the call that reports the end of the rows. A statement that passed its time limit fails even when its result is complete. Section 16 of the specification rules that a run that hit a limit is never reported as successful.
 7. The context of a statement has two more functions, `reserveTemporary` and `releaseTemporary`. Each part of an expression counts the vector that it computes for a batch with the first one, and the driver gives all of that memory back after each step with the second one. An operator that keeps such a vector for longer counts it again with `reserve`.
+8. The search for a close name, which gives an error its "Did you mean" sentence, compares at most 1,000,000 pairs of characters. A name that is too long to compare, or that comes after too many others, gets no suggestion.
 
 ### Consequences
 

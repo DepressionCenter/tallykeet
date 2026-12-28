@@ -24,6 +24,11 @@
 // The most suggestions that an error message lists.
 const MAX_SUGGESTIONS = 3;
 
+// The most pairs of characters that one search for close names compares. Comparing two names
+// costs the product of their lengths, and both can come from the statement. A suggestion is
+// only a help, so the search leaves out what does not fit this amount of work.
+const MAX_COMPARED_PAIRS = 1000000;
+
 /**
  * Turns a name into the form in which names are matched. Unquoted and quoted names are
  * both matched without regard to letter case, and each is shown as it was written.
@@ -65,15 +70,27 @@ function editDistance(left, right) {
  * Finds the known names that a person most likely meant.
  * @param {string} name The name that matched nothing.
  * @param {Iterable<string>} candidates The names that exist.
- * @returns {Array<string>} At most three names, the closest first. Empty when none is close.
+ * @returns {Array<string>} At most three names, the closest first. Empty when none is close,
+ *     and also when the names are too long or too many to compare within MAX_COMPARED_PAIRS.
  */
 export function closestNames(name, candidates) {
     const wanted = matchKey(name);
     // A name counts as close when at most a third of its characters differ.
     const farthest = Math.max(1, Math.floor(wanted.length / 3));
     const scored = [];
+    let comparedPairs = 0;
     for (const candidate of candidates) {
-        const distance = editDistance(wanted, matchKey(candidate));
+        const known = matchKey(candidate);
+        // A name that is longer or shorter by more than the allowed changes cannot be close.
+        if (Math.abs(known.length - wanted.length) > farthest) {
+            continue;
+        }
+        const pairs = (wanted.length + 1) * (known.length + 1);
+        if (comparedPairs + pairs > MAX_COMPARED_PAIRS) {
+            continue;
+        }
+        comparedPairs += pairs;
+        const distance = editDistance(wanted, known);
         if (distance <= farthest) {
             scored.push({ candidate, distance });
         }
