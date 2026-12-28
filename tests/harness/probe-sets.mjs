@@ -22,6 +22,7 @@
 
 import * as correctness from './probes/correctness-probes.mjs';
 import * as analytical from './probes/analytical-queries.mjs';
+import * as singleTable from './probes/single-table-probes.mjs';
 
 /**
  * Probe sets by name. The name is also the key in expected-failures.json.
@@ -29,5 +30,6 @@ import * as analytical from './probes/analytical-queries.mjs';
  */
 export const probeSets = {
     correctness: { title: 'Correctness probes', tables: correctness.tables, probes: correctness.probes },
-    analytical: { title: 'Analytical queries', tables: analytical.tables, probes: analytical.probes }
+    analytical: { title: 'Analytical queries', tables: analytical.tables, probes: analytical.probes },
+    singleTable: { title: 'Single-table statements', tables: singleTable.tables, probes: singleTable.probes }
 };

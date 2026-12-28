@@ -3,5 +3,6 @@
   "_about": "Identifiers of probes that the Tallykeet engine does not pass yet, and under \"benchmark\" the names of the benchmark statements that it cannot run yet. Remove an entry in the same change that makes its probe pass or its statement run. Never add one to hide a probe or a statement that used to work.",
   "correctness": ["c1", "c2", "c3", "c4", "c5", "c6", "n1", "n11", "n15", "n16", "n17", "a5", "a7", "a8", "a9", "a10", "a12", "a13", "t1", "t2", "t3", "t4", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "o1", "o2", "o3", "o4", "o5", "o6", "o7"],
   "analytical": ["d01", "d02", "d03", "d04", "d05", "d06", "d07", "d08", "d09", "d13", "d14", "d15", "d16"],
+  "singleTable": [],
   "benchmark": ["equalityJoin", "timeWindowJoinAggregated", "timeWindowJoinAllRows", "largestRise"]
 }
