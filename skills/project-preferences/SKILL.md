@@ -36,7 +36,7 @@ You need Node.js 20 or later and npm. The two development tools, `typescript` an
 | `src` | The engine | Plain JavaScript modules ending in `.js`. The limits under "Engine source" apply. |
 | `src/core` | The interfaces and rules that the parts of the engine share, one file for each | A brief says which of these files a package may change. |
 | `tests/engine` | Tests of the files under `src` | Files end in `.test.mjs` and use the test runner built into Node.js. |
-| `tests/harness` | SQL probes with known answers, and the speed benchmark | Expected values come from a reference. See "Tests and expected values". |
+| `tests/harness` | SQL probes with known answers, the speed benchmark, and the slow interpreter | Expected values come from a reference. See "Tests and expected values". |
 | `tests/fixtures` | Fixture files for work packages | Copy `docs/templates/fixture-file.json`. |
 | `scripts` | The build, the size report, and the check for forbidden constructs | Files end in `.mjs` and may use Node.js modules. |
 | `docs/spec` | The specification, one page per section | Planned design. The orchestrator revises it when the plan changes. |
@@ -105,6 +105,8 @@ An agent never marks a feature as supported, in the documentation or in a compat
 - A reference decides whether an answer is right, and no agent's opinion replaces it. Section 22 of the specification lists the references: DuckDB for the native profile, a database of each vendor for its profile, and R or SciPy for statistics. A hand calculation counts when the brief or the method sheet shows it.
 - The author of a piece of code does not write its expected values. Someone else prepares the fixture file before the code, and the file records the reference, its version, and the exact call.
 - Never change an expected value to make a test pass. When you believe an expected value is wrong, report it in the pull request and stop work on that case.
+- The slow interpreter in `tests/harness/reference/slow-interpreter.mjs` runs a statement one row at a time, and the tests compare the engine with it. A change that adds an aggregate, a form of expression, or a clause adds it to the slow interpreter and to the statement generator in the same pull request. Write it there from the SQL definition, in the plainest code, and never copy a loop from the executor.
+- When the engine and the slow interpreter differ, a reference decides which one is wrong. Never change either one only to make the difference go away.
 - `tests/harness/expected-failures.json` lists the probes that the engine does not pass yet. Remove a probe from the list in the change that makes it pass. Add a probe to the list only together with the new probe itself, and never to hide a failure that your change caused.
 - Test NULL, empty input, an empty text, NaN and the infinities, an identifier above 2^53, and a hostile key name wherever the code can meet them. This adds to the cases in section 11 of `AGENTS.md`.
 - A change must not make a benchmark statement slower without a reason in the pull request. Never change the benchmark data or its recorded checksums to make a run pass.
@@ -187,6 +189,7 @@ Use one name for each concept in code, messages, and documentation.
 | Connector | An add-in that reaches a hosted database | "Adapter" or "driver" for this add-in |
 | Diagnostic | A note that a successful statement returns about its own result | "Warning" for this note |
 | Probe | An SQL statement with a known answer in the test harness | |
+| Slow interpreter | The test tool that runs a statement one row at a time, for comparison with the executor | "Reference implementation", "oracle" |
 | Fixture file | A file of inputs and expected results for tests | |
 | Reference | The database, tool, or hand calculation that decides an expected value | "Oracle" in this sense, because Oracle is also a database here |
 | Experimental, reviewed | The two review statuses of a statistical function | "Beta", "validated" |

@@ -31,7 +31,7 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | `src/catalog` | The catalog of one session, which lives in memory |
 | `src/sources` | The source that reads an array of objects as a table |
 | `tests/engine` | Tests of the files under `src`. |
-| `tests/harness` | SQL probes with known answers, and the speed benchmark. See [Run the test harness](how-to/run-the-test-harness.md). |
+| `tests/harness` | SQL probes with known answers, the speed benchmark, and the slow interpreter. See [Run the test harness](how-to/run-the-test-harness.md). |
 | `tests/scripts` | Tests of the scripts. |
 | `scripts` | The build, the size report, and the check for forbidden constructs. |
 | `docs/spec` | The technical specification, one page per section. It describes the planned design. |
@@ -78,6 +78,21 @@ The plan of a statement is a chain, read from the source upward: scan, filter fo
 
 One call of an operator does a bounded amount of work. An operator that has to read all of its input first, such as the sort, reads one batch in each call and answers `NOT_READY`. The driver then checks the limits and calls again.
 
+### Slow interpreter
+
+The file `tests/harness/reference/slow-interpreter.mjs` runs a statement a second way. It takes the bound statement, reads the objects that the host registered, and computes one row at a time. It has no plan, no batches, and no typed columns, and it adds whole numbers as exact integers. It shares the parser, the binder, and the type inference of a table with the engine, and nothing after that.
+
+The tests run each statement on both and compare the columns, the rows, the error code, and the diagnostics with their counts. A difference is a defect in the executor or in the interpreter, and a reference decides which. Section 22 of the specification names the references. The interpreter is a test tool, and the built file does not hold it.
+
+A statement can observe four choices of the executor, so they are rules in the interpreter too:
+
+- Both sides of an operator are computed for every row. `AND` and `OR` do not stop at the first side that decides the answer, so an error on the other side still happens.
+- An operator with an operand of the type NULL gives NULL, and it computes neither side.
+- `CASE` computes a branch only for a row that reaches it. `COALESCE` computes an argument only for a row in which every earlier argument is NULL.
+- A statement with `LIMIT 0` computes nothing for any row, so no row can fail.
+
+The interpreter reads every row of a table. The engine may stop early for a statement with `LIMIT` that neither sorts nor groups, so the two can differ for such a statement in whether a later row fails. The generated statements of the comparison always sort before they limit.
+
 ### Patterns to copy
 
 Each of these files is written as the example for more of its kind.
@@ -85,12 +100,13 @@ Each of these files is written as the example for more of its kind.
 | To add | Copy | Other files to change |
 |---|---|---|
 | A scalar function | An entry of `src/functions/text.js` | None for a function in an existing family. A new family file needs one line in `src/functions/builtins.js`. |
-| An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | None |
+| An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | A definition in the slow interpreter, and a call in the statement generator |
 | An operator that works one batch at a time | `src/exec/operators/filter.js` | The planner |
 | An operator that reads all of its input first | `src/exec/operators/aggregate.js` | The planner |
 | A diagnostic | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |
 | A lineage record | The function `lineageOf` in `src/plan/binder.js` | None |
 | An error | A call of `TallykeetError` with a code from `src/core/errors.js` | A new code for a new kind of error |
+| A form of expression or a clause | The matching case of `evaluate` or `runBound` in `tests/harness/reference/slow-interpreter.mjs` | The parser, the binder, the executor, and the statement generator in `tests/harness/lib` |
 
 ### Shared files
 

@@ -20,7 +20,7 @@ These pages describe the parts of Tallykeet that exist today and the planned des
 - [Technical specification and implementation plan](specification.md): the planned design of the engine, the evidence behind it, and the phased plan for building it. Most of the design is not built.
 - [Decision records](decisions/README.md): the choices that the whole engine depends on, such as value types, rules for NULL, calendars, and result labels.
 - [Check a change before you commit](how-to/check-a-change.md): the commands that check a change, and what each one looks for.
-- [Run the test harness](how-to/run-the-test-harness.md): commands for the SQL probes and the speed benchmark, and the meaning of their output.
+- [Run the test harness](how-to/run-the-test-harness.md): commands for the SQL probes and the speed benchmark, the meaning of their output, and the comparison with the slow interpreter.
 - [Templates](templates/README.md): starting points for a work-package brief, a method sheet, and a fixture file.
 - [Documentation template](doc-template.md): starting structure for a knowledge base page.
 - [Skill authoring examples](skill-examples.md): optional recipes for common project types.
