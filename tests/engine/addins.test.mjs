@@ -354,6 +354,13 @@ test('the engine keeps its own copy of imported columns, splits a large batch, a
     flags.fill(0);
     marks.fill(0);
     assert.deepEqual(database.querySync('SELECT b FROM flags').toRows(), [{ b: true }, { b: false }, { b: true }]);
+    // The slot of a NULL row may hold anything, and nothing of it reaches the table.
+    database.use(addinWith('slots', () => sourceOf([{ name: 's', type: TEXT, nullable: true }, { name: 'n', type: INTEGER, nullable: true }],
+        [{ length: 3, columns: [{ type: TEXT, length: 3, values: ['ok', undefined, { secret: SECRET }], validity: Uint8Array.of(0b001) }, { type: INTEGER, length: 3, values: Int32Array.of(7, 8, 9), validity: Uint8Array.of(0b101) }] }])));
+    assert.equal((await database.import('slots', '', { format: 'slots' })).rowCount, 3);
+    assert.deepEqual(database.querySync("SELECT s, n, COALESCE(s, 'none') AS t, COALESCE(n, 0) AS m FROM slots").toRows(),
+        [{ s: 'ok', n: 7, t: 'ok', m: 7 }, { s: null, n: null, t: 'none', m: 0 }, { s: null, n: 9, t: 'none', m: 9 }]);
+    assert.deepEqual(database.querySync('SELECT COUNT(*) AS n FROM slots WHERE s IS NULL').toRows(), [{ n: 2 }]);
     // A statement counts the stored columns that it reads toward its memory limit.
     const tight = new Database({ limits: { memoryBytes: 301000 } });
     tight.use(addinWith('columns', () => sourceOf([{ name: 'n', type: INTEGER, nullable: false }, { name: 's', type: TEXT, nullable: false }],

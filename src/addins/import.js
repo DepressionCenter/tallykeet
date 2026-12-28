@@ -293,16 +293,20 @@ function copyBatch(batch, schema, failed, hold) {
         // The copy is taken first and checked afterward, so that no later change of the importer's arrays can pass unchecked.
         // Each slot is read by its position into an array that the engine created. A method of the importer's array is
         // never called for the copy, because a subclass can change it: slice of a Node.js Buffer shares its memory.
-        const copiedValues = allocateValues(column.type, length);
-        for (let row = 0; row < length; row += 1) {
-            copiedValues[row] = /** @type {any} */ (values)[row];
-        }
         /** @type {Uint8Array|null} */
         let copiedValidity = null;
         if (vector.validity !== null) {
             copiedValidity = new Uint8Array((length + 7) >> 3);
             for (let index = 0; index < copiedValidity.length; index += 1) {
                 copiedValidity[index] = vector.validity[index];
+            }
+        }
+        // The slot of a NULL row may hold anything in the importer's array. The copy keeps the empty value of
+        // its type there, so that nothing of such a slot stays in the engine and every text slot is text.
+        const copiedValues = allocateValues(column.type, length);
+        for (let row = 0; row < length; row += 1) {
+            if (isValid(copiedValidity, row)) {
+                copiedValues[row] = /** @type {any} */ (values)[row];
             }
         }
         const copy = makeVector(column.type, copiedValues, copiedValidity, length);
