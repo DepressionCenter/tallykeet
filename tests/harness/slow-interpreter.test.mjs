@@ -1,0 +1,248 @@
+// This file is part of Tallykeet
+// tests/harness/slow-interpreter.test.mjs
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-28
+// Last Modified: 2026-12-28
+// Summary: Checks the slow interpreter against rows that a reference database confirmed, and compares the engine with it on the probe statements, on generated statements, and on hand-written tables.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { ERROR_CODES, TallykeetError } from '../../src/index.js';
+import { databaseOf, differencesBetween, runOnEngine, runOnEngineAsync, runOnInterpreter, valuesAgree } from './lib/compare-outcomes.mjs';
+import { compareWithExpectedFailures, runProbes } from './lib/probe-runner.mjs';
+import { createEdgeRows, createRandom, createStatementGenerator } from './lib/statement-generator.mjs';
+import { probeSets } from './probe-sets.mjs';
+import { createSlowInterpreterEngine, runSlowly } from './reference/slow-interpreter.mjs';
+
+const expectedFailures = JSON.parse(readFileSync(new URL('./expected-failures.json', import.meta.url), 'utf8'));
+
+/**
+ * Runs statements on the engine and on the slow interpreter and collects the ones on which they differ.
+ * @param {Record<string, Array<Record<string, unknown>>>} tables
+ * @param {Iterable<string>} statements
+ * @param {{everyNthAlsoAsync?: number}} [options] Also runs every statement at such a position through the asynchronous driver.
+ * @returns {Promise<{compared: number, results: number, differing: Array<string>}>} How many statements were compared, how many
+ *     of them ended with a result on both sides, and a description of each statement on which the outcomes differ.
+ */
+async function compareAll(tables, statements, options = {}) {
+    const database = databaseOf(tables);
+    const differing = [];
+    let compared = 0;
+    let results = 0;
+    for (const sql of statements) {
+        const expected = runOnInterpreter(tables, sql);
+        const differences = differencesBetween(runOnEngine(database, sql), expected);
+        if (options.everyNthAlsoAsync !== undefined && compared % options.everyNthAlsoAsync === 0) {
+            differences.push(...differencesBetween(await runOnEngineAsync(database, sql), expected).map((difference) => `Through the asynchronous driver: ${difference}`));
+        }
+        if (differences.length > 0) {
+            differing.push(`${sql}\n    ${differences.join('\n    ')}`);
+        }
+        compared += 1;
+        results += expected.error === null ? 1 : 0;
+    }
+    return { compared, results, differing };
+}
+
+/**
+ * Fails with the statements on which the two outcomes differ. The first five are shown in full.
+ * @param {Array<string>} differing
+ * @param {string} context What was compared, for the message.
+ * @returns {void}
+ */
+function assertNoDifference(differing, context) {
+    assert.equal(differing.length, 0, `The engine and the slow interpreter differ on ${differing.length} statements ${context}.\n${differing.slice(0, 5).join('\n')}`);
+}
+
+/**
+ * @param {number} count
+ * @param {() => string} next
+ * @returns {Array<string>}
+ */
+const take = (count, next) => Array.from({ length: count }, next);
+
+/* ### The interpreter against a reference ### */
+
+test('the slow interpreter returns the rows that a reference database confirmed, for every probe that the engine passes', async () => {
+    for (const [name, probeSet] of Object.entries(probeSets)) {
+        const outcomes = await runProbes(createSlowInterpreterEngine(), probeSet.tables, probeSet.probes);
+        const comparison = compareWithExpectedFailures(outcomes, expectedFailures[name]);
+        assert.deepEqual({ newFailures: comparison.newFailures, unexpectedPasses: comparison.unexpectedPasses }, { newFailures: [], unexpectedPasses: [] }, name);
+    }
+});
+
+test('the slow interpreter follows the rules of the native profile in cases that a person can check by hand', () => {
+    const largest = 9007199254740991;
+    const tables = {
+        sums: [{ v: largest }, { v: 2 }, { v: -largest }],
+        edge: [{ v: largest }, { v: largest }],
+        x: [{ x: NaN }, { x: 1.5 }, { x: null }, { x: -Infinity }, { x: -0 }, { x: 0 }, { x: NaN }],
+        // Two keys that would reach the prototype of an object if a reader treated a name as a path.
+        keys: JSON.parse('[{"__proto__": 5, "constructor": "a", "n": 1}, {"n": 2}]')
+    };
+    const rowsOf = (/** @type {string} */ sql) => runSlowly(sql, tables).rows;
+    const codeOf = (/** @type {string} */ sql) => {
+        try {
+            runSlowly(sql, tables);
+        } catch (error) {
+            return error instanceof TallykeetError ? error.code : String(error);
+        }
+        return 'no error';
+    };
+
+    assert.deepEqual(runSlowly('SELECT 1 + 2 * 3 AS v', tables), { columns: [{ name: 'v', type: 'INTEGER' }], rows: [[7]], diagnostics: [], ordered: false });
+    // A division gives a DOUBLE, and a division by zero gives NULL with a note that counts the row.
+    assert.deepEqual(runSlowly('SELECT 7 / 2 AS half, 1 / 0 AS none', tables).rows, [[3.5, null]]);
+    assert.deepEqual(runSlowly('SELECT 7 / 2 AS half, 1 / 0 AS none', tables).diagnostics, [{ code: 'division_by_zero', count: 1 }]);
+    assert.equal(codeOf('SELECT 2147483647 + 1 AS v'), ERROR_CODES.NUMERIC_OVERFLOW.code);
+    assert.deepEqual(rowsOf('SELECT 2147483647 + 1e0 AS v'), [[2147483648]]);
+    assert.deepEqual(rowsOf('SELECT (NULL AND FALSE) AS a, (NULL OR TRUE) AS b, (NULL AND TRUE) AS c, (NOT NULL) AS d'), [[false, true, null, null]]);
+    assert.deepEqual(rowsOf("SELECT 1 IN (2, NULL) AS a, 1 IN (1, NULL) AS b, 1 NOT IN (2, NULL) AS c, '' IS NULL AS d"), [[null, true, null, false]]);
+
+    // The sum of whole numbers is exact in every order of the rows, and it fails only when the finished sum is outside the range.
+    assert.deepEqual(rowsOf('SELECT SUM(v) AS total, AVG(v) AS mean, COUNT(*) AS n FROM sums'), [[2, 2 / 3, 3]]);
+    assert.equal(codeOf('SELECT SUM(v) AS total FROM edge'), ERROR_CODES.NUMERIC_OVERFLOW.code);
+    assert.deepEqual(rowsOf('SELECT AVG(v) AS mean, MIN(v) AS low FROM edge'), [[largest, largest]]);
+    assert.deepEqual(rowsOf('SELECT SUM(v) AS total, COUNT(v) AS n, MAX(v) AS top FROM sums WHERE v IS NULL'), [[null, 0, null]]);
+
+    // NaN comes after every number and before NULL, and it is equal to itself. Negative zero is equal to zero.
+    assert.deepEqual(rowsOf('SELECT x AS x FROM x ORDER BY x NULLS LAST'), [[-Infinity], [-0], [0], [1.5], [NaN], [NaN], [null]]);
+    assert.deepEqual(rowsOf('SELECT x AS x, COUNT(*) AS n FROM x GROUP BY x ORDER BY x NULLS FIRST'), [[null, 1], [-Infinity, 1], [-0, 2], [1.5, 1], [NaN, 2]]);
+    assert.deepEqual(rowsOf('SELECT MAX(x) AS top, MIN(x) AS low FROM x'), [[NaN, -Infinity]]);
+
+    // The four choices of the executor that a statement can observe.
+    assert.equal(codeOf('SELECT (FALSE AND 2147483647 + 1 > 0) AS v'), ERROR_CODES.NUMERIC_OVERFLOW.code);
+    assert.deepEqual(rowsOf('SELECT (2147483647 + 1) + NULL AS v'), [[null]]);
+    assert.deepEqual(rowsOf('SELECT CASE WHEN TRUE THEN 1 ELSE 2147483647 + 1 END AS a, COALESCE(1, 2147483647 + 1) AS b'), [[1, 1]]);
+    assert.deepEqual(rowsOf('SELECT 2147483647 + 1 AS v LIMIT 0'), []);
+
+    // A missing key is NULL, and a key is never read from the prototype of an object.
+    assert.deepEqual(rowsOf('SELECT "__proto__" AS p, "constructor" AS c, n AS n FROM keys ORDER BY n'), [[5, 'a', 1], [null, null, 2]]);
+});
+
+/* ### The engine against the interpreter ### */
+
+test('the engine and the slow interpreter agree on every probe statement, through both drivers', async () => {
+    let results = 0;
+    for (const [name, probeSet] of Object.entries(probeSets)) {
+        const tables = Object.fromEntries(Object.entries(probeSet.tables).map(([table, content]) => [table, content.rows]));
+        const comparison = await compareAll(tables, probeSet.probes.map((probe) => probe.sql), { everyNthAlsoAsync: 1 });
+        assertNoDifference(comparison.differing, `of the probe set "${name}"`);
+        results += comparison.results;
+    }
+    // A statement that the engine cannot run yet ends with the same error on both sides. That says little, so enough statements have to give a result.
+    assert.ok(results >= 81, `Only ${results} probe statements gave a result.`);
+});
+
+test('the engine and the slow interpreter agree on 2,000 generated statements over a table of edge values', async () => {
+    let results = 0;
+    for (const seed of [1, 2, 3, 4]) {
+        const comparison = await compareAll({ m: createEdgeRows(seed, 40) }, take(500, createStatementGenerator(seed)), { everyNthAlsoAsync: 10 });
+        assertNoDifference(comparison.differing, `that seed ${seed} generated`);
+        results += comparison.results;
+    }
+    assert.ok(results >= 1500, `Only ${results} of the 2,000 statements gave a result.`);
+});
+
+test('the engine and the slow interpreter agree on tables that end at a batch, just past a batch, and after several batches', async () => {
+    for (const rowCount of [2048, 2049, 5000]) {
+        const comparison = await compareAll({ m: createEdgeRows(rowCount, rowCount) }, take(30, createStatementGenerator(rowCount)), { everyNthAlsoAsync: 10 });
+        assertNoDifference(comparison.differing, `over ${rowCount} rows`);
+    }
+});
+
+test('the engine and the slow interpreter agree on an empty table, on hostile key names, and on values that are not finite', async () => {
+    const tables = {
+        nothing: [],
+        keys: JSON.parse('[{"__proto__": 5, "constructor": "a", "to string": 1.5, "n": 1}, {"n": 2}, {"__proto__": null, "constructor": "", "n": 3}]'),
+        x: [{ x: NaN }, { x: 1.5 }, { x: null }, { x: -Infinity }, { x: -0 }, { x: 0 }, { x: NaN }, { x: Infinity }]
+    };
+    const comparison = await compareAll(tables, [
+        'SELECT COUNT(*) AS n FROM nothing',
+        'SELECT 1 AS one FROM nothing',
+        'SELECT COUNT(*) AS n, 1 + 1 AS k FROM nothing GROUP BY 1 + 1',
+        'SELECT "__proto__" AS p, "constructor" AS c, "to string" AS t, n AS n FROM keys ORDER BY n',
+        'SELECT "constructor" AS c, COUNT("__proto__") AS n, SUM("to string") AS total FROM keys GROUP BY "constructor"',
+        'SELECT "__proto__" + n AS v FROM keys WHERE "constructor" IS NOT NULL ORDER BY v NULLS FIRST',
+        'SELECT x AS x FROM x ORDER BY x',
+        'SELECT x AS x FROM x ORDER BY x DESC NULLS FIRST',
+        'SELECT x AS x, COUNT(*) AS n FROM x GROUP BY x',
+        'SELECT SUM(x) AS total, AVG(x) AS mean, MIN(x) AS low, MAX(x) AS top FROM x',
+        'SELECT SUM(x) AS total, MIN(x) AS low FROM x WHERE x < 2',
+        'SELECT x * 0 AS zero, x / x AS one, x - x AS none, -x AS turned FROM x ORDER BY x',
+        'SELECT x = x AS same, x > 1e308 AS huge, x IN (0, 1.5e0) AS listed FROM x ORDER BY x',
+        'SELECT (FALSE AND 2147483647 + 1 > 0) AS v',
+        'SELECT (2147483647 + 1) + NULL AS v',
+        'SELECT 2147483647 + 1 AS v LIMIT 0',
+        'SELECT 1 / 0 AS v LIMIT 0'
+    ], { everyNthAlsoAsync: 1 });
+    assertNoDifference(comparison.differing, 'over the hand-written tables');
+    // Every statement but one gives a result. The one with AND fails on both sides, because its right side is computed.
+    assert.deepEqual({ compared: comparison.compared, results: comparison.results }, { compared: 17, results: 16 });
+});
+
+/* ### The tools of the comparison ### */
+
+test('the comparison reports a different error, a different row, a different order, and a different count of a diagnostic', () => {
+    /** @type {import('./lib/compare-outcomes.mjs').Outcome} */
+    const base = { error: null, columns: [{ name: 'v', type: 'DOUBLE' }], rows: [[1], [null], [2.5]], diagnostics: { division_by_zero: 1 }, ordered: false };
+    const differencesFrom = (/** @type {Partial<import('./lib/compare-outcomes.mjs').Outcome>} */ change, expected = base) => differencesBetween({ ...base, ...change }, expected);
+
+    assert.deepEqual(differencesFrom({}), []);
+    // Without ORDER BY the order of the rows does not count. With ORDER BY it does.
+    assert.deepEqual(differencesFrom({ rows: [[2.5], [1], [null]] }), []);
+    assert.equal(differencesFrom({ rows: [[2.5], [1], [null]] }, { ...base, ordered: true }).length, 1);
+    assert.match(differencesFrom({ rows: [[1], [null]] })[0], /returned 2 rows, and the slow interpreter returned 3/);
+    assert.match(differencesFrom({ rows: [[1], [0], [2.5]] })[0], /Row \d differs/);
+    assert.match(differencesFrom({ columns: [{ name: 'v', type: 'INTEGER' }] })[0], /columns differ/);
+    assert.match(differencesFrom({ diagnostics: { division_by_zero: 2 } })[0], /counts 2 rows in the engine and 1 in the slow interpreter/);
+    assert.match(differencesFrom({ diagnostics: {} })[0], /counts 0 rows in the engine and 1/);
+    assert.match(differencesFrom({ error: 'TK4003' })[0], /ended with TK4003, and the slow interpreter ended with a result/);
+    assert.deepEqual(differencesBetween({ ...base, error: 'TK4003' }, { ...base, error: 'TK4003' }), []);
+    assert.equal(differencesBetween({ ...base, error: 'TK4003' }, { ...base, error: 'TK5001' }).length, 1);
+
+    // NULL agrees only with NULL, and NaN only with NaN. Only a DOUBLE may differ, and only in its last digits.
+    assert.equal(valuesAgree(null, 0, 'DOUBLE'), false);
+    assert.equal(valuesAgree(NaN, NaN, 'DOUBLE'), true);
+    assert.equal(valuesAgree(NaN, null, 'DOUBLE'), false);
+    assert.equal(valuesAgree(-0, 0, 'DOUBLE'), true);
+    assert.equal(valuesAgree(0.1 + 0.2, 0.3, 'DOUBLE'), true);
+    assert.equal(valuesAgree(1, 1.001, 'DOUBLE'), false);
+    assert.equal(valuesAgree(9007199254740990, 9007199254740991, 'BIGINT'), false);
+    assert.equal(valuesAgree(Infinity, 1e308, 'DOUBLE'), false);
+    assert.equal(valuesAgree('1', 1, 'TEXT'), false);
+});
+
+test('a seed always gives the same table and the same statements, and no generated statement stops in the parser or the binder', () => {
+    assert.deepEqual(take(5, createRandom(7)), take(5, createRandom(7)));
+    assert.notDeepEqual(take(5, createRandom(7)), take(5, createRandom(8)));
+    assert.deepEqual(createEdgeRows(3, 40), createEdgeRows(3, 40));
+    const statements = take(300, createStatementGenerator(11));
+    assert.deepEqual(statements, take(300, createStatementGenerator(11)));
+    assert.equal(new Set(statements).size > 290, true);
+
+    // The only error that a generated statement may end with is a whole number outside its range.
+    const tables = { m: createEdgeRows(11, 40) };
+    const errors = new Set(statements.map((sql) => runOnInterpreter(tables, sql).error).filter((code) => code !== null));
+    assert.deepEqual([...errors], [ERROR_CODES.NUMERIC_OVERFLOW.code]);
+    // The statements cover grouping, a fixed order, and a limit.
+    for (const part of [/ GROUP BY /, / HAVING /, / ORDER BY /, / LIMIT /, / OFFSET /, / WHERE /]) {
+        assert.ok(statements.some((sql) => part.test(sql)), `No generated statement has${part.source}.`);
+    }
+});
