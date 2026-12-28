@@ -1,0 +1,192 @@
+// This file is part of Tallykeet
+// src/sql/syntax.js
+// Author(s): Gabriel Mongefranco.
+// Created: 2026-12-27
+// Last Modified: 2026-12-27
+// Summary: Describes the syntax tree that the parser returns for a statement.
+// Notes: See README file for documentation and full license information.
+//
+// Copyright © 2026-2027 The Regents of the University of Michigan
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+// The parser builds one tree for every dialect profile. A node records what the person
+// wrote and where, and it gives no meaning to a name. The binder gives names their meaning.
+
+/**
+ * Where a piece of the statement starts. Lines and columns start at 1, and the offset starts at 0.
+ * @typedef {object} SourcePosition
+ * @property {number} offset
+ * @property {number} line
+ * @property {number} column
+ */
+
+/**
+ * A name as written, such as a table, a column, an alias, or a function.
+ * @typedef {object} Identifier
+ * @property {string} name The name without quotes.
+ * @property {boolean} quoted True when the person put the name in quotes.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A number as written. The binder decides its type from the form.
+ * @typedef {object} NumberLiteral
+ * @property {'number'} kind
+ * @property {string} text The characters as written, such as "12", "1.50", or "2e3".
+ * @property {'integer'|'decimal'|'exponent'} form Digits only, digits with a decimal point, or a number with an exponent.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * @typedef {object} TextLiteral
+ * @property {'text'} kind
+ * @property {string} value The text without its quotes.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * @typedef {object} BooleanLiteral
+ * @property {'boolean'} kind
+ * @property {boolean} value
+ * @property {SourcePosition} position
+ */
+
+/**
+ * @typedef {object} NullLiteral
+ * @property {'null'} kind
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A column, with the names that qualify it, such as e.salary.
+ * @typedef {object} ColumnReference
+ * @property {'column'} kind
+ * @property {Array<Identifier>} path The names in order. The last one is the column.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * An asterisk that stands for every column, alone or after a table name.
+ * @typedef {object} Star
+ * @property {'star'} kind
+ * @property {Array<Identifier>} qualifier The names before the asterisk. Empty for a bare asterisk.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * @typedef {object} UnaryExpression
+ * @property {'unary'} kind
+ * @property {'-'|'+'|'NOT'} operator
+ * @property {Expression} operand
+ * @property {SourcePosition} position
+ */
+
+/**
+ * @typedef {'+'|'-'|'*'|'/'|'||'|'='|'<>'|'<'|'<='|'>'|'>='|'AND'|'OR'} BinaryOperator
+ */
+
+/**
+ * @typedef {object} BinaryExpression
+ * @property {'binary'} kind
+ * @property {BinaryOperator} operator The operator. The parser writes "!=" as "<>".
+ * @property {Expression} left
+ * @property {Expression} right
+ * @property {SourcePosition} position Position of the operator.
+ */
+
+/**
+ * The test IS NULL or IS NOT NULL.
+ * @typedef {object} IsNullExpression
+ * @property {'isNull'} kind
+ * @property {Expression} operand
+ * @property {boolean} negated True for IS NOT NULL.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * The test IN or NOT IN with a list of values.
+ * @typedef {object} InExpression
+ * @property {'in'} kind
+ * @property {Expression} operand
+ * @property {Array<Expression>} list The values in the parentheses. Never empty.
+ * @property {boolean} negated True for NOT IN.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A CASE expression in which every WHEN holds a condition.
+ * @typedef {object} CaseExpression
+ * @property {'case'} kind
+ * @property {Array<{when: Expression, then: Expression}>} branches The WHEN and THEN pairs in order. Never empty.
+ * @property {Expression|null} otherwise The ELSE value, or null when there is no ELSE.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A function call.
+ * @typedef {object} FunctionCall
+ * @property {'call'} kind
+ * @property {Identifier} name
+ * @property {Array<Expression>} args
+ * @property {boolean} star True for a call with an asterisk in place of arguments, such as COUNT(*).
+ * @property {SourcePosition} position
+ */
+
+/**
+ * @typedef {NumberLiteral|TextLiteral|BooleanLiteral|NullLiteral|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|FunctionCall} Expression
+ */
+
+/**
+ * One item of a SELECT list.
+ * @typedef {object} SelectItem
+ * @property {Expression} expression
+ * @property {Identifier|null} alias The name after AS, or null.
+ * @property {string} sourceText The expression as the person wrote it, for the label of an item without an alias.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A table in FROM.
+ * @typedef {object} TableReference
+ * @property {Array<Identifier>} path The table name, with a schema name before it when one was written.
+ * @property {Identifier|null} alias The name the statement gives the table, or null.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * One item of an ORDER BY list.
+ * @typedef {object} OrderItem
+ * @property {Expression} expression
+ * @property {boolean} descending True for DESC.
+ * @property {boolean|null} nullsFirst True for NULLS FIRST, false for NULLS LAST, and null when the statement says neither.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A SELECT statement.
+ * @typedef {object} SelectStatement
+ * @property {'select'} kind
+ * @property {Array<SelectItem>} items The SELECT list. Never empty.
+ * @property {TableReference|null} from The table, or null for a SELECT without FROM.
+ * @property {Expression|null} where
+ * @property {Array<Expression>} groupBy Empty when there is no GROUP BY.
+ * @property {Expression|null} having
+ * @property {Array<OrderItem>} orderBy Empty when there is no ORDER BY.
+ * @property {NumberLiteral|null} limit The number after LIMIT, or null.
+ * @property {NumberLiteral|null} offset The number after OFFSET, or null.
+ * @property {SourcePosition} position
+ */
+
+export {};
