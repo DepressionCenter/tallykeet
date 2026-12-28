@@ -41,8 +41,9 @@ import { allocateValues, createValidity, isValid, makeVector, numbersOf, setVali
 // Groups that a new state has room for.
 const INITIAL_GROUPS = 16;
 
-// What one slot of an array of text values costs. The text itself belongs to the data that the statement reads.
+// What one slot of an array of text values costs, and what one character of a text costs.
 const TEXT_SLOT_BYTES = 8;
+const TEXT_CHARACTER_BYTES = 2;
 
 /* ### State arrays ### */
 
@@ -367,33 +368,39 @@ function extremeOfNumbers(type, wantsLargest) {
 }
 
 /**
- * MIN and MAX of TEXT values, compared by code unit.
+ * MIN and MAX of TEXT values, compared by code unit. The state keeps one text for each
+ * group. That text counts in full toward the memory of the state, because an expression
+ * can have created it.
  * @param {boolean} wantsLargest True for MAX.
- * @returns {GroupedAggregate<{best: Array<string>, seen: Uint8Array}>}
+ * @returns {GroupedAggregate<{best: Array<string>, seen: Uint8Array, keptCharacters: number}>}
  */
 function extremeOfTexts(wantsLargest) {
     return {
-        init: () => ({ best: [], seen: new Uint8Array(INITIAL_GROUPS) }),
+        init: () => ({ best: [], seen: new Uint8Array(INITIAL_GROUPS), keptCharacters: 0 }),
         step(state, groupCount, groups, length, args) {
             state.seen = grown(state.seen, groupCount);
             const { best, seen } = state;
             const values = textsOf(args[0]);
             const validity = args[0].validity;
+            let keptCharacters = state.keptCharacters;
             for (let row = 0; row < length; row += 1) {
                 if (validity === null || isValid(validity, row)) {
                     const group = groups[row];
                     if (seen[group] === 0 || replacesBest(values[row], best[group], wantsLargest)) {
+                        keptCharacters += values[row].length - (seen[group] === 0 ? 0 : best[group].length);
                         best[group] = values[row];
                         seen[group] = 1;
                     }
                 }
             }
+            state.keptCharacters = keptCharacters;
         },
         merge(target, targetGroupCount, other, groupMap, count) {
             target.seen = grown(target.seen, targetGroupCount);
             for (let group = 0; group < count; group += 1) {
                 const into = groupMap[group];
                 if (other.seen[group] === 1 && (target.seen[into] === 0 || replacesBest(other.best[group], target.best[into], wantsLargest))) {
+                    target.keptCharacters += other.best[group].length - (target.seen[into] === 0 ? 0 : target.best[into].length);
                     target.best[into] = other.best[group];
                     target.seen[into] = 1;
                 }
@@ -406,7 +413,7 @@ function extremeOfTexts(wantsLargest) {
             }
             return makeVector(TEXT, values, validityOfSeen(state.seen, groupCount), groupCount);
         },
-        bytes: (state) => state.best.length * TEXT_SLOT_BYTES + state.seen.byteLength
+        bytes: (state) => state.best.length * TEXT_SLOT_BYTES + state.seen.byteLength + state.keptCharacters * TEXT_CHARACTER_BYTES
     };
 }
 

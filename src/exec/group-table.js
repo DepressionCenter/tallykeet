@@ -33,6 +33,8 @@ const INITIAL_GROUPS = 64;
 const SLOTS_PER_GROUP = 2;
 // Rough cost of one distinct text of a text key: its slot in the list and its entry in the lookup.
 const TEXT_LOOKUP_BYTES = 48;
+// What one character of a text costs.
+const BYTES_FOR_EACH_CHARACTER = 2;
 // The code that stands for NULL when a row is hashed. Any fixed number works.
 const NULL_HASH = 0x5BD1E995;
 
@@ -70,6 +72,8 @@ export class GroupTable {
     #codeNulls = [];
     #rowHashes = new Int32Array(0);
     #groups = new Int32Array(0);
+    // The length of all distinct texts that the text keys hold, added up.
+    #keptCharacters = 0;
 
     /**
      * @param {ReadonlyArray<SqlType>} keyTypes The type of each key, in order. At least one.
@@ -91,9 +95,10 @@ export class GroupTable {
     }
 
     /**
-     * An estimate of the memory the table holds. The text of a text key belongs to the data
-     * that the statement reads, so only the list and the lookup of the distinct texts count.
-     * The work arrays count too, because the table keeps them from one batch to the next.
+     * An estimate of the memory the table holds. Every distinct text of a text key counts in
+     * full, because the table keeps the text for as long as it lives and cannot tell whether
+     * an expression created it or the rows of the host hold it too.
+     * The work arrays count as well, because the table keeps them from one batch to the next.
      * @returns {number} Bytes.
      */
     get bytes() {
@@ -104,7 +109,7 @@ export class GroupTable {
         const groupBytes = this.#slots.byteLength + this.#groupHashes.byteLength + this.#keyTypes.length * this.#capacity * 9;
         // Two 32-bit numbers for each row of a batch, and a number and a flag for each key of each row.
         const workBytes = this.#rowHashes.byteLength + this.#groups.byteLength + this.#keyTypes.length * this.#rowHashes.length * 9;
-        return groupBytes + workBytes + distinctTexts * TEXT_LOOKUP_BYTES;
+        return groupBytes + workBytes + distinctTexts * TEXT_LOOKUP_BYTES + this.#keptCharacters * BYTES_FOR_EACH_CHARACTER;
     }
 
     /**
@@ -141,6 +146,7 @@ export class GroupTable {
                         position = texts.length;
                         texts.push(values[row]);
                         positions.set(values[row], position);
+                        this.#keptCharacters += values[row].length;
                     }
                     nulls[row] = 0;
                     codes[row] = position;

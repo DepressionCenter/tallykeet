@@ -130,6 +130,15 @@ test('the group table gives equal keys one group across batches, and NULL, NaN, 
     const [numbers, texts] = table.keyVectors();
     assert.deepEqual(valuesOf(numbers), [1.5, NaN, 0, null, 1.5, 1.5]);
     assert.deepEqual(valuesOf(texts), ['a', 'a', null, null, 'b', 'c']);
+
+    // A new text of 1,000 characters adds two bytes for each character. A text that the table holds already adds nothing.
+    const before = table.bytes;
+    table.assign([vectorOf(DOUBLE, [7]), vectorOf(TEXT, ['k'.repeat(1000)])], 1);
+    const withText = table.bytes;
+    assert.ok(withText - before >= 2000, `the table grew by ${withText - before} bytes`);
+    table.assign([vectorOf(DOUBLE, [7]), vectorOf(TEXT, ['k'.repeat(1000)])], 1);
+    assert.equal(table.bytes, withText);
+    assert.equal(table.count, 7);
 });
 
 test('the group table grows past its first size and keeps every group', () => {
@@ -195,6 +204,26 @@ test('merging two states of an aggregate gives the same result as one pass over 
         }
         assert.ok(small > 0 && aggregate.bytes(manyGroups) >= small + 500, `${name}(${input ?? '*'}) reports ${aggregate.bytes(manyGroups)} bytes for 500 groups`);
     }
+});
+
+test('MIN and MAX of text count the text that they keep, and no longer the text that they replaced', () => {
+    const registry = createFunctionRegistry(BUILT_IN_FUNCTIONS);
+    const longest = /** @type {import('../../src/core/functions.js').GroupedAggregate<any>} */ (registry.resolve('MAX', [TEXT]).implementation);
+    const state = longest.init();
+    const empty = longest.bytes(state);
+    const oneGroup = Int32Array.of(0, 0);
+    // The second text is larger, so the state keeps its 10 characters and drops the 1,000 of the first.
+    longest.step(state, 1, oneGroup, 2, [vectorOf(TEXT, ['a'.repeat(1000), 'b'.repeat(10)])]);
+    assert.equal(longest.bytes(state) - empty, 8 + 2 * 10);
+    longest.step(state, 1, oneGroup, 2, [vectorOf(TEXT, ['c'.repeat(500), null])]);
+    assert.equal(longest.bytes(state) - empty, 8 + 2 * 500);
+
+    // A merge takes over the larger text of the other state, and its count with it.
+    const other = longest.init();
+    longest.step(other, 1, oneGroup, 1, [vectorOf(TEXT, ['d'.repeat(300)])]);
+    longest.merge(state, 1, other, Int32Array.of(0), 1);
+    assert.equal(longest.bytes(state) - empty, 8 + 2 * 300);
+    assert.deepEqual(valuesOf(longest.final(state, 1)), ['d'.repeat(300)]);
 });
 
 test('the registry chooses the form of a function that fits the argument types most closely', () => {

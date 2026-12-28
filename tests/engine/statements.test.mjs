@@ -542,6 +542,19 @@ test('the typed columns that a statement reads count toward its memory limit, al
     assert.equal(valueOf(small, 'SELECT COUNT(*) AS n FROM t'), 10000);
 });
 
+test('text that grouping keeps counts toward the memory limit, also when an expression created it', () => {
+    // Grain: 10,000 rows, each with a text of 1,000 characters of its own. A batch of their upper-case copies takes about 4 million bytes.
+    const database = new Database({ limits: { memoryBytes: 6000000 } });
+    database.register('t', Array.from({ length: 10000 }, (_, index) => ({ id: index, x: String(index).padStart(1000, 'a') })));
+    assert.equal(valueOf(database, 'SELECT COUNT(*) AS n FROM t WHERE UPPER(x) <> x'), 10000);
+    // The group table keeps one upper-case text for each of the 10,000 groups, which is about 20 million bytes.
+    statementError(database, 'SELECT COUNT(*) AS n FROM t GROUP BY UPPER(x) HAVING FALSE', ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 6000000 bytes/);
+    // MAX keeps one text for each group in the same way.
+    statementError(database, 'SELECT MAX(UPPER(x)) AS top FROM t GROUP BY id HAVING FALSE', ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 6000000 bytes/);
+    // Without groups MAX keeps one text. The largest one is the text of row 9, because the letter A sorts after every digit.
+    assert.equal(valueOf(database, 'SELECT MAX(UPPER(x)) AS top FROM t'), `${'A'.repeat(999)}9`);
+});
+
 test('what expressions compute for a batch counts toward the memory limit until the step ends', async () => {
     // One batch of 2,048 texts of 10,000 characters. Their upper-case copies take about 40 million bytes.
     const wide = new Database({ limits: { memoryBytes: 30000 } });
