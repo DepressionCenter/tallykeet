@@ -58,7 +58,7 @@ async function failure(work, definition, pattern) {
 /**
  * Creates an add-in with one importer for tests.
  * @param {string} format The name of the importer.
- * @param {(input: any, options: Record<string, unknown>) => any} open
+ * @param {(input: any, options: Record<string, unknown>, context: import('../../src/core/addins.js').ImportContext) => any} open
  * @param {Partial<import('../../src/core/addins.js').Addin>} [changes] Parts of the add-in to replace.
  * @returns {import('../../src/core/addins.js').Addin}
  */
@@ -264,6 +264,20 @@ test('an import keeps to the memory limit and the time limit, and it can be canc
         yield new TextEncoder().encode(line);
     })();
     await failure(() => slow.import('t', late, { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /The import ran longer than the time limit of 1 milliseconds/);
+
+    // The rows that the importer parses count too, so many small lines cannot pass the limit unseen.
+    await failure(() => new Database({ limits: { memoryBytes: 2000000 } }).import('t', '{}\n'.repeat(250000), { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /more memory/);
+    // An import can be cancelled while the importer parses. This signal reports a stop from its fourth reading on.
+    let readings = 0;
+    const duringParse = { get aborted() { readings += 1; return readings > 3; }, addEventListener() {}, removeEventListener() {} };
+    await failure(() => new Database().import('t', '{"a": 1}\n'.repeat(20000), { format: 'jsonl', signal: duringParse }), ERROR_CODES.CANCELLED);
+    assert.ok(readings < 12, String(readings));
+    // An importer of a host can count memory through the same context, and a count that is no number of bytes is refused.
+    const counting = new Database({ limits: { memoryBytes: 1000 } });
+    counting.use(addinWith('greedy', (input, options, context) => { context.reserve(5000); return sourceOf([], []); }));
+    counting.use(addinWith('odd', (input, options, context) => { context.reserve(-1); return sourceOf([], []); }));
+    await failure(() => counting.import('t', '', { format: 'greedy' }), ERROR_CODES.RESOURCE_LIMIT, /more memory than the limit of 1000 bytes/);
+    await failure(() => counting.import('t', '', { format: 'odd' }), ERROR_CODES.SOURCE_FAILED, /counted an amount of memory that is not a number of bytes/);
 
     // The stream is code of the host. Its error is not shown, whatever its class, and the stream is told when nobody reads on.
     for (const thrown of [new Error(SECRET), new TallykeetError(ERROR_CODES.RESOURCE_LIMIT, SECRET)]) {

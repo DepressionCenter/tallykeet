@@ -118,7 +118,18 @@ export async function runImporter(installed, input, options, context) {
 
     check();
     const counted = countInput(input, hold, check, own);
-    const source = await guarded('opened its input', () => installed.importer.open(/** @type {any} */ (counted), options));
+    // An importer can count what it holds in between and can ask whether to go on. A count that is not a number of bytes is refused.
+    /** @type {import('../core/addins.js').ImportContext} */
+    const importContext = Object.freeze({
+        reserve(bytes) {
+            if (typeof bytes !== 'number' || !(bytes >= 0) || bytes === Infinity) {
+                throw failed('counted an amount of memory that is not a number of bytes.', undefined);
+            }
+            hold(bytes);
+        },
+        check
+    });
+    const source = await guarded('opened its input', () => installed.importer.open(/** @type {any} */ (counted), options, importContext));
     if (source === null || typeof source !== 'object' || typeof source.describe !== 'function' || typeof source.scan !== 'function') {
         throw failed('returned no source. Its open function must return an object with the functions describe and scan.', undefined);
     }

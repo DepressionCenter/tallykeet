@@ -46,13 +46,20 @@ function badInput(message, suggestion) {
     return new TallykeetError(ERROR_CODES.SOURCE_FAILED, message, { suggestion });
 }
 
+// Rough cost of one parsed row in memory beyond the characters of its line, in bytes.
+const ROW_OVERHEAD_BYTES = 64;
+
+// The importer counts memory and asks whether to go on once for this many lines.
+const LINES_PER_CHECK = 1024;
+
 /**
  * Reads the whole input as text. Bytes are read as UTF-8, and a byte-order mark at the start is dropped.
  * @param {string|Uint8Array|AsyncIterable<Uint8Array>} input
+ * @param {import('../core/addins.js').ImportContext} context Counts the decoded text. The engine has counted text that the host gave already.
  * @returns {Promise<string>}
  * @throws {TallykeetError} With the code SOURCE_FAILED for bytes that are not valid UTF-8.
  */
-async function readText(input) {
+async function readText(input, context) {
     if (typeof input === 'string') {
         return input.charCodeAt(0) === 0xFEFF ? input.slice(1) : input;
     }
@@ -62,10 +69,13 @@ async function readText(input) {
     const decoder = new platform.TextDecoder('utf-8', { fatal: true });
     try {
         if (input instanceof Uint8Array) {
+            // Text takes at most two bytes for each byte of UTF-8.
+            context.reserve(2 * input.byteLength);
             return decoder.decode(input);
         }
         const parts = [];
         for await (const piece of input) {
+            context.reserve(2 * piece.byteLength);
             // A character can be cut in two by the end of a piece, so the decoder keeps the rest for the next piece.
             parts.push(decoder.decode(piece, { stream: true }));
         }
@@ -116,15 +126,23 @@ function hasInexactWholeNumber(line) {
 /**
  * Turns the text of the input into one object for each line that is not empty.
  * @param {string} text
+ * @param {import('../core/addins.js').ImportContext} context Counts the parsed rows and stops an import that was cancelled.
  * @returns {Array<Record<string, unknown>>}
  * @throws {TallykeetError} With the code SOURCE_FAILED for a line that is not one JSON object.
  */
-function parseLines(text) {
+function parseLines(text, context) {
     /** @type {Array<Record<string, unknown>>} */
     const rows = [];
     let lineNumber = 0;
     let start = 0;
+    // The memory of the rows that are parsed and not counted yet.
+    let uncounted = 0;
     while (start <= text.length) {
+        if (lineNumber % LINES_PER_CHECK === LINES_PER_CHECK - 1) {
+            context.reserve(uncounted);
+            uncounted = 0;
+            context.check();
+        }
         const newline = text.indexOf('\n', start);
         const end = newline === -1 ? text.length : newline;
         const line = text.slice(start, end);
@@ -150,7 +168,10 @@ function parseLines(text) {
             });
         }
         rows.push(value);
+        // A parsed row holds its keys and values again, apart from the text of the line.
+        uncounted += ROW_OVERHEAD_BYTES + 2 * line.length;
     }
+    context.reserve(uncounted);
     return rows;
 }
 
@@ -158,7 +179,7 @@ function parseLines(text) {
 const jsonLinesImporter = {
     name: 'jsonl',
     extensions: ['.jsonl', '.ndjson'],
-    open(input, options) {
+    open(input, options, context) {
         const optionNames = Object.keys(options);
         if (optionNames.length > 0) {
             throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `The importer "jsonl" has no option named "${optionNames[0]}". It takes no options.`);
@@ -170,7 +191,7 @@ const jsonLinesImporter = {
             if (loading === null) {
                 // The types of the columns follow the rules for a registered array of objects: a text
                 // that looks like a number stays text, and a column that mixes kinds of value is an error.
-                loading = readText(input).then((text) => createObjectRowsSource(INPUT_LABEL, parseLines(text)));
+                loading = readText(input, context).then((text) => createObjectRowsSource(INPUT_LABEL, parseLines(text, context)));
             }
             return loading;
         };

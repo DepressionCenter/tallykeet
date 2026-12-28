@@ -79,7 +79,7 @@ The plan of a statement is a chain, read from the source upward: scan, filter fo
 
 An add-in is code that a host passes to the `Database`. `src/addins/registry.js` checks its interface version and the capabilities that it needs before it calls the add-in, and it keeps what the add-in supplies only when the whole installation succeeds. The importers that ship with the engine are add-ins too, so the engine's own code depends on the interface that a host uses.
 
-An import does not go through a plan. `src/addins/import.js` runs the importer, checks the schema and every batch, copies each column, and counts the input and the copies toward the memory limit. The `Database` then stores the batches behind the source in `src/sources/column-batches.js`, and a statement scans them like any other table.
+An import does not go through a plan. `src/addins/import.js` runs the importer, checks the schema and every batch, copies each column, and counts the input and the copies toward the memory limit. An importer counts what it holds in between through the context that it gets. The `Database` then stores the batches behind the source in `src/sources/column-batches.js`, and a statement scans them like any other table.
 
 **Planned:** section 14 of the specification also designs exporters, connectors, function packs, and table functions such as `read_csv`. None of them is built.
 
