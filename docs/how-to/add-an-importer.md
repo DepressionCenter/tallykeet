@@ -75,9 +75,10 @@ The third argument of `open` lets an importer keep to the limits of the `Databas
 | Function | Use |
 |---|---|
 | `context.reserve(bytes)` | Counts memory that the importer holds while it works, such as decoded text or parsed rows. It throws when the import would pass the memory limit. |
-| `context.check()` | Throws when the import was cancelled or ran past the time limit. Call it at intervals in a long loop. |
+| `context.check()` | Throws when the import was cancelled or ran past the time limit. |
+| `await context.pause()` | Lets other work of the page run when the importer has worked for a while, and then checks as `check` does. A request to cancel can arrive only during such a pause, so call it at intervals in a long loop. |
 
-Let both errors pass. The engine counts the input and the stored columns itself, so count only what your importer holds in between.
+Let these errors pass. The engine counts the input and the stored columns itself, so count only what your importer holds in between.
 
 ### Checks that the engine makes
 

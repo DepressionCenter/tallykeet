@@ -42,6 +42,11 @@ import { allocateValues, BATCH_ROWS, createValidity, isValid, makeVector, sliceV
  * @property {number} rowCount The number of rows.
  */
 
+const platform = /** @type {import('../core/platform.js').PlatformGlobals} */ (/** @type {unknown} */ (globalThis));
+
+// How long an import works before it lets other work of the page run, in milliseconds.
+const PAUSE_INTERVAL_MS = 16;
+
 // The most columns that an imported table may have.
 const MAX_COLUMNS = 10000;
 
@@ -116,54 +121,69 @@ export async function runImporter(installed, input, options, context) {
         }
     };
 
-    check();
-    const counted = countInput(input, hold, check, own);
-    // An importer can count what it holds in between and can ask whether to go on. A count that is not a number of bytes is refused.
-    /** @type {import('../core/addins.js').ImportContext} */
-    const importContext = Object.freeze({
-        reserve(bytes) {
-            if (typeof bytes !== 'number' || !(bytes >= 0) || bytes === Infinity) {
-                throw failed('counted an amount of memory that is not a number of bytes.', undefined);
-            }
-            hold(bytes);
-        },
-        check
-    });
-    const source = await guarded('opened its input', () => installed.importer.open(/** @type {any} */ (counted), options, importContext));
-    if (source === null || typeof source !== 'object' || typeof source.describe !== 'function' || typeof source.scan !== 'function') {
-        throw failed('returned no source. Its open function must return an object with the functions describe and scan.', undefined);
-    }
-    try {
-        const description = await guarded('described its columns', () => source.describe());
-        const schema = checkSchema(description, failed);
-        check();
-        const scan = await guarded('started to read', () => source.scan({ columns: schema.map((column) => column.name), signal: context.signal }));
-        if (scan === null || typeof scan !== 'object' || scan.batches === null || typeof scan.batches !== 'object') {
-            throw failed('returned no batches from its scan function.', undefined);
+    // The importer works for a while and then lets other work of the page run, as the driver of a statement does.
+    let lastPause = context.elapsedMs();
+    const pause = async () => {
+        const setTimer = platform.setTimeout;
+        if (setTimer !== undefined && context.elapsedMs() - lastPause >= PAUSE_INTERVAL_MS) {
+            await new Promise((resolve) => { setTimer(() => resolve(undefined), 0); });
+            lastPause = context.elapsedMs();
         }
-        /** @type {Array<Batch>} */
-        const batches = [];
-        let rowCount = 0;
-        await guarded('read its input', async () => {
-            for await (const batch of scan.batches) {
-                check();
-                const copy = copyBatch(batch, schema, failed, hold);
-                hold(BATCH_OVERHEAD_BYTES * Math.ceil(copy.length / BATCH_ROWS));
-                for (let start = 0; start < copy.length; start += BATCH_ROWS) {
-                    const end = Math.min(start + BATCH_ROWS, copy.length);
-                    batches.push(copy.length <= BATCH_ROWS ? copy : { length: end - start, columns: copy.columns.map((column) => sliceVector(column, start, end)) });
+        check();
+    };
+
+    const work = async () => {
+        check();
+        const counted = countInput(input, hold, check, own);
+        // An importer can count what it holds in between and can ask whether to go on. A count that is not a number of bytes is refused.
+        /** @type {import('../core/addins.js').ImportContext} */
+        const importContext = Object.freeze({
+            reserve(bytes) {
+                if (typeof bytes !== 'number' || !(bytes >= 0) || bytes === Infinity) {
+                    throw failed('counted an amount of memory that is not a number of bytes.', undefined);
                 }
-                rowCount += copy.length;
-            }
+                hold(bytes);
+            },
+            check,
+            pause
         });
-        check();
-        return { schema, batches, rowCount };
-    } finally {
-        if (typeof source.close === 'function') {
-            // A failure to close must not hide the outcome of the import.
-            await Promise.resolve().then(() => /** @type {() => Promise<void>} */ (source.close)()).catch(() => undefined);
+        const source = await guarded('opened its input', () => installed.importer.open(/** @type {any} */ (counted), options, importContext));
+        if (source === null || typeof source !== 'object' || typeof source.describe !== 'function' || typeof source.scan !== 'function') {
+            throw failed('returned no source. Its open function must return an object with the functions describe and scan.', undefined);
         }
-    }
+        try {
+            const description = await guarded('described its columns', () => source.describe());
+            const schema = checkSchema(description, failed);
+            check();
+            const scan = await guarded('started to read', () => source.scan({ columns: schema.map((column) => column.name), signal: context.signal }));
+            if (scan === null || typeof scan !== 'object' || scan.batches === null || typeof scan.batches !== 'object') {
+                throw failed('returned no batches from its scan function.', undefined);
+            }
+            /** @type {Array<Batch>} */
+            const batches = [];
+            let rowCount = 0;
+            await guarded('read its input', async () => {
+                for await (const batch of scan.batches) {
+                    await pause();
+                    const copy = copyBatch(batch, schema, failed, hold);
+                    hold(BATCH_OVERHEAD_BYTES * Math.ceil(copy.length / BATCH_ROWS));
+                    for (let start = 0; start < copy.length; start += BATCH_ROWS) {
+                        const end = Math.min(start + BATCH_ROWS, copy.length);
+                        batches.push(copy.length <= BATCH_ROWS ? copy : { length: end - start, columns: copy.columns.map((column) => sliceVector(column, start, end)) });
+                    }
+                    rowCount += copy.length;
+                }
+            });
+            check();
+            return { schema, batches, rowCount };
+        } finally {
+            // A failure to close must not hide the outcome of the import.
+            await Promise.resolve().then(() => (typeof source.close === 'function' ? source.close() : undefined)).catch(() => undefined);
+        }
+    };
+    // Every reading of an object of the importer happens inside this boundary. A property of such an object can
+    // be a getter that throws, so a check outside a guarded step can fail with a foreign error as well.
+    return guarded('worked', work);
 }
 
 /**

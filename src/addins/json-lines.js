@@ -127,10 +127,10 @@ function hasInexactWholeNumber(line) {
  * Turns the text of the input into one object for each line that is not empty.
  * @param {string} text
  * @param {import('../core/addins.js').ImportContext} context Counts the parsed rows and stops an import that was cancelled.
- * @returns {Array<Record<string, unknown>>}
+ * @returns {Promise<Array<Record<string, unknown>>>}
  * @throws {TallykeetError} With the code SOURCE_FAILED for a line that is not one JSON object.
  */
-function parseLines(text, context) {
+async function parseLines(text, context) {
     /** @type {Array<Record<string, unknown>>} */
     const rows = [];
     let lineNumber = 0;
@@ -141,7 +141,8 @@ function parseLines(text, context) {
         if (lineNumber % LINES_PER_CHECK === LINES_PER_CHECK - 1) {
             context.reserve(uncounted);
             uncounted = 0;
-            context.check();
+            // A request to cancel can arrive only while the importer pauses.
+            await context.pause();
         }
         const newline = text.indexOf('\n', start);
         const end = newline === -1 ? text.length : newline;
@@ -191,7 +192,7 @@ const jsonLinesImporter = {
             if (loading === null) {
                 // The types of the columns follow the rules for a registered array of objects: a text
                 // that looks like a number stays text, and a column that mixes kinds of value is an error.
-                loading = readText(input, context).then((text) => createObjectRowsSource(INPUT_LABEL, parseLines(text, context)));
+                loading = readText(input, context).then((text) => parseLines(text, context)).then((rows) => createObjectRowsSource(INPUT_LABEL, rows));
             }
             return loading;
         };

@@ -54,8 +54,10 @@ export const CAPABILITIES = Object.freeze({
  * @property {(bytes: number) => void} reserve Counts memory that the importer holds while it works, such as decoded
  *     text or parsed rows. It throws an error with the code RESOURCE_LIMIT when the import would pass its memory limit,
  *     and the importer lets that error pass. The engine counts the input and the stored columns itself.
- * @property {() => void} check Throws when the import was cancelled or ran past its time limit. An importer that
- *     works for a long time without a pause calls it at intervals and lets the error pass.
+ * @property {() => void} check Throws when the import was cancelled or ran past its time limit.
+ * @property {() => Promise<void>} pause Lets other work of the page run when the importer has worked for a while, and then
+ *     checks as check does. A request to cancel can arrive only during such a pause, so an importer that works through
+ *     a large input awaits it at intervals and lets the error pass.
  */
 
 /**

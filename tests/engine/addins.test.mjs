@@ -272,6 +272,12 @@ test('an import keeps to the memory limit and the time limit, and it can be canc
     const duringParse = { get aborted() { readings += 1; return readings > 3; }, addEventListener() {}, removeEventListener() {} };
     await failure(() => new Database().import('t', '{"a": 1}\n'.repeat(20000), { format: 'jsonl', signal: duringParse }), ERROR_CODES.CANCELLED);
     assert.ok(readings < 12, String(readings));
+    // A request to cancel that arrives while the importer works stops the import, because the importer pauses at intervals.
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 0);
+    const cancelled = new Database();
+    await failure(() => cancelled.import('t', '{"a": 1, "b": "text"}\n'.repeat(250000), { format: 'jsonl', signal: controller.signal }), ERROR_CODES.CANCELLED);
+    await failure(() => cancelled.querySync('SELECT 1 AS one FROM t'), ERROR_CODES.UNKNOWN_RELATION);
     // An importer of a host can count memory through the same context, and a count that is no number of bytes is refused.
     const counting = new Database({ limits: { memoryBytes: 1000 } });
     counting.use(addinWith('greedy', (input, options, context) => { context.reserve(5000); return sourceOf([], []); }));
@@ -318,6 +324,10 @@ test('an importer that returns something other than its schema says is an error 
         ['date', () => sourceOf([{ name: 'd', type: { name: 'DATE' }, nullable: true }], []), /stated a type for the column "d" that the engine cannot store yet/],
         ['noschema', () => ({ describe: async () => SECRET, scan: async () => ({}) }), /stated no list of columns/],
         ['nosource', () => SECRET, /returned no source/],
+        // A property of an importer's object can be a getter that throws.
+        ['getter', () => ({ describe: async () => ({ get schema() { throw new Error(SECRET); } }), scan: async () => ({}) }), /failed while it worked/],
+        ['getter2', () => ({ get describe() { throw new TallykeetError(ERROR_CODES.SOURCE_FAILED, SECRET); }, scan: async () => ({}) }), /failed while it worked/],
+        ['getter3', () => ({ describe: async () => ({ schema }), scan: async () => ({ batches: (async function* give() { yield { length: 1, columns: [{ type: INTEGER, length: 1, get values() { throw new Error(SECRET); }, validity: null }] }; })() }), get close() { throw new Error(SECRET); } }), /failed while it read its input/],
         ['noscan', () => ({ describe: async () => ({ schema }), scan: async () => SECRET }), /returned no batches from its scan function/],
         ['throws', () => { throw new Error(SECRET); }, /The importer "throws" of the add-in "test-throws" failed while it opened its input/],
         ['later', () => ({ describe: async () => ({ schema }), scan: async () => ({ batches: (async function* give() { yield { length: 1, columns: [integers([1])] }; throw new TallykeetError(ERROR_CODES.SOURCE_FAILED, SECRET); })() }) }), /failed while it read its input/]
