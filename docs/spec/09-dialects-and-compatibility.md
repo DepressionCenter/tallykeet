@@ -118,6 +118,8 @@ The native profile accepts the common names from each dialect, each bound to one
 | Purpose | Names accepted in the native profile | Notes |
 |---|---|---|
 | Replace NULL | `COALESCE(a, b, ...)`, `ISNULL(a, b)`, `NVL(a, b)`, `IFNULL(a, b)` | `COALESCE` is the standard name and takes any number of arguments. The result type is the common type of the arguments. `ISNULL` with one argument is a test, as in MySQL. |
+| Test for an empty or blank value | `ISEMPTY(a)`, `ISBLANK(a)` | Native names. Each returns TRUE or FALSE and never NULL. Section 9.9 has the rules. |
+| Replace an empty or blank value | `IFEMPTY(a, b)`, `IFBLANK(a, b)`, `COALESCE_EMPTY(a, b, ...)`, `COALESCE_BLANK(a, b, ...)` | Native names. Section 9.9 has the rules. |
 | Conditional value | `CASE`, `IIF(c, a, b)`, `NVL2(x, a, b)`, `DECODE(...)`, `NULLIF(a, b)` | `DECODE` treats two NULLs as a match, as Oracle does. |
 | Boundaries between dates | `DATEDIFF(part, start, end)` | Counts the boundaries of `part` crossed. The part is a keyword or a string. |
 | Elapsed time | `TIME_BETWEEN(part, start, end)`, `end - start` | Elapsed time in the unit, as a number with a fraction. Subtraction gives an interval. |
@@ -202,6 +204,65 @@ Every profile has a catalog with one entry per feature: profile, version, featur
 
 Where no reference instance is available, the behavior is marked unverified and the gap is published. The licenses and practical limits of the SQL Server and Oracle containers need to be confirmed in Phase 0.
 
+### 9.9 Functions for empty and blank values
+
+A file from a spreadsheet can hold an empty text, or a text of spaces, in a place where a value is missing. The rules for NULL do not treat such a text as missing, and [decision 0002](../decisions/0002-null-and-comparison-rules.md) keeps it that way. Six native functions give a person the wider meaning by name, so that no rule for NULL has to change.
+
+**Proposed:** the maintainer named the six functions on 2026-12-28. The rules in this section are a proposal. The points that still need an answer are at the end of the section.
+
+The functions come in three levels. Each level includes the one before it.
+
+| Level | Values that count as missing | Test | Replace one value | First value that is not missing |
+|---|---|---|---|---|
+| NULL | NULL | `x IS NULL`, `ISNULL(x)` | `IFNULL(x, r)`, `ISNULL(x, r)`, `NVL(x, r)` | `COALESCE(a, b, ...)` |
+| Empty | NULL, a text of length zero, and a list with no items | `ISEMPTY(x)` | `IFEMPTY(x, r)` | `COALESCE_EMPTY(a, b, ...)` |
+| Blank | Every empty value, and a text in which every character is a blank character | `ISBLANK(x)` | `IFBLANK(x, r)` | `COALESCE_BLANK(a, b, ...)` |
+
+The six functions follow these rules:
+
+- `ISEMPTY` and `ISBLANK` return TRUE or FALSE and never NULL. `ISEMPTY(NULL)` is TRUE.
+- A number, a BOOLEAN, a date, or a time is empty only when it is NULL. Zero and FALSE are values, and they are never empty.
+- `IFEMPTY(x, r)` returns `r` when `x` is empty, and `x` otherwise. `IFBLANK(x, r)` returns `r` when `x` is blank, and `x` otherwise.
+- Neither function changes an `x` that it returns. `IFBLANK` keeps the spaces around a value.
+- `COALESCE_EMPTY` returns its first argument that is not empty. When every argument is empty, it returns the last argument. `COALESCE_EMPTY(x, r)` and `IFEMPTY(x, r)` therefore give the same answer. `COALESCE_BLANK` works the same way for blank values.
+- A later argument is computed only for a row in which every earlier argument is empty or blank. `COALESCE` does the same for NULL.
+- The result type is the common type of the arguments, as for `COALESCE`.
+- A LIST with no items is empty, and so is a JavaScript array with no items in a column of the type ANY. Section 7.2 plans both types, so this part waits for them.
+
+A blank character is one of the characters in the next table. The list is fixed in the engine, so the answer does not depend on the browser or on its version of Unicode. The test reads every character of a value. A text with one visible character is never blank.
+
+| Characters | Code points |
+|---|---|
+| The control characters, which include the tab, the line feed, and the carriage return, and the space | U+0000 to U+0020 |
+| Delete, and the second block of control characters | U+007F to U+009F |
+| No-break space | U+00A0 |
+| Soft hyphen | U+00AD |
+| The other space characters | U+1680, U+2000 to U+200A, U+202F, U+205F, U+3000 |
+| Zero-width space, zero-width non-joiner, zero-width joiner, and word joiner | U+200B, U+200C, U+200D, U+2060 |
+| Left-to-right mark and right-to-left mark | U+200E, U+200F |
+| Line separator and paragraph separator | U+2028, U+2029 |
+| Byte-order mark | U+FEFF |
+
+Three of the names are close to a name in another product. The table gives the difference, as the documentation of each product described it on 2026-12-28. A search on that day found no function in SQL Server, Oracle, or PostgreSQL that has one of the six names and this meaning.
+
+| Product | Name there | Difference |
+|---|---|---|
+| PostgreSQL | `isempty(range)` | It tests a range or a multirange, and no other type. This specification has no range type. |
+| Oracle | `x IS EMPTY` | It is a condition of two words, and it tests a nested table. It gives NULL for a NULL nested table. |
+| DAX | `ISBLANK(x)` | It is TRUE only for the BLANK value of DAX, and FALSE for an empty text. The native `ISBLANK` is TRUE for NULL, for an empty text, and for a text of blank characters. |
+
+The six functions belong to the extension set for friendly syntax in section 9.1. A vendor profile does not have them unless the host turns that set on. Under the Oracle profile an empty text is NULL already, so `ISEMPTY(x)` and `x IS NULL` agree for text there.
+
+These points still need an answer from the maintainer. Each one states what this section assumes.
+
+| Point | Assumed here |
+|---|---|
+| Is a value that is not a number (NaN) empty? | No. It is a value, as in [decision 0007](../decisions/0007-values-labels-and-unbuilt-sql.md). |
+| Is the list of blank characters right? The soft hyphen, the two joiners, and the two direction marks are the doubtful ones. | Yes. A text is blank only when every character is on the list, so a long list cannot hide a visible value. |
+| What does `COALESCE_EMPTY` return when every argument is empty? | The last argument. The other choice is NULL. |
+| Should `IFBLANK` remove the blank characters around a value that it returns? | No. A separate text function does that. |
+| Is an object with no keys empty, in a column of the type ANY? | Yes, as an array with no items is. |
+
 ### Conclusion
 
 This page described how the engine handles the differences between SQL Server, Oracle, and PostgreSQL. The next page is [section 10, User-defined functions](10-user-defined-functions.md).
@@ -213,5 +274,10 @@ This page described how the engine handles the differences between SQL Server, O
 - [Documentation index](../README.md)
 - [Section 8, SQL language scope](08-sql-language-scope.md)
 - [Section 10, User-defined functions](10-user-defined-functions.md)
+- [Decision 0002: Rules for NULL, text, and comparison](../decisions/0002-null-and-comparison-rules.md)
+- [PostgreSQL manual, Range and Multirange Functions and Operators](https://www.postgresql.org/docs/current/functions-range.html)
+- [Oracle Database SQL Language Reference, Multiset Conditions](https://docs.oracle.com/database/122/SQLRF/Multiset-Conditions.htm)
+- [Microsoft, ISBLANK function in DAX](https://learn.microsoft.com/en-us/dax/isblank-function-dax)
+- [DAX Guide, ISBLANK, with the result for an empty text](https://dax.guide/isblank)
 
 [Back to project README](../../README.md)

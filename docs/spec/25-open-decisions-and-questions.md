@@ -64,6 +64,7 @@ Each row gives the assumption this draft works under, so that work can start wit
 | 14 | Which pass thresholds apply to each corpus and profile? | Set in Phase 0 from the first measurements | Phase 0 |
 | 15 | Which browser versions are the minimum? | The current versions of the four main browsers | Phase 1 |
 | 16 | Is the nine-tab data dictionary export still the goal for DataLaVista? | Not assumed. `DATA_DICTIONARY` returns one flat relation, and a host can shape it into either export. | Phase 5 |
+| 17 | Are the rules right for the six functions for empty and blank values, such as `ISEMPTY` and `IFBLANK`? Section 9.9 lists five points. | Yes, as section 9.9 assumes for each point | Phase 1 |
 
 ### Conclusion
 
