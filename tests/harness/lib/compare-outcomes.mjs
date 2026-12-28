@@ -210,11 +210,12 @@ function orderOfRows(left, right) {
 /**
  * Looks for a row of one collection that has no partner in the other. Each row may be the
  * partner of one row only, so a row that one side returns twice has to be there twice on
- * the other side as well.
+ * the other side as well. The search is written for the small results of tests: in the
+ * worst case its work grows with the square of the number of rows.
  * @param {Array<Array<unknown>>} actualRows
  * @param {Array<Array<unknown>>} expectedRows As many rows as actualRows.
  * @param {ReadonlyArray<{type: string}>} columns
- * @returns {Array<unknown>|null} A row of expectedRows with which no free row of actualRows agrees, or null when every row has a partner.
+ * @returns {Array<unknown>|null} A row of expectedRows that cannot have a partner in any pairing of the rows, or null when every row has one.
  */
 function rowWithoutPartner(actualRows, expectedRows, columns) {
     const agree = (/** @type {Array<unknown>} */ left, /** @type {Array<unknown>} */ right) => columns.every((column, position) => valuesAgree(left[position], right[position], column.type));
@@ -223,15 +224,44 @@ function rowWithoutPartner(actualRows, expectedRows, columns) {
     if (expected.every((row, index) => agree(actual[index], row))) {
         return null;
     }
-    // Two rows that agree within the tolerance can have different places in the two sorted lists.
-    // Each expected row therefore takes the first free row that agrees with it, wherever that row is.
-    const taken = new Uint8Array(actual.length);
-    for (const row of expected) {
-        const partner = actual.findIndex((candidate, index) => taken[index] === 0 && agree(candidate, row));
-        if (partner < 0) {
-            return row;
+    // Two rows that agree within the tolerance can have different places in the two sorted lists,
+    // and one row can agree with several. Each expected row therefore looks for a partner among
+    // all rows. It takes a free one when there is one. Otherwise it takes the partner of an
+    // earlier row when that earlier row can move to another partner.
+    const partnerOf = new Int32Array(actual.length).fill(-1);
+    // The number of the search that last looked at each row, so that one search never tries a row twice.
+    const triedIn = new Int32Array(actual.length).fill(-1);
+    /**
+     * @param {number} wanted Position of the expected row that needs a partner.
+     * @param {number} search Number of the search, which is the position of the row that started it.
+     * @returns {boolean} True when the row has a partner now.
+     */
+    const place = (wanted, search) => {
+        const candidates = [];
+        for (let index = 0; index < actual.length; index += 1) {
+            if (triedIn[index] !== search && agree(actual[index], expected[wanted])) {
+                if (partnerOf[index] < 0) {
+                    partnerOf[index] = wanted;
+                    return true;
+                }
+                candidates.push(index);
+            }
         }
-        taken[partner] = 1;
+        for (const index of candidates) {
+            if (triedIn[index] !== search) {
+                triedIn[index] = search;
+                if (place(partnerOf[index], search)) {
+                    partnerOf[index] = wanted;
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    for (let wanted = 0; wanted < expected.length; wanted += 1) {
+        if (!place(wanted, wanted)) {
+            return expected[wanted];
+        }
     }
     return null;
 }
@@ -261,7 +291,7 @@ export function differencesBetween(actual, expected) {
     } else {
         const alone = rowWithoutPartner(actual.rows, expected.rows, expected.columns);
         if (alone !== null) {
-            differences.push(`The slow interpreter returned the row ${rowText(alone)}, and no row of the engine is left that agrees with it.`);
+            differences.push(`The slow interpreter returned the row ${rowText(alone)}, and no pairing of the rows leaves a row of the engine that agrees with it.`);
         }
     }
     const codes = [...new Set([...Object.keys(actual.diagnostics), ...Object.keys(expected.diagnostics)])].sort();

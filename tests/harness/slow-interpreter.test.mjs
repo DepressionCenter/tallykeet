@@ -219,7 +219,7 @@ test('the comparison reports a different error, a different row, a different ord
     assert.deepEqual(differencesFrom({ rows: [[2.5], [1], [null]] }), []);
     assert.equal(differencesFrom({ rows: [[2.5], [1], [null]] }, { ...base, ordered: true }).length, 1);
     assert.match(differencesFrom({ rows: [[1], [null]] })[0], /returned 2 rows, and the slow interpreter returned 3/);
-    assert.match(differencesFrom({ rows: [[1], [0], [2.5]] })[0], /returned the row \[null\], and no row of the engine is left/);
+    assert.match(differencesFrom({ rows: [[1], [0], [2.5]] })[0], /returned the row \[null\], and no pairing of the rows leaves a row of the engine/);
     assert.match(differencesFrom({ rows: [[1], [0], [2.5]] }, { ...base, ordered: true })[0], /Row 2 differs: \[0\] from the engine, \[null\] from the slow interpreter/);
 
     // Rows without an order are matched one to one. Two numbers that differ in the ninth digit are two different rows.
@@ -234,6 +234,12 @@ test('the comparison reports a different error, a different row, a different ord
     const near = { ...base, columns: [{ name: 'v', type: 'DOUBLE' }, { name: 't', type: 'TEXT' }], rows: [[0.3, 'b'], [0.30000000000000004, 'a']], diagnostics: {} };
     assert.deepEqual(differencesBetween({ ...near, rows: [[0.30000000000000004, 'b'], [0.3, 'a']] }, near), []);
     assert.equal(differencesBetween({ ...near, rows: [[0.30000000000000004, 'b'], [0.3, 'b']] }, near).length, 1);
+    // One row of the engine can agree with two rows of the interpreter. The pairing then has to give it to the row that has no other partner.
+    const pair = [{ name: 'a', type: 'DOUBLE' }, { name: 'b', type: 'DOUBLE' }];
+    const shared = { ...base, columns: pair, rows: [[0, 0], [0, 1.8e-12]], diagnostics: {} };
+    assert.deepEqual(differencesBetween({ ...shared, rows: [[-1e-13, 9e-13], [1e-13, -9e-13]] }, shared), []);
+    assert.deepEqual(differencesBetween({ ...shared, rows: [[1e-13, -9e-13], [-1e-13, 9e-13]] }, shared), []);
+    assert.equal(differencesBetween({ ...shared, rows: [[1e-13, -9e-13], [1e-13, -9e-13]] }, shared).length, 1);
     // Values of different kinds have a fixed order among each other, so NULL, NaN, and text can share a column of a comparison.
     const mixed = { ...base, rows: [[null], [NaN], [-Infinity], [0], [true], ['a']], diagnostics: {} };
     assert.deepEqual(differencesBetween({ ...mixed, rows: [['a'], [true], [-0], [-Infinity], [NaN], [null]] }, mixed), []);
