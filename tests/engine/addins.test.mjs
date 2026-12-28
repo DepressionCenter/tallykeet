@@ -289,6 +289,18 @@ test('an import keeps to the memory limit and the time limit, and it can be canc
         }
     })();
     await failure(() => new Database({ limits: { memoryBytes: 4096 } }).import('t', tinyPieces, { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /more memory/);
+    // A stream whose pieces are ready at once still lets a request to cancel arrive.
+    const busy = new AbortController();
+    setTimeout(() => busy.abort(), 0);
+    const ready = (async function* give() {
+        for (;;) {
+            yield new Uint8Array(0);
+        }
+    })();
+    await failure(() => new Database({ limits: { timeMs: 5000 } }).import('t', ready, { format: 'jsonl', signal: busy.signal }), ERROR_CODES.CANCELLED);
+    // The columns that an importer builds for a scan count before they exist. Here each line has a key of its own.
+    const sparse = Array.from({ length: 2000 }, (_, index) => `{"k${index}": ${index}}`).join('\n');
+    await failure(() => new Database({ limits: { memoryBytes: 512000 } }).import('t', sparse, { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /more memory/);
     // A stream that never gives its next piece does not hold the import: a cancel request and the time limit still end it.
     const never = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => undefined) }) });
     const stalled = new AbortController();

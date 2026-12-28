@@ -152,7 +152,7 @@ export async function runImporter(installed, input, options, context) {
 
     const work = async () => {
         check();
-        const counted = countInput(input, hold, check, own);
+        const counted = countInput(input, hold, pause, own);
         // An importer can count what it holds in between and can ask whether to go on. A count that is not a number of bytes is refused.
         /** @type {import('../core/addins.js').ImportContext} */
         const importContext = Object.freeze({
@@ -174,7 +174,7 @@ export async function runImporter(installed, input, options, context) {
             const description = await guarded('described its columns', () => source.describe());
             const schema = checkSchema(description, failed);
             check();
-            const scan = await guarded('started to read', () => source.scan({ columns: schema.map((column) => column.name), signal: context.signal }));
+            const scan = await guarded('started to read', () => source.scan({ columns: schema.map((column) => column.name), signal: context.signal, reserve: importContext.reserve }));
             if (scan === null || typeof scan !== 'object' || scan.batches === null || typeof scan.batches !== 'object') {
                 throw failed('returned no batches from its scan function.', undefined);
             }
@@ -244,11 +244,11 @@ export async function runImporter(installed, input, options, context) {
  * at once. A stream is counted piece by piece as the importer reads it.
  * @param {unknown} input
  * @param {(bytes: number) => void} hold Counts bytes and throws when the limit is passed.
- * @param {() => void} check Throws when the import was cancelled or ran too long.
+ * @param {() => Promise<void>} pause Lets other work run when the import has worked for a while, and throws when the import was cancelled or ran too long.
  * @param {(definition: {code: string, category: string}, message: string, suggestion?: string, cause?: unknown) => TallykeetError} own Creates an error that passes through the importer unchanged.
  * @returns {unknown} The input to give to the importer.
  */
-function countInput(input, hold, check, own) {
+function countInput(input, hold, pause, own) {
     if (typeof input === 'string') {
         hold(2 * input.length);
         return input;
@@ -283,7 +283,8 @@ function countInput(input, hold, check, own) {
                 if (step === null || typeof step !== 'object' || step.done === true) {
                     return;
                 }
-                check();
+                // A stream whose pieces are ready at once would otherwise never let a request to cancel arrive.
+                await pause();
                 const piece = step.value;
                 if (!(piece instanceof Uint8Array)) {
                     throw own(ERROR_CODES.INVALID_ARGUMENT, 'A stream for an import must give Uint8Array pieces, and it gave something else.');
