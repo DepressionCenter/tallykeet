@@ -51,6 +51,11 @@ import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
  * @property {'allowed'|'forbidden'|'inside'} aggregates Whether an aggregate may appear: yes, no, or no because the expression is already inside one.
  */
 
+// The most expression parts that one statement may gain by using SELECT aliases. Each use of an
+// alias binds the aliased expression again, so aliases that build on each other can double an
+// expression with every step. The limit stops such a statement before it takes long to bind.
+export const MAX_ALIAS_EXPANSION = 10000;
+
 /**
  * @param {SqlType} type
  * @returns {boolean} True for a type that a condition can have. An untyped NULL counts, because NULL is a truth value.
@@ -69,7 +74,8 @@ function isCondition(type) {
  * @param {BindEnvironment} environment The catalog and the functions.
  * @returns {import('./bound.js').BoundSelect} The bound statement. Binding reads no data.
  * @throws {TallykeetError} With a code for an unknown or ambiguous name, a type mismatch, a
- *     grouping error, or a part of SQL that is not built. No message holds a data value.
+ *     grouping error, a part of SQL that is not built, or expressions that grow past
+ *     MAX_ALIAS_EXPANSION through reused aliases. No message holds a data value.
  */
 export function bindSelect(statement, environment) {
     /* ### The table ### */
@@ -116,6 +122,9 @@ export function bindSelect(statement, environment) {
     /** @type {Map<string, number>} */
     const aggregateIndexes = new Map();
     let aliasUses = 0;
+    // How many alias expansions enclose the expression that is being bound, and how many parts they have produced so far.
+    let aliasDepth = 0;
+    let expandedParts = 0;
 
     /* ### Errors ### */
 
@@ -200,9 +209,13 @@ export function bindSelect(statement, environment) {
         const alias = node.path.length === 1 ? aliases.get(matchKey(identifier.name)) : undefined;
         if (alias !== undefined && alias.index < context.visibleAliases) {
             aliasUses += 1;
-            // TODO: evaluate the aliased expression once for each row when it is not deterministic,
-            // so that a filter on an alias sees the same value that the SELECT list returns.
-            return bindExpression(alias.expression, { ...context, visibleAliases: alias.index });
+            // TODO: compute an aliased expression once for each row and share the result between its uses.
+            // That removes the growth that MAX_ALIAS_EXPANSION limits, and it lets a filter on an alias of
+            // a function that is not deterministic see the same value that the SELECT list returns.
+            aliasDepth += 1;
+            const expanded = bindExpression(alias.expression, { ...context, visibleAliases: alias.index });
+            aliasDepth -= 1;
+            return expanded;
         }
         if (relation === null) {
             throw new TallykeetError(ERROR_CODES.UNKNOWN_COLUMN, `The statement has no FROM, so "${identifier.name}" names nothing.`, { position: identifier.position });
@@ -414,6 +427,14 @@ export function bindSelect(statement, environment) {
      * @returns {BoundExpression}
      */
     function bindExpression(node, context) {
+        if (aliasDepth > 0) {
+            expandedParts += 1;
+            if (expandedParts > MAX_ALIAS_EXPANSION) {
+                throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT,
+                    `The statement uses SELECT aliases in so many places that its expressions grow past ${MAX_ALIAS_EXPANSION} parts.`,
+                    { position: node.position, suggestion: 'Use an alias in fewer places. An alias that is built from other aliases repeats all of their expressions.' });
+            }
+        }
         switch (node.kind) {
             case 'number':
                 return bindNumber(node);

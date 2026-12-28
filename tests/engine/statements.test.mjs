@@ -29,6 +29,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Database, DIAGNOSTIC_CODES, ERROR_CODES, LINEAGE_KINDS, LINEAGE_ROLES, TallykeetError } from '../../src/index.js';
 import { checkStatement } from '../../src/exec/driver.js';
+import { MAX_ALIAS_EXPANSION } from '../../src/plan/binder.js';
 
 /**
  * Creates a Database with a small synthetic table.
@@ -239,6 +240,19 @@ test('using a SELECT alias elsewhere in the statement adds a diagnostic, and ORD
     statementError(database, 'SELECT more + 1 AS first, salary AS more FROM emp', ERROR_CODES.UNKNOWN_COLUMN, /no column named "more"/);
     const inWhere = statementError(database, 'SELECT dept, SUM(salary) AS total FROM emp WHERE total > 1 GROUP BY dept', ERROR_CODES.GROUPING_ERROR, /aggregate SUM cannot be used in WHERE/);
     assert.match(String(inWhere.suggestion), /HAVING/);
+});
+
+test('aliases that build on each other are refused once their expressions grow past the limit', () => {
+    const database = createDatabase();
+    // Each item adds the alias before it to itself, so the expression behind the last alias doubles with every item.
+    const doubling = (/** @type {number} */ links) => `SELECT 1 AS a0${Array.from({ length: links }, (_, index) => `, a${index} + a${index} AS a${index + 1}`).join('')}`;
+    assert.equal(database.querySync(doubling(8)).toRows()[0].a8, 256);
+    for (const links of [16, 40, 150]) {
+        const error = statementError(database, doubling(links), ERROR_CODES.RESOURCE_LIMIT, new RegExp(`expressions grow past ${MAX_ALIAS_EXPANSION} parts`));
+        assert.match(String(error.suggestion), /Use an alias in fewer places/);
+        assert.ok(error.position !== undefined);
+    }
+    statementError(database, `${doubling(40)} FROM emp WHERE a40 > 0`, ERROR_CODES.RESOURCE_LIMIT);
 });
 
 /* ### Errors ### */

@@ -570,12 +570,13 @@ export class Database {
         if (maxRows !== undefined && (typeof maxRows !== 'number' || !Number.isInteger(maxRows) || maxRows < 0)) {
             throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The option maxRows must be a whole number that is not negative.');
         }
-        const prepared = prepareStatement(sql, { catalog: this.#catalog, functions: this.#functions });
+        // The context is created first, so that the time limit also covers parsing, binding, and planning.
         const run = createExecutionContext({
             signal: options !== undefined && options !== null ? options.signal : undefined,
             clock: this.#clock,
             limits: this.#options.limits
         });
+        const prepared = prepareStatement(sql, { catalog: this.#catalog, functions: this.#functions });
         return { prepared, run, collector: createResultCollector(prepared.columns, run.context, maxRows) };
     }
 

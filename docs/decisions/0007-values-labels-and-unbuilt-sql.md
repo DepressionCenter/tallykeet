@@ -81,7 +81,7 @@ A statement that uses a `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, or a la
 
 #### Other conventions
 
-1. An expression may nest or chain at most 200 parts. The limit keeps every stage that walks the expression inside the call stack of the platform.
+1. An expression may nest or chain at most 200 parts. The limit keeps every stage that walks the expression inside the call stack of the platform. A statement may gain at most 10,000 expression parts by using `SELECT` aliases, because aliases that build on each other can double an expression with every step.
 2. A plan operator returns `NOT_READY` from `next` when it did part of its work and has no batch yet. The driver then checks for cancellation and the time limit and calls `next` again. This lets one set of operators serve both `query` and `querySync`.
 3. `toColumns` returns a typed array for a column of numbers with no NULL. It returns a plain array for every other column, with `null` for each NULL.
 4. A function that the reference databases judge, such as `UPPER` or `AVG`, has no review status. The two statuses of section 11.7 of the specification are for functions that wait for a statistician.
