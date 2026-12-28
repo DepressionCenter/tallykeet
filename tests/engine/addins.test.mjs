@@ -315,6 +315,30 @@ test('an import keeps to the memory limit and the time limit, and it can be canc
         },
     };
     assert.equal((await new Database().import('t', guarded, { format: 'jsonl' })).rowCount, 1);
+    // The answer of a stream is read inside the safe boundary, so an error of its properties is not shown.
+    for (const property of ['done', 'value']) {
+        const answer = { done: false, value: new TextEncoder().encode('{"a": 1}') };
+        Object.defineProperty(answer, property, { get() { throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT, SECRET); } });
+        const odd = { [Symbol.asyncIterator]: () => ({ next: async () => answer }) };
+        const shown = await failure(() => new Database().import('t', odd, { format: 'jsonl' }), ERROR_CODES.SOURCE_FAILED, /The stream that the host gave for the import failed while it was read/);
+        assert.ok(!shown.message.includes(SECRET));
+    }
+    // The same holds for an input whose stream function cannot be read, and for a piece that cannot be inspected.
+    const unreadable = {};
+    Object.defineProperty(unreadable, Symbol.asyncIterator, { get() { throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT, SECRET); } });
+    const opaque = new Proxy({}, { getPrototypeOf() { throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT, SECRET); } });
+    for (const odd of [unreadable, { [Symbol.asyncIterator]: () => ({ next: async () => ({ done: false, value: opaque }) }) }]) {
+        const shown = await failure(() => new Database().import('t', odd, { format: 'jsonl' }), ERROR_CODES.SOURCE_FAILED, /The stream that the host gave for the import failed while it was read/);
+        assert.ok(!shown.message.includes(SECRET));
+    }
+    // A stream whose next piece never comes is told that nobody reads on when the import is cancelled.
+    let ended = 0;
+    const silent = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}), return: async () => { ended += 1; return { done: true, value: undefined }; } }) };
+    const halt = new AbortController();
+    setTimeout(() => halt.abort(), 5);
+    await failure(() => new Database().import('t', silent, { format: 'jsonl', signal: halt.signal }), ERROR_CODES.CANCELLED);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(ended, 1);
     // A stream that never gives its next piece does not hold the import: a cancel request and the time limit still end it.
     const never = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => undefined) }) });
     const stalled = new AbortController();

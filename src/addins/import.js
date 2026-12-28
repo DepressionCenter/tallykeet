@@ -150,9 +150,13 @@ export async function runImporter(installed, input, options, context) {
         return Promise.resolve().then(() => (typeof source.close === 'function' ? source.close() : undefined)).then(() => undefined, () => undefined);
     };
 
+    // Tells a stream of the host that nobody reads on. It does nothing for text and bytes.
+    let releaseInput = () => {};
+
     const work = async () => {
         check();
-        const counted = countInput(input, hold, pause, own);
+        const { value: counted, release } = countInput(input, hold, pause, own);
+        releaseInput = release;
         // An importer can count what it holds in between and can ask whether to go on. A count that is not a number of bytes is refused.
         /** @type {import('../core/addins.js').ImportContext} */
         const importContext = Object.freeze({
@@ -234,8 +238,10 @@ export async function runImporter(installed, input, options, context) {
             platform.clearTimeout(timer);
         }
         // When the import ended while the importer still waited, the work never reached its own call of close.
-        // The import does not wait for the answer, which may never come.
+        // The import does not wait for the answer, which may never come. A stream whose next piece never came is
+        // told the same way that nobody reads on.
         closeSource();
+        releaseInput();
     }
 }
 
@@ -246,25 +252,46 @@ export async function runImporter(installed, input, options, context) {
  * @param {(bytes: number) => void} hold Counts bytes and throws when the limit is passed.
  * @param {() => Promise<void>} pause Lets other work run when the import has worked for a while, and throws when the import was cancelled or ran too long.
  * @param {(definition: {code: string, category: string}, message: string, suggestion?: string, cause?: unknown) => TallykeetError} own Creates an error that passes through the importer unchanged.
- * @returns {unknown} The input to give to the importer.
+ * @returns {{value: unknown, release: () => void}} The input to give to the importer, and a function that tells a stream that nobody reads on. The function can be called more than once.
  */
 function countInput(input, hold, pause, own) {
     if (typeof input === 'string') {
         hold(2 * input.length);
-        return input;
+        return { value: input, release: () => {} };
     }
     if (input instanceof Uint8Array) {
         hold(input.byteLength);
-        return input;
-    }
-    const stream = /** @type {{[Symbol.asyncIterator]?: unknown}} */ (input);
-    if (input === null || typeof input !== 'object' || typeof stream[Symbol.asyncIterator] !== 'function') {
-        throw own(ERROR_CODES.INVALID_ARGUMENT, 'The input of an import must be text, a Uint8Array of bytes, or a stream that gives Uint8Array pieces.');
+        return { value: input, release: () => {} };
     }
     // The stream is code of the host. Whatever it throws can hold a value from the file, whatever the class of
     // the error, so the importer gets a safe error in its place and the original is kept as the cause.
     const streamFailed = (/** @type {unknown} */ cause) => own(ERROR_CODES.SOURCE_FAILED, 'The stream that the host gave for the import failed while it was read.', undefined, cause);
-    return (async function* countedPieces() {
+    let isStream = false;
+    try {
+        isStream = input !== null && typeof input === 'object' && typeof /** @type {{[Symbol.asyncIterator]?: unknown}} */ (input)[Symbol.asyncIterator] === 'function';
+    } catch (error) {
+        throw streamFailed(error);
+    }
+    if (!isStream) {
+        throw own(ERROR_CODES.INVALID_ARGUMENT, 'The input of an import must be text, a Uint8Array of bytes, or a stream that gives Uint8Array pieces.');
+    }
+    /** @type {AsyncIterator<unknown> | undefined} */
+    let opened;
+    let released = false;
+    const release = () => {
+        const pieces = opened;
+        if (pieces === undefined || released) {
+            return;
+        }
+        released = true;
+        // The import does not wait for the answer, which may never come. Reading the function and calling it
+        // both happen inside the promise, so a failure of either changes nothing about the import.
+        Promise.resolve().then(() => {
+            const end = pieces.return;
+            return typeof end === 'function' ? end.call(pieces) : undefined;
+        }).catch(() => undefined);
+    };
+    const value = (async function* countedPieces() {
         /** @type {AsyncIterator<unknown>} */
         let pieces;
         try {
@@ -272,36 +299,39 @@ function countInput(input, hold, pause, own) {
         } catch (error) {
             throw streamFailed(error);
         }
+        opened = pieces;
         try {
             for (;;) {
-                let step;
+                let done;
+                let isBytes = false;
+                /** @type {unknown} */
+                let piece;
+                // The answer of the stream is an object of the host as well, so its properties are read in here.
                 try {
-                    step = await pieces.next();
+                    const step = await pieces.next();
+                    done = step === null || typeof step !== 'object' || step.done === true;
+                    piece = done ? undefined : step.value;
+                    isBytes = piece instanceof Uint8Array;
                 } catch (error) {
                     throw streamFailed(error);
                 }
-                if (step === null || typeof step !== 'object' || step.done === true) {
+                if (done) {
                     return;
                 }
                 // A stream whose pieces are ready at once would otherwise never let a request to cancel arrive.
                 await pause();
-                const piece = step.value;
-                if (!(piece instanceof Uint8Array)) {
+                if (!isBytes) {
                     throw own(ERROR_CODES.INVALID_ARGUMENT, 'A stream for an import must give Uint8Array pieces, and it gave something else.');
                 }
-                hold(piece.byteLength);
-                yield piece;
+                const bytes = /** @type {Uint8Array} */ (piece);
+                hold(bytes.byteLength);
+                yield bytes;
             }
         } finally {
-            // The stream is told that nobody reads on. The import does not wait for the answer, which may never
-            // come. Reading the function and calling it both happen inside the promise, so a failure of either
-            // changes nothing about the import.
-            Promise.resolve().then(() => {
-                const end = pieces.return;
-                return typeof end === 'function' ? end.call(pieces) : undefined;
-            }).catch(() => undefined);
+            release();
         }
     })();
+    return { value, release };
 }
 
 /**
