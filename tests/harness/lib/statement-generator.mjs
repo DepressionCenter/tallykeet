@@ -111,11 +111,13 @@ export function createStatementGenerator(seed) {
         if (depth <= 0 || chance(0.3)) {
             return numberLeaf();
         }
-        switch (pick(['operator', 'operator', 'operator', 'negate', 'case', 'coalesce', 'nullif'])) {
+        switch (pick(['operator', 'operator', 'operator', 'negate', 'case', 'coalesce', 'nullif', 'function'])) {
             case 'operator':
                 return `(${number(depth - 1)} ${pick(['+', '-', '*', '/'])} ${number(depth - 1)})`;
             case 'negate':
                 return `(-${number(depth - 1)})`;
+            case 'function':
+                return `INV_LOGIT(${number(depth - 1)})`;
             case 'case':
                 return `CASE WHEN ${condition(depth - 1)} THEN ${number(depth - 1)}${chance(0.7) ? ` ELSE ${number(depth - 1)}` : ''} END`;
             case 'coalesce':

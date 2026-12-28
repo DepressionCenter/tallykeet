@@ -98,6 +98,10 @@ A change that adds an aggregate, a form of expression, or a clause adds it to th
 | `tests/harness/fixtures/acceptance-examples.json` | The 66 acceptance examples from Appendix E of the specification. None is automated yet. |
 | `tests/harness/fixtures/period-boundaries.json` | The 22 period boundaries from section 8.5 of the specification, for one reference date. |
 
+### Fixture files for functions
+
+The folder `tests/fixtures` holds one fixture file for each statistical or mathematical function, with expected values from R or SciPy. `npm test` runs every file in it. [Add a mathematical function](add-a-mathematical-function.md) describes the format and the comparison.
+
 ### Check the known answers
 
 The expected rows came from DuckDB, a database that is not part of this package. To compare them with DuckDB again, install it for this one use and run the check:
@@ -118,6 +122,7 @@ You can now run the probes and the benchmark, and you know how the lists of expe
 ### Additional resources
 
 - [Check a change before you commit](check-a-change.md)
+- [Add a mathematical function](add-a-mathematical-function.md)
 - [Architecture](../architecture.md)
 - [Technical specification](../specification.md)
 - [Documentation index](../README.md)

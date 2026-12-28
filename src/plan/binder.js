@@ -24,7 +24,7 @@
 import { DEFAULT_SCHEMA, RELATION_KINDS } from '../core/catalog.js';
 import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
-import { FUNCTION_KINDS } from '../core/functions.js';
+import { FUNCTION_KINDS, REVIEW_STATUSES } from '../core/functions.js';
 import { LINEAGE_KINDS, LINEAGE_ROLES } from '../core/lineage.js';
 import { MISSING_LEVELS } from '../core/missing-values.js';
 import { matchKey, suggestNames } from '../core/names.js';
@@ -151,6 +151,21 @@ export function bindSelect(statement, environment) {
     });
     /** @type {Array<import('./bound.js').BoundAggregateCall>} */
     const aggregateCalls = [];
+    // The names of the experimental functions that the statement uses. A name is listed once, however often the function is called.
+    /** @type {Set<string>} */
+    const experimentalFunctions = new Set();
+    /**
+     * Notes a function that the statement uses, so that the result can say when the function is experimental.
+     * @param {import('../core/functions.js').FunctionEntry} entry
+     * @returns {void}
+     */
+    const noteFunction = (entry) => {
+        // TODO: refuse an experimental function here when the host has turned such functions off.
+        // Section 11.7 of the specification plans a session setting named allow_experimental for that.
+        if (entry.status === REVIEW_STATUSES.EXPERIMENTAL) {
+            experimentalFunctions.add(entry.name);
+        }
+    };
     /** @type {Map<string, number>} */
     const aggregateIndexes = new Map();
     let aliasUses = 0;
@@ -477,6 +492,7 @@ export function bindSelect(statement, environment) {
         if (entry.kind !== FUNCTION_KINDS.SCALAR) {
             throw notImplemented(`call the ${entry.kind} function ${entry.name} here`, { position: node.position });
         }
+        noteFunction(entry);
         return { kind: 'call', entry, args, type: typeNamed(entry.signature.returns ?? SQL_TYPES.NULL) };
     };
 
@@ -496,6 +512,7 @@ export function bindSelect(statement, environment) {
         }
         const args = node.args.map((arg) => bindExpression(arg, { ...context, aggregates: 'inside' }));
         const entry = environment.functions.resolve(name, args.map((arg) => arg.type), node.position);
+        noteFunction(entry);
         const type = typeNamed(entry.signature.returns ?? SQL_TYPES.NULL);
         const key = `${entry.name}(${args.map(fingerprint).join(',')})`;
         let index = aggregateIndexes.get(key);
@@ -826,6 +843,15 @@ export function bindSelect(statement, environment) {
             severity: DIAGNOSTIC_SEVERITIES.INFORMATION,
             count: aliasUses,
             message: 'The statement uses a SELECT alias in WHERE, GROUP BY, HAVING, or a later SELECT item. SQL Server rejects that, and PostgreSQL and Oracle accept it in at most some of those places.'
+        });
+    }
+    for (const name of [...experimentalFunctions].sort()) {
+        diagnostics.push({
+            code: DIAGNOSTIC_CODES.EXPERIMENTAL_FUNCTION,
+            severity: DIAGNOSTIC_SEVERITIES.WARNING,
+            count: 1,
+            function: name,
+            message: `The statement uses the function ${name}, which is experimental. No statistician has reviewed its method, and it has not been validated for research conclusions or clinical decisions. Read its method sheet before you rely on the result.`
         });
     }
 
