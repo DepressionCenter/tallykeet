@@ -504,6 +504,15 @@ test('the state of every aggregate counts toward the memory limit', () => {
     statementError(database, `SELECT 1 AS k FROM t HAVING ${manyAggregates}`, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 2000 bytes/);
 });
 
+test('the arrays that grouping keeps for each key of a batch count toward the memory limit', () => {
+    const database = new Database({ limits: { memoryBytes: 100000 } });
+    database.register('t', Array.from({ length: 2048 }, () => ({ id: 1 })));
+    assert.equal(database.querySync('SELECT 1 AS k FROM t GROUP BY id').rowCount, 1);
+    // One group, so the table of groups stays small. One hundred keys still need nine bytes for each key of each of the 2,048 rows.
+    const manyKeys = Array.from({ length: 100 }, () => 'id').join(', ');
+    statementError(database, `SELECT 1 AS k FROM t GROUP BY ${manyKeys}`, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 100000 bytes/);
+});
+
 /* ### Grouping at size ### */
 
 test('grouping finds every distinct key among many, for whole numbers, text, and NULL', () => {

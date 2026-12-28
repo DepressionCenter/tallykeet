@@ -140,7 +140,8 @@ test('the group table grows past its first size and keeps every group', () => {
     assert.deepEqual([...table.assign([integers, larges, flags], keyCount)], once);
     assert.equal(table.count, keyCount);
     assert.deepEqual(table.keyVectors().map((vector) => valueAt(vector, 4999)), [2499, 4294967296 * 1, false]);
-    assert.ok(table.bytes > 0);
+    // For each of the 5,000 groups and again for each of the 5,000 rows of the batch: nine bytes for each of the three keys, and eight more.
+    assert.ok(table.bytes >= 2 * keyCount * (3 * 9 + 8), `the table reports ${table.bytes} bytes`);
 });
 
 /* ### Aggregates ### */

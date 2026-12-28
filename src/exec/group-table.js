@@ -93,6 +93,7 @@ export class GroupTable {
     /**
      * An estimate of the memory the table holds. The text of a text key belongs to the data
      * that the statement reads, so only the list and the lookup of the distinct texts count.
+     * The work arrays count too, because the table keeps them from one batch to the next.
      * @returns {number} Bytes.
      */
     get bytes() {
@@ -100,7 +101,10 @@ export class GroupTable {
         for (const texts of this.#texts) {
             distinctTexts += texts.length;
         }
-        return this.#slots.byteLength + this.#groupHashes.byteLength + this.#keyTypes.length * this.#capacity * 9 + distinctTexts * TEXT_LOOKUP_BYTES;
+        const groupBytes = this.#slots.byteLength + this.#groupHashes.byteLength + this.#keyTypes.length * this.#capacity * 9;
+        // Two 32-bit numbers for each row of a batch, and a number and a flag for each key of each row.
+        const workBytes = this.#rowHashes.byteLength + this.#groups.byteLength + this.#keyTypes.length * this.#rowHashes.length * 9;
+        return groupBytes + workBytes + distinctTexts * TEXT_LOOKUP_BYTES;
     }
 
     /**
