@@ -478,7 +478,9 @@ export function bindSelect(statement, environment) {
         return bindExpression(node, { clause: 'GROUP BY', visibleAliases: everyAlias, aggregates: 'forbidden' });
     });
 
-    /** @type {Array<{name: string, expression: BoundExpression, position: SourcePosition}>} */
+    // The label of an item is a name when it comes from an alias or a column. Otherwise it is the text of an
+    // expression, which can hold a value from the statement and therefore never goes into an error message.
+    /** @type {Array<{name: string, labelIsName: boolean, expression: BoundExpression, position: SourcePosition}>} */
     const items = [];
     statement.items.forEach((item, index) => {
         const node = item.expression;
@@ -493,7 +495,7 @@ export function bindSelect(statement, environment) {
                 checkQualifier(node.qualifier[0]);
             }
             tableColumns.forEach((column, columnIndex) => {
-                items.push({ name: column.name, expression: { kind: 'column', index: columnIndex, type: column.type, nullable: column.nullable }, position: node.position });
+                items.push({ name: column.name, labelIsName: true, expression: { kind: 'column', index: columnIndex, type: column.type, nullable: column.nullable }, position: node.position });
             });
             return;
         }
@@ -507,12 +509,13 @@ export function bindSelect(statement, environment) {
             const columnIndex = findColumn(identifier.name, identifier.position);
             name = columnIndex >= 0 ? tableColumns[columnIndex].name : identifier.name;
         }
-        items.push({ name, expression, position: item.position });
+        items.push({ name, labelIsName: item.alias !== null || node.kind === 'column', expression, position: item.position });
     });
     const seenNames = new Set();
     for (const item of items) {
         if (seenNames.has(item.name)) {
-            throw notImplemented(`return two columns that are both named "${item.name}"`, { position: item.position, suggestion: 'Give each column a name of its own with AS.' });
+            throw notImplemented(item.labelIsName ? `return two columns that are both named "${item.name}"` : 'return two columns that have the same expression as their label',
+                { position: item.position, suggestion: 'Give each column a name of its own with AS.' });
         }
         seenNames.add(item.name);
     }

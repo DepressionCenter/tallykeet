@@ -111,6 +111,8 @@ test('a column without an alias is named after the table column, or after the ex
     assert.deepEqual(database.querySync('SELECT *, id AS again FROM emp').columns.map((column) => column.name), ['id', 'name', 'dept', 'salary', 'bonus', 'rate', 'again']);
     assert.deepEqual(database.querySync('SELECT e.* FROM emp AS e').columns.length, 6);
     statementError(database, 'SELECT id, id FROM emp', ERROR_CODES.NOT_IMPLEMENTED, /two columns that are both named "id"/);
+    statementError(database, 'SELECT id AS n, name AS n FROM emp', ERROR_CODES.NOT_IMPLEMENTED, /two columns that are both named "n"/);
+    statementError(database, 'SELECT *, id FROM emp', ERROR_CODES.NOT_IMPLEMENTED, /two columns that are both named "id"/);
     statementError(database, 'SELECT emp.* FROM emp e', ERROR_CODES.UNKNOWN_RELATION, /no table that it calls "emp"/);
     statementError(database, 'SELECT *', ERROR_CODES.PARSE_ERROR, /asterisk needs a table/);
     statementError(database, 'SELECT UPPER(*) FROM emp', ERROR_CODES.PARSE_ERROR, /asterisk cannot be the argument of UPPER/);
@@ -311,6 +313,8 @@ test('no error of a statement repeats a value from the statement or from the dat
     const secret = 'participant-0001';
     database.register('private', [{ code: secret, amount: 987654321 }]);
     const statements = [
+        `SELECT '${secret}', '${secret}'`,
+        `SELECT amount + 987654321, amount + 987654321 FROM private`,
         `SELECT code + 987654321 FROM private WHERE code = '${secret}'`,
         `SELECT amount FROM private WHERE code = 987654321`,
         `SELECT missing FROM private WHERE code = '${secret}'`,
