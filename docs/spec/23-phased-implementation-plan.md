@@ -287,6 +287,7 @@ Exit criteria:
 - Real connectors to hosted databases, written outside the library, and pushdown of whole plan fragments as SQL.
 - Data larger than memory through a storage adapter that the host approves.
 - Survival functions and more vendor syntax.
+- A geocoding add-in, and whatever is left of section 23.6.
 
 ### 23.3 Foundation pull requests
 
@@ -352,6 +353,54 @@ This list is adapted from the second draft. The foundation covers its original i
 | 7 | Prove that the planner removes the large intermediate join | A test shows equal results, bounded memory, and no participant-only cross product |
 | 8 | Write the period functions | The table of section 8.5 is reproduced for three reference dates, including a leap day |
 
+### 23.6 Cleaning data and combining files
+
+The maintainer listed these needs on 2026-12-28, so that a later phase can plan them. Nothing in this section is scheduled or built. Every name is a proposal, and the phase in each table is a suggestion.
+
+Researchers often receive many files that were never meant to be combined. The next table lists the situations that the maintainer described, what this specification already plans for each, and what is still missing.
+
+| Situation | Planned already | Still missing | Suggested phase |
+|---|---|---|---|
+| A folder of CSV exports from a glucose portal such as Dexcom's, one file for each participant. The name of each file holds the medical record number (MRN). | `read_csv` over one file that the host registered (14.3) | One handle for a group of files, and an option that adds the file name as a column. A text function then takes the MRN out of the name. | 4 |
+| Several lists of participants with different columns | `UNION ALL`, which matches columns by position | `UNION ALL BY NAME`, which matches columns by name and gives NULL for a column that a list does not have. A report says which list lacks which column. | 4 |
+| Freestyle Libre exports. The headings start a few lines down, and the line differs between an export by the participant and an export by the clinic. The clinic's export has one more line, with the name of the participant. | A `header` option (14.3) | A way to find the header line by its content. The person names two or three columns that must be there, and the reader uses the first line that has them all. | 4 |
+| Surveys of ecological momentary assessment, which ask short questions several times a day. One export has a column for each question, another has a row for each question, and an analysis in R needs both in one table with a column for each question. | `PIVOT` and `UNPIVOT` (Phase 4) | A worked example that brings both layouts together, and a table that maps the wording of a question to a column name | 4 |
+| JSON with one object for each SharePoint list item, where one field holds an array of IDs. A query has to list the IDs or keep only the items that have a given ID. | Path access and `UNNEST` (14.4) | `ARRAY_CONTAINS(array, value)` and `ARRAY_OVERLAPS(a, b)`, so that a filter needs no `UNNEST` | 8 |
+| Arrays in two fields that belong in one list, such as the attendees and the presenters of an event | `UNNEST` of each field, joined with `UNION` | `ARRAY_CONCAT(a, b, ...)` and `ARRAY_DISTINCT(a)` | 8 |
+| Identifiers such as MRNs that are numbers in one file and text in another, with zeros in front in only some of them | Identifiers that look like numbers stay text, and zeros in front are kept (7.2) | `NORMALIZE_ID(x, length)`, which returns text with zeros in front up to a stated length. A diagnostic when a join compares an identifier that is a number with one that is text. | 4 |
+
+DuckDB has two of the missing parts, and both were tried here. Its `read_csv` takes a list of files, adds the file name as a column with `filename`, and matches columns by name with `union_by_name`. It also has `UNION ALL BY NAME`. The names above follow it where they can.
+
+The next table lists the functions that the maintainer asked for by kind.
+
+| Kind | Proposed functions | Points to settle | Suggested phase |
+|---|---|---|---|
+| Recognize an identifier | `IS_MRN(x)`, `IS_INVOICE_NUMBER(x)`, and `EXTRACT_MRN(x)`, which finds one inside a longer text such as a file name | Each organization has its own format, so the host states the pattern. The engine has no built-in pattern. TRUE means that the text has the right form, and not that the number exists. | 4 |
+| Phone numbers | `IS_PHONE(x)`, `PARSE_PHONE(x)`, `FORMAT_PHONE(x, style)` | The rules of every country need a large table that changes often. The library could cover the United States and Canada and the international form, and an add-in could cover the rest. | 4 |
+| Postal addresses | `PARSE_ADDRESS(x)`, which returns the street number, the street, the unit, the city, the state, and the postal code, and `FORMAT_ADDRESS(parts)` | No rule can split every address correctly. The function returns the parts that it found and says when it is unsure. United States addresses come first. | 7 |
+| Location of an address, and the address of a location | `GEOCODE(address)`, `REVERSE_GEOCODE(latitude, longitude)` | Both need an outside service, so they belong in an add-in with network access. The privacy rules below apply. | After 1.0 |
+| Numbers in text | `ISNUMERIC(x)` | SQL Server returns 1 for a plus sign, a minus sign, or a currency symbol alone. The native function would be TRUE only when `TRY_CAST` to a number succeeds, and the SQL Server profile would keep SQL Server's answer. Section 9.7 would get a row for it. | 1 |
+| JSON | `JSON_VALUE`, `JSON_QUERY`, `JSON_EXISTS`, `JSON_ARRAY_LENGTH`, `JSON_KEYS` | Phase 8 already plans JSON path functions and `JSON_TABLE`. This list names the functions to include. | 8 |
+| XML | `XML_VALUE(x, path)`, `XML_QUERY(x, path)`, `XML_EXISTS(x, path)`, and an `XMLTABLE`-style table function | XPath support is possible. The evaluator that browsers have needs a document object, which Node.js, Deno, and web workers do not have, so the library needs its own. It could start with the path syntax of the XML reader (14.2) and grow toward XPath 1.0. | 8 |
+
+The maintainer also asked for other parts that help to combine files. These five are suggestions, and nobody has discussed them yet:
+
+- `TRIM_BLANK(x)` removes the blank characters of section 9.9 from both ends of a text. It repairs the values that `STARTSWITH_BLANK` and `ENDSWITH_BLANK` find.
+- A table of column names lets several headings, such as "MRN" and "Medical Record Number", stand for one column.
+- A check for overlapping exports finds readings that two files of one participant both hold, and it removes the exact copies on request.
+- A setting for each file states its date format and its units. Two exports of glucose can use mg/dL and mmol/L.
+- A report for each file lists the rows read, the line that held the headings, the missing columns, and the rejected rows.
+
+These rules protect participants, and they apply to every part of this section:
+
+- An MRN, a phone number, an address, and a name identify a person. A file name can hold any of them, so the engine treats a file name as a data value. It never appears in an error message, a diagnostic, or a log line. A message says "file 3 of 12".
+- The lines above the headings can hold the name of a participant. The reader skips them and reports only how many it skipped.
+- `NORMALIZE_ID` can turn two different identifiers into the same text, such as "0123" and "123". A diagnostic counts how often that happened, because a join would then combine two people.
+- A number that lost digits cannot be repaired. This happens when a spreadsheet stored a long identifier in scientific notation. The function returns NULL and counts the row.
+- A geocoding add-in sends addresses to an outside service. It is off until the host turns it on. Its use with participant data needs a review by the institution first, and this specification does not say that any service is suitable.
+- A column with an identifier can have the sensitivity tag of section 13.5, and columns computed from it get the tag too.
+- Every test and example uses made-up identifiers, names, and addresses.
+
 ### Conclusion
 
 This page described who builds the engine, in which phases, and how the work is divided. The next page is [section 24, Risks](24-risks.md).
@@ -361,7 +410,10 @@ This page described who builds the engine, in which phases, and how the work is 
 - [Specification index](../specification.md)
 - [Architecture](../architecture.md)
 - [Documentation index](../README.md)
+- [Section 9, Dialects and compatibility](09-dialects-and-compatibility.md)
+- [Section 14, Data sources, import, export, and add-ins](14-data-sources-import-export-and-add-ins.md)
 - [Section 22, Testing and conformance](22-testing-and-conformance.md)
+- [Microsoft, ISNUMERIC in Transact-SQL](https://learn.microsoft.com/en-us/sql/t-sql/functions/isnumeric-transact-sql)
 - [Section 24, Risks](24-risks.md)
 
 [Back to project README](../../README.md)
