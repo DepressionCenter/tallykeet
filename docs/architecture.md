@@ -29,6 +29,8 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | `docs/spec` | The technical specification, one page per section. Everything in it is planned. |
 | `docs/decisions` | The decisions that the whole engine depends on. |
 | `docs/templates` | Templates for a work package, a method sheet, and a fixture file. |
+| `skills` | Instructions for coding agents. `skills/project-preferences/SKILL.md` holds the rules that are specific to Tallykeet. |
+| `agent-roles.json` | The people and models that may take each role in the project. |
 | `tmp` | Temporary material that is deleted once it has served its purpose. |
 
 The `src` folder also holds files named `code-sample-*`. They are samples of the required file header for several languages and are not part of the engine.
@@ -66,10 +68,11 @@ A statement will pass through these stages in order: the lexer, the parser, the 
 
 ### Conclusion
 
-You now know where each kind of file belongs and which interfaces exist. Before you add code, read the decision records, and run `npm run check` before you commit.
+You now know where each kind of file belongs and which interfaces exist. Before you add code, read the project preferences and the decision records, and run `npm run check` before you commit.
 
 ### Additional resources
 
+- [Project preferences](../skills/project-preferences/SKILL.md)
 - [Decision records](decisions/README.md)
 - [Check a change before you commit](how-to/check-a-change.md)
 - [Run the test harness](how-to/run-the-test-harness.md)

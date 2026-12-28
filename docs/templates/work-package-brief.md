@@ -55,7 +55,7 @@ The agent must not change these interfaces: < list them, or write "None" >.
 - Keep the package under about 600 changed lines of source, not counting tests and fixtures. Ask for the package to be split if it grows past that.
 - Do not write or change an expected value. The reference decides.
 - Do not edit a decision record, and do not mark a feature as supported.
-- Follow `AGENTS.md`, and use the checklist in the pull request.
+- Follow `AGENTS.md` and `skills/project-preferences/SKILL.md`, and use the checklist in the pull request.
 
 ### Conclusion
 
@@ -65,6 +65,7 @@ The package is done when every line under "Acceptance" holds and both reviews ap
 
 - [Specification section 23, Phased implementation plan](../spec/23-phased-implementation-plan.md)
 - [Decision records](../decisions/README.md)
+- [Project preferences](../../skills/project-preferences/SKILL.md)
 - [Check a change before you commit](../how-to/check-a-change.md)
 
 [Back to project README](../../README.md)

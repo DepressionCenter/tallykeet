@@ -19,7 +19,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 - [ ] The change does what the brief or the issue asks, and nothing outside it.
 - [ ] `npm run check` ends without an error on my machine.
-- [ ] Every probe that now passes is removed from `tests/harness/expected-failures.json`, and no probe was added to that file.
+- [ ] Every probe that now passes is removed from `tests/harness/expected-failures.json`. A probe was added to that file only together with the new probe itself.
 - [ ] No expected value in a probe or a fixture file was changed to make a test pass.
 - [ ] Every new or changed source file has the required header, and its "Last Modified" date is current.
 - [ ] Comments describe the code as it is. None mentions a plan, a phase, a conversation, or an earlier version of the code.
