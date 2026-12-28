@@ -310,6 +310,24 @@ test('an unknown name is an error that suggests a close name', () => {
     statementError(database, 'SELECT a.b.c.d FROM emp', ERROR_CODES.NOT_IMPLEMENTED, /schema name or inside a nested value/);
 });
 
+test('a statement with 130,000 items runs, and so does one that orders by 20,000 names', () => {
+    const database = createDatabase();
+    // More items than one call can take as arguments on the platforms the engine runs on.
+    const width = 130000;
+    const constants = database.querySync(`SELECT ${Array.from({ length: width }, (_, index) => `1 AS a${index}`).join(', ')}`).toRows();
+    assert.equal(Object.keys(constants[0]).length, width);
+    const counts = database.querySync(`SELECT ${Array.from({ length: width }, (_, index) => `COUNT(id) AS a${index}`).join(', ')} FROM emp`).toRows();
+    assert.equal(Object.keys(counts[0]).length, width);
+    assert.equal(counts[0].a0, counts[0][`a${width - 1}`]);
+
+    // Every name in ORDER BY is looked up among the 20,000 result columns.
+    const names = Array.from({ length: 20000 }, (_, index) => `a${index}`);
+    const ordered = database.querySync(`SELECT ${names.map((name, index) => `${index === 0 ? '-id' : 'id'} AS ${name}`).join(', ')} FROM emp ORDER BY ${names.join(', ')}`).toRows();
+    const ids = ordered.map((row) => row.a1);
+    assert.ok(ids.length > 1);
+    assert.deepEqual(ids, [...ids].sort((left, right) => Number(right) - Number(left)));
+});
+
 test('the search for a close name does a bounded amount of work, whatever the names are', () => {
     // Two names of 6,000 characters that differ in the last one. Comparing them takes 36 million steps, so the search leaves them out.
     const long = 'n'.repeat(6000);

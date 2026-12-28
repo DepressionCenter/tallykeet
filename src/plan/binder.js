@@ -115,6 +115,14 @@ export function bindSelect(statement, environment) {
     }
     const tableColumns = relation === null ? [] : relation.columns;
     const tableLabel = relation === null ? '' : relation.name;
+    // The positions of the columns of the table, under their names without regard to letter case.
+    /** @type {Map<string, Array<number>>} */
+    const columnsByName = new Map();
+    tableColumns.forEach((column, index) => {
+        const sameName = columnsByName.get(matchKey(column.name)) ?? [];
+        sameName.push(index);
+        columnsByName.set(matchKey(column.name), sameName);
+    });
 
     /* ### State of one statement ### */
 
@@ -168,23 +176,17 @@ export function bindSelect(statement, environment) {
      *     letter case and neither is written exactly like the name.
      */
     const findColumn = (name, position) => {
-        const wanted = matchKey(name);
-        let match = -1;
-        let matches = 0;
-        let exact = -1;
-        tableColumns.forEach((column, index) => {
-            if (matchKey(column.name) === wanted) {
-                match = index;
-                matches += 1;
-                exact = column.name === name ? index : exact;
-            }
-        });
-        if (matches > 1 && exact < 0) {
+        const matches = columnsByName.get(matchKey(name)) ?? [];
+        if (matches.length <= 1) {
+            return matches.length === 1 ? matches[0] : -1;
+        }
+        const exact = matches.find((index) => tableColumns[index].name === name);
+        if (exact === undefined) {
             throw new TallykeetError(ERROR_CODES.AMBIGUOUS_COLUMN,
                 `The table "${tableLabel}" has more than one column that "${name}" can mean, because their names differ only in letter case.`,
                 { position, suggestion: 'Write the name with the same letter case as the column you want.' });
         }
-        return matches > 1 ? exact : match;
+        return exact;
     };
 
     /**
@@ -597,6 +599,15 @@ export function bindSelect(statement, environment) {
 
     const having = statement.having === null ? null : bindCondition(statement.having, { clause: 'HAVING', visibleAliases: everyAlias, aggregates: 'allowed' });
 
+    // The positions of the result columns, under their labels without regard to letter case.
+    /** @type {Map<string, Array<number>>} */
+    const itemsByName = new Map();
+    items.forEach((item, index) => {
+        const sameName = itemsByName.get(matchKey(item.name)) ?? [];
+        sameName.push(index);
+        itemsByName.set(matchKey(item.name), sameName);
+    });
+
     /** @type {Array<{output: number, expression: BoundExpression|null, descending: boolean, nullsFirst: boolean}>} */
     const order = statement.orderBy.map((item) => {
         const node = item.expression;
@@ -607,8 +618,7 @@ export function bindSelect(statement, environment) {
         }
         if (node.kind === 'column' && node.path.length === 1) {
             // A plain name in ORDER BY means a column of the result first, as the SQL standard rules.
-            const wanted = matchKey(node.path[0].name);
-            const matches = items.flatMap((candidate, index) => (matchKey(candidate.name) === wanted ? [index] : []));
+            const matches = itemsByName.get(matchKey(node.path[0].name)) ?? [];
             const exact = matches.filter((index) => items[index].name === node.path[0].name);
             if (matches.length === 1 || exact.length === 1) {
                 return { output: matches.length === 1 ? matches[0] : exact[0], expression: null, ...placement };

@@ -53,10 +53,21 @@ export function planSelect(statement) {
     if (statement.where !== null) {
         overTable.push(statement.where);
     }
+    // Each expression is added on its own. A list as long as the statement must not become the
+    // arguments of one call, because the platform limits how many arguments a call can take.
     if (statement.aggregate !== null) {
-        overTable.push(...statement.aggregate.keys, ...statement.aggregate.calls.flatMap((call) => call.args));
+        statement.aggregate.keys.forEach((key) => {
+            overTable.push(key);
+        });
+        statement.aggregate.calls.forEach((call) => {
+            call.args.forEach((arg) => {
+                overTable.push(arg);
+            });
+        });
     } else {
-        overTable.push(...statement.outputs.map((output) => output.expression));
+        statement.outputs.forEach((output) => {
+            overTable.push(output.expression);
+        });
         statement.order.forEach((entry) => {
             if (entry.expression !== null) {
                 overTable.push(entry.expression);
