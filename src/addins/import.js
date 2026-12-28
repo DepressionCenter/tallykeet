@@ -47,6 +47,9 @@ const platform = /** @type {import('../core/platform.js').PlatformGlobals} */ (/
 // How long an import works before it lets other work of the page run, in milliseconds.
 const PAUSE_INTERVAL_MS = 16;
 
+// The longest single wait of the timer that watches the time limit, in milliseconds.
+const MAX_TIMER_WAIT_MS = 3600000;
+
 // The most columns that an imported table may have.
 const MAX_COLUMNS = 10000;
 
@@ -132,6 +135,21 @@ export async function runImporter(installed, input, options, context) {
         check();
     };
 
+    // The source that the importer opened, and whether its close function was called. The import calls close once,
+    // also when it ends while the importer still waits for something.
+    /** @type {{close?: () => Promise<void>}|null} */
+    let opened = null;
+    let closing = false;
+    const closeSource = () => {
+        if (opened === null || closing) {
+            return Promise.resolve();
+        }
+        closing = true;
+        const source = opened;
+        // A failure to close must not hide the outcome of the import.
+        return Promise.resolve().then(() => (typeof source.close === 'function' ? source.close() : undefined)).then(() => undefined, () => undefined);
+    };
+
     const work = async () => {
         check();
         const counted = countInput(input, hold, check, own);
@@ -151,6 +169,7 @@ export async function runImporter(installed, input, options, context) {
         if (source === null || typeof source !== 'object' || typeof source.describe !== 'function' || typeof source.scan !== 'function') {
             throw failed('returned no source. Its open function must return an object with the functions describe and scan.', undefined);
         }
+        opened = source;
         try {
             const description = await guarded('described its columns', () => source.describe());
             const schema = checkSchema(description, failed);
@@ -177,8 +196,7 @@ export async function runImporter(installed, input, options, context) {
             check();
             return { schema, batches, rowCount };
         } finally {
-            // A failure to close must not hide the outcome of the import.
-            await Promise.resolve().then(() => (typeof source.close === 'function' ? source.close() : undefined)).catch(() => undefined);
+            await closeSource();
         }
     };
     // A stream or an importer can wait without end. The import then still ends when it is cancelled or when
@@ -188,10 +206,19 @@ export async function runImporter(installed, input, options, context) {
     const interrupted = new Promise((_, reject) => { interrupt = reject; });
     interrupted.catch(() => undefined);
     const onAbort = () => interrupt(own(ERROR_CODES.CANCELLED, 'The import was cancelled before it finished.'));
-    const timer = platform.setTimeout === undefined ? undefined : platform.setTimeout(() => {
-        interrupt(own(ERROR_CODES.RESOURCE_LIMIT, `The import ran longer than the time limit of ${context.limits.timeMs} milliseconds.`,
-            'Import a smaller input, or raise limits.timeMs in the options of the Database.'));
-    }, Math.max(0, context.limits.timeMs - context.elapsedMs()) + 1);
+    // A platform timer cannot wait longer than about 24 days, so a long time limit is watched in shorter waits.
+    /** @type {unknown} */
+    let timer;
+    const watchTime = () => {
+        const remaining = context.limits.timeMs - context.elapsedMs();
+        if (remaining < 0) {
+            interrupt(own(ERROR_CODES.RESOURCE_LIMIT, `The import ran longer than the time limit of ${context.limits.timeMs} milliseconds.`,
+                'Import a smaller input, or raise limits.timeMs in the options of the Database.'));
+        } else if (platform.setTimeout !== undefined) {
+            timer = platform.setTimeout(watchTime, Math.min(remaining + 1, MAX_TIMER_WAIT_MS));
+        }
+    };
+    watchTime();
     if (context.signal !== undefined) {
         context.signal.addEventListener('abort', onAbort);
     }
@@ -206,6 +233,9 @@ export async function runImporter(installed, input, options, context) {
         if (timer !== undefined && platform.clearTimeout !== undefined) {
             platform.clearTimeout(timer);
         }
+        // When the import ended while the importer still waited, the work never reached its own call of close.
+        // The import does not wait for the answer, which may never come.
+        closeSource();
     }
 }
 

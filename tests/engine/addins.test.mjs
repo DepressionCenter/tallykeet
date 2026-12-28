@@ -297,6 +297,21 @@ test('an import keeps to the memory limit and the time limit, and it can be canc
     await failure(() => new Database().import('t', /** @type {any} */ (never()), { format: 'jsonl', signal: stalled.signal }), ERROR_CODES.CANCELLED);
     await failure(() => new Database({ limits: { timeMs: 20 } }).import('t', /** @type {any} */ (never()), { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /time limit of 20 milliseconds/);
     assert.ok(Date.now() - startedAt < 2000);
+    // A time limit above the longest wait of a platform timer still gives the import its time.
+    const patient = (async function* give() {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        yield new TextEncoder().encode(line);
+    })();
+    assert.equal((await new Database({ limits: { timeMs: 3000000000 } }).import('t', patient, { format: 'jsonl' })).rowCount, 1);
+    // An importer that never answers is closed when the import is cancelled.
+    let closedWhileWaiting = 0;
+    const waiting = new Database();
+    waiting.use(addinWith('waits', () => ({ describe: () => new Promise(() => undefined), scan: async () => ({}), close: async () => { closedWhileWaiting += 1; } })));
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 5);
+    await failure(() => waiting.import('t', '', { format: 'waits', signal: stop.signal }), ERROR_CODES.CANCELLED);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(closedWhileWaiting, 1);
     // A request to cancel that arrives while the importer works stops the import, because the importer pauses at intervals.
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 0);
