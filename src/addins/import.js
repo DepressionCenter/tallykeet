@@ -181,9 +181,32 @@ export async function runImporter(installed, input, options, context) {
             await Promise.resolve().then(() => (typeof source.close === 'function' ? source.close() : undefined)).catch(() => undefined);
         }
     };
-    // Every reading of an object of the importer happens inside this boundary. A property of such an object can
-    // be a getter that throws, so a check outside a guarded step can fail with a foreign error as well.
-    return guarded('worked', work);
+    // A stream or an importer can wait without end. The import then still ends when it is cancelled or when
+    // its time is up, because the work races against this promise, which only ever fails.
+    /** @type {(error: TallykeetError) => void} */
+    let interrupt = () => undefined;
+    const interrupted = new Promise((_, reject) => { interrupt = reject; });
+    interrupted.catch(() => undefined);
+    const onAbort = () => interrupt(own(ERROR_CODES.CANCELLED, 'The import was cancelled before it finished.'));
+    const timer = platform.setTimeout === undefined ? undefined : platform.setTimeout(() => {
+        interrupt(own(ERROR_CODES.RESOURCE_LIMIT, `The import ran longer than the time limit of ${context.limits.timeMs} milliseconds.`,
+            'Import a smaller input, or raise limits.timeMs in the options of the Database.'));
+    }, Math.max(0, context.limits.timeMs - context.elapsedMs()) + 1);
+    if (context.signal !== undefined) {
+        context.signal.addEventListener('abort', onAbort);
+    }
+    try {
+        // Every reading of an object of the importer happens inside this boundary. A property of such an object can
+        // be a getter that throws, so a check outside a guarded step can fail with a foreign error as well.
+        return await guarded('worked', () => Promise.race([work(), /** @type {Promise<never>} */ (interrupted)]));
+    } finally {
+        if (context.signal !== undefined) {
+            context.signal.removeEventListener('abort', onAbort);
+        }
+        if (timer !== undefined && platform.clearTimeout !== undefined) {
+            platform.clearTimeout(timer);
+        }
+    }
 }
 
 /**
@@ -240,8 +263,9 @@ function countInput(input, hold, check, own) {
             }
         } finally {
             if (typeof pieces.return === 'function') {
-                // The stream is told that nobody reads on. A failure of that call changes nothing.
-                await Promise.resolve().then(() => /** @type {() => Promise<unknown>} */ (pieces.return)()).catch(() => undefined);
+                // The stream is told that nobody reads on. The import does not wait for the answer, which may never
+                // come, and a failure of that call changes nothing.
+                Promise.resolve().then(() => /** @type {() => Promise<unknown>} */ (pieces.return)()).catch(() => undefined);
             }
         }
     })();

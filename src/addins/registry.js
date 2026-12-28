@@ -51,6 +51,21 @@ import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 // An importer's name becomes part of the name of a table function, so it is limited to a plain lower-case word.
 const IMPORTER_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 
+// The errors that this file creates. Only these are shown as they are. The class of an error proves nothing,
+// because the code of an add-in can create a TallykeetError with any message.
+/** @type {WeakSet<object>} */
+const engineErrors = new WeakSet();
+
+/**
+ * Marks an error as created by the engine.
+ * @param {TallykeetError} error
+ * @returns {TallykeetError} The same error.
+ */
+function engineMade(error) {
+    engineErrors.add(error);
+    return error;
+}
+
 /**
  * Creates the error for an add-in that the engine refuses.
  * @param {string} message A full sentence. It may name the add-in.
@@ -58,7 +73,7 @@ const IMPORTER_NAME = /^[a-z][a-z0-9_]{0,31}$/;
  * @returns {TallykeetError}
  */
 function rejected(message, cause) {
-    return new TallykeetError(ERROR_CODES.ADDIN_REJECTED, message, { cause });
+    return engineMade(new TallykeetError(ERROR_CODES.ADDIN_REJECTED, message, { cause }));
 }
 
 /**
@@ -93,8 +108,8 @@ function checkAddin(addin, grants) {
             throw rejected(`${label} asks for a capability that this engine does not know. The capabilities are: ${known.join(', ')}.`);
         }
         if (!grants.includes(need)) {
-            throw new TallykeetError(ERROR_CODES.CAPABILITY_NOT_GRANTED, `${label} needs the capability "${need}", and the host did not grant it.`,
-                { suggestion: `Pass grants: ['${need}'] when you install the add-in, if you want it to have that capability.` });
+            throw engineMade(new TallykeetError(ERROR_CODES.CAPABILITY_NOT_GRANTED, `${label} needs the capability "${need}", and the host did not grant it.`,
+                { suggestion: `Pass grants: ['${need}'] when you install the add-in, if you want it to have that capability.` }));
         }
     }
 }
@@ -111,26 +126,40 @@ export function createAddinStore() {
 
     return {
         install(addin, grants, builtIn = false) {
-            checkAddin(addin, grants);
-            const label = `The add-in "${addin.name}"`;
-            if (addinNames.has(addin.name)) {
-                throw rejected(`An add-in named "${addin.name}" is installed already.`);
+            try {
+                installChecked(addin, grants, builtIn);
+            } catch (error) {
+                // A property of an add-in can be a getter that throws, so every reading of the add-in is inside this boundary.
+                // The message of a foreign error can hold anything, so it is kept as the cause and not shown.
+                throw error instanceof TallykeetError && engineErrors.has(error) ? error : rejected('An add-in failed while the engine checked or installed it.', error);
             }
-            // The errors that the engine creates while the add-in installs. Only these are shown as they are. The class of an
-            // error proves nothing, because the code of an add-in can create a TallykeetError with any message.
-            /** @type {WeakSet<object>} */
-            const safeErrors = new WeakSet();
-            const safe = (/** @type {TallykeetError} */ error) => {
-                safeErrors.add(error);
-                return error;
-            };
+        },
+        importer: (format) => importers.get(format),
+        formats: () => [...importers.keys()].sort()
+    };
+
+    /**
+     * Checks an add-in and installs it. An error of the add-in can leave this function as it is.
+     * @param {Addin} addin
+     * @param {ReadonlyArray<string>} grants
+     * @param {boolean} builtIn
+     * @returns {void}
+     */
+    function installChecked(addin, grants, builtIn) {
+            checkAddin(addin, grants);
+            // The name is read once here, so that a getter cannot give another name later.
+            const name = addin.name;
+            const label = `The add-in "${name}"`;
+            if (addinNames.has(name)) {
+                throw rejected(`An add-in named "${name}" is installed already.`);
+            }
             // What the add-in supplies waits here until install has ended without an error.
             /** @type {Map<string, InstalledImporter>} */
             const pending = new Map();
             let installing = true;
             const checkInstalling = () => {
                 if (!installing) {
-                    throw safe(rejected(`${label} tried to add something after it was installed. An add-in can add things only while its install function runs.`));
+                    throw rejected(`${label} tried to add something after it was installed. An add-in can add things only while its install function runs.`);
                 }
             };
             /** @type {import('../core/addins.js').AddinRegistry} */
@@ -138,24 +167,24 @@ export function createAddinStore() {
                 importer(importer) {
                     checkInstalling();
                     if (importer === null || typeof importer !== 'object' || typeof importer.name !== 'string' || !IMPORTER_NAME.test(importer.name) || typeof importer.open !== 'function') {
-                        throw safe(rejected(`${label} supplied an importer that the engine cannot use. An importer needs a function named open and a name of lower-case letters, digits, and underscores that starts with a letter.`));
+                        throw rejected(`${label} supplied an importer that the engine cannot use. An importer needs a function named open and a name of lower-case letters, digits, and underscores that starts with a letter.`);
                     }
                     if (importers.has(importer.name) || pending.has(importer.name)) {
-                        throw safe(rejected(`${label} supplied an importer named "${importer.name}", and an importer with that name is installed already.`));
+                        throw rejected(`${label} supplied an importer named "${importer.name}", and an importer with that name is installed already.`);
                     }
-                    pending.set(importer.name, { importer, addinName: addin.name, builtIn });
+                    pending.set(importer.name, { importer, addinName: name, builtIn });
                 },
                 exporter() {
                     checkInstalling();
-                    throw safe(notImplemented('install an exporter from an add-in'));
+                    throw engineMade(notImplemented('install an exporter from an add-in'));
                 },
                 connector() {
                     checkInstalling();
-                    throw safe(notImplemented('install a connector from an add-in'));
+                    throw engineMade(notImplemented('install a connector from an add-in'));
                 },
                 function() {
                     checkInstalling();
-                    throw safe(notImplemented('install a function from an add-in'));
+                    throw engineMade(notImplemented('install a function from an add-in'));
                 }
             });
             try {
@@ -163,18 +192,15 @@ export function createAddinStore() {
                 if (outcome !== null && typeof outcome === 'object' && typeof (/** @type {{then?: unknown}} */ (outcome)).then === 'function') {
                     // The promise is not awaited, and its failure must not surface later as an unhandled one.
                     /** @type {Promise<unknown>} */ (outcome).then(undefined, () => undefined);
-                    throw safe(rejected(`${label} has an install function that works asynchronously. It has to add its parts before it returns.`));
+                    throw rejected(`${label} has an install function that works asynchronously. It has to add its parts before it returns.`);
                 }
             } catch (error) {
                 // The message of a foreign error can hold anything, so it is kept as the cause and not shown.
-                throw error instanceof TallykeetError && safeErrors.has(error) ? error : rejected(`${label} failed while it was installed.`, error);
+                throw error instanceof TallykeetError && engineErrors.has(error) ? error : rejected(`${label} failed while it was installed.`, error);
             } finally {
                 installing = false;
             }
-            addinNames.add(addin.name);
-            pending.forEach((entry, name) => importers.set(name, entry));
-        },
-        importer: (format) => importers.get(format),
-        formats: () => [...importers.keys()].sort()
-    };
+            addinNames.add(name);
+            pending.forEach((entry, format) => importers.set(format, entry));
+    }
 }

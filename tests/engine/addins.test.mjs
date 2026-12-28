@@ -98,6 +98,9 @@ test('an add-in is checked before it is installed, and a refused add-in leaves n
         [addinWith('a', open, { install: (registry) => registry.connector(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a connector/],
         [addinWith('a', open, { install: (registry) => registry.function(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a function/],
         [addinWith('a', open, { install: /** @type {any} */ (async () => { throw new Error(SECRET); }) }), ERROR_CODES.ADDIN_REJECTED, /has an install function that works asynchronously/],
+        // A property of an add-in can be a getter that throws.
+        [{ get name() { throw new Error(SECRET); } }, ERROR_CODES.ADDIN_REJECTED, /An add-in failed while the engine checked or installed it/],
+        [Object.defineProperty(addinWith('a', open), 'needs', { get() { throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, SECRET); } }), ERROR_CODES.ADDIN_REJECTED, /An add-in failed while the engine checked or installed it/],
         // An error of the engine's class from the code of an add-in is not trusted either.
         [addinWith('a', open, { install: () => { throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, SECRET); } }), ERROR_CODES.ADDIN_REJECTED, /The add-in "test-a" failed while it was installed/],
         // The first importer is fine and the second is not, so neither is kept.
@@ -272,6 +275,14 @@ test('an import keeps to the memory limit and the time limit, and it can be canc
     const duringParse = { get aborted() { readings += 1; return readings > 3; }, addEventListener() {}, removeEventListener() {} };
     await failure(() => new Database().import('t', '{"a": 1}\n'.repeat(20000), { format: 'jsonl', signal: duringParse }), ERROR_CODES.CANCELLED);
     assert.ok(readings < 12, String(readings));
+    // A stream that never gives its next piece does not hold the import: a cancel request and the time limit still end it.
+    const never = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => undefined) }) });
+    const stalled = new AbortController();
+    setTimeout(() => stalled.abort(), 5);
+    const startedAt = Date.now();
+    await failure(() => new Database().import('t', /** @type {any} */ (never()), { format: 'jsonl', signal: stalled.signal }), ERROR_CODES.CANCELLED);
+    await failure(() => new Database({ limits: { timeMs: 20 } }).import('t', /** @type {any} */ (never()), { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /time limit of 20 milliseconds/);
+    assert.ok(Date.now() - startedAt < 2000);
     // A request to cancel that arrives while the importer works stops the import, because the importer pauses at intervals.
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 0);
