@@ -20,6 +20,8 @@ These pages describe the parts of Tallykeet that exist today and the planned des
 - [Technical specification and implementation plan](specification.md): the planned design of the engine, the evidence behind it, and the phased plan for building it. Most of the design is not built.
 - [Decision records](decisions/README.md): the choices that the whole engine depends on, such as value types, rules for NULL, calendars, and result labels.
 - [Check a change before you commit](how-to/check-a-change.md): the commands that check a change, and what each one looks for.
+- [Add a mathematical function](how-to/add-a-mathematical-function.md): the order of work for a function that a statistician reviews, with its fixture file and its method sheet.
+- [Method sheet of INV_LOGIT](methods/inv-logit.md): the method of the first mathematical function, which is the example for later ones.
 - [Run the test harness](how-to/run-the-test-harness.md): commands for the SQL probes and the speed benchmark, the meaning of their output, and the comparison with the slow interpreter.
 - [Templates](templates/README.md): starting points for a work-package brief, a method sheet, and a fixture file.
 - [Documentation template](doc-template.md): starting structure for a knowledge base page.

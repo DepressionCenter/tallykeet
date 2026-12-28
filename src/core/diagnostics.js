@@ -2,7 +2,7 @@
 // src/core/diagnostics.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Describes a diagnostic, which is a note that a successful query returns about its own result.
 // Notes: See README file for documentation and full license information.
 //
@@ -56,4 +56,5 @@ export const DIAGNOSTIC_CODES = Object.freeze({
  * @property {number} count How many rows or values the note concerns.
  * @property {string} message A full sentence that is safe to show to a person.
  * @property {string} [operator] The stable name of the plan operator that reported it.
+ * @property {string} [function] The name of the function that the note is about, for a note about one function.
  */

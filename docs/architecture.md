@@ -31,11 +31,13 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | `src/catalog` | The catalog of one session, which lives in memory |
 | `src/sources` | The source that reads an array of objects as a table |
 | `tests/engine` | Tests of the files under `src`. |
+| `tests/fixtures` | Fixture files, each with inputs and the results that a reference gave. A test runs every file. |
 | `tests/harness` | SQL probes with known answers, the speed benchmark, and the slow interpreter. See [Run the test harness](how-to/run-the-test-harness.md). |
 | `tests/scripts` | Tests of the scripts. |
 | `scripts` | The build, the size report, and the check for forbidden constructs. |
 | `docs/spec` | The technical specification, one page per section. It describes the planned design. |
 | `docs/decisions` | The decisions that the whole engine depends on. |
+| `docs/methods` | One method sheet for each statistical or mathematical function. |
 | `docs/templates` | Templates for a work package, a method sheet, and a fixture file. |
 | `skills` | Instructions for coding agents. `skills/project-preferences/SKILL.md` holds the rules that are specific to Tallykeet. |
 | `agent-roles.json` | The people and models that may take each role in the project. |
@@ -101,10 +103,12 @@ Each of these files is written as the example for more of its kind.
 | To add | Copy | Other files to change |
 |---|---|---|
 | A scalar function | An entry of `src/functions/text.js` | None for a function in an existing family. A new family file needs one line in `src/functions/builtins.js`. |
+| A statistical or mathematical function | The entry of `INV_LOGIT` in `src/functions/math.js`, after its fixture file and its method sheet | None in the engine. [Add a mathematical function](how-to/add-a-mathematical-function.md) has the steps. |
 | An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | A definition in the slow interpreter, and a call in the statement generator |
 | An operator that works one batch at a time | `src/exec/operators/filter.js` | The planner |
 | An operator that reads all of its input first | `src/exec/operators/aggregate.js` | The planner |
-| A diagnostic | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |
+| A diagnostic that counts rows | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |
+| A diagnostic that needs no data | The note about an experimental function at the end of `bindSelect` in `src/plan/binder.js` | A code in `src/core/diagnostics.js` |
 | A lineage record | The function `lineageOf` in `src/plan/binder.js` | None |
 | An error | A call of `TallykeetError` with a code from `src/core/errors.js` | A new code for a new kind of error |
 | A function that skips an argument for some rows, or that replaces NULL | The map `MISSING_VALUE_FUNCTIONS` in `src/plan/binder.js`, which writes such a function with parts that exist | The parts themselves when a new one is needed, as in the next row |

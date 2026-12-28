@@ -109,11 +109,12 @@ A statement may use at most 512 MiB of memory and 30 seconds. One MiB is 1,048,5
 
 The `lineage` of a column lists the table columns behind it. Each entry names the table and the column, and it says whether the value flows into the result or only filters, groups, or orders the rows.
 
-The engine reports two diagnostics today.
+The engine reports three diagnostics today.
 
 | Code | Meaning |
 |---|---|
 | `division_by_zero` | A division by zero gave NULL. The count is the number of rows. |
+| `experimental_function` | The statement used a function whose method no statistician has reviewed. The property `function` holds its name. See "Experimental functions" below. |
 | `alias_reuse` | The statement used a `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, or a later `SELECT` item. SQL Server rejects that. |
 
 ### SQL that the engine runs
@@ -127,6 +128,7 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - `IS NULL`, `IS NOT NULL`, `IN` and `NOT IN` with a list of values, and `CASE WHEN`
 - The functions `COALESCE`, `NULLIF`, `UPPER`, and `LOWER`
 - The functions for empty and blank values in "Clean empty and blank values" below, and `STARTSWITH`, `ENDSWITH`, `STARTSWITH_BLANK`, and `ENDSWITH_BLANK`
+- The mathematical function `INV_LOGIT`, which is experimental
 - The aggregates `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX`
 - A `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, and later `SELECT` items
 
@@ -170,6 +172,25 @@ console.log(result.toRows());
 - `STARTSWITH(x, 'ab')` and `ENDSWITH(x, 'ab')` look for a text at the start or the end. They tell upper-case letters from lower-case ones.
 
 [Decision 0009](decisions/0009-empty-and-blank-values.md) has the full rules.
+
+### Experimental functions
+
+A statistical or mathematical function is experimental until a statistician has reviewed its method. An experimental function is investigational. It has not been validated for research conclusions or clinical decisions.
+
+`INV_LOGIT(x)` is the only such function today. It turns a log-odds value into a probability, and its [method sheet](methods/inv-logit.md) states exactly what it computes.
+
+A result that used an experimental function says so in its diagnostics. Show that note next to the number, so that the person who reads the number sees it.
+
+```js
+const result = database.querySync('SELECT INV_LOGIT(0) AS p');
+console.log(result.toRows());
+// [ { p: 0.5 } ]
+const note = result.diagnostics.find((diagnostic) => diagnostic.code === 'experimental_function');
+console.log(note.function, note.severity);
+// INV_LOGIT warning
+```
+
+**Planned:** section 11.7 of the specification plans a setting with which a host refuses experimental functions. It is not built.
 
 ### Rules that can surprise
 
