@@ -23,7 +23,7 @@
 
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { SQL_TYPES } from '../core/types.js';
-import { concatVectors, isValid, vectorBytes } from './vectors.js';
+import { concatVectors, isValid, slotBytes, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
@@ -101,7 +101,17 @@ export function createResultCollector(columns, context, maxRows) {
         },
         finish(diagnostics) {
             // The result gets arrays of its own, so that it never shares memory with a registered table.
+            // The batches stay in memory until those arrays are complete, so the arrays are counted
+            // on top of the batches, before they are built.
+            let ownBytes = 0;
+            columns.forEach((column, index) => {
+                const holdsNull = batches.some((batch) => batch.columns[index].validity !== null);
+                ownBytes += rowCount * slotBytes(column.type) + (holdsNull ? (rowCount + 7) >> 3 : 0);
+            });
+            context.reserve(ownBytes);
             const vectors = columns.map((column, index) => concatVectors(column.type, batches.map((batch) => batch.columns[index])));
+            // The result object would keep the batches alive for as long as it lives.
+            batches.length = 0;
             return {
                 columns,
                 rowCount,

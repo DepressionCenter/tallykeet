@@ -94,6 +94,7 @@ A statement may use at most 512 MiB of memory and 30 seconds. One MiB is 1,048,5
 
 - The memory of a statement includes the typed copy that the engine keeps of each column the statement reads. A column of one million numbers takes up to 8 million bytes. The count leaves out the objects that you registered, which your own code holds.
 - It also includes what the expressions of the statement compute, for 2,048 rows at a time.
+- A result counts about twice its size for a moment at the end of the statement, when the engine copies it into arrays of its own.
 - A statement that passes a limit ends with the code `TK5001`, also when it passed its time limit in its last step.
 
 ### Read the result

@@ -560,6 +560,23 @@ test('the typed columns that a statement reads count toward its memory limit, al
     assert.equal(valueOf(small, 'SELECT COUNT(*) AS n FROM t'), 10000);
 });
 
+test('the arrays of a result count toward the memory limit on top of the batches they are built from', () => {
+    // Grain: 100,000 rows without a column. The batches of the computed INTEGER column take 400,000 bytes,
+    // and the array of the result takes 400,000 more while the batches still exist.
+    const rows = Array.from({ length: 100000 }, () => ({}));
+    const tight = new Database({ limits: { memoryBytes: 600000 } });
+    tight.register('t', rows);
+    statementError(tight, 'SELECT 1 + 1 AS x FROM t', ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 600000 bytes/);
+    assert.equal(valueOf(tight, 'SELECT COUNT(*) AS n FROM t'), 100000);
+
+    const roomy = new Database({ limits: { memoryBytes: 900000 } });
+    roomy.register('t', rows);
+    const result = roomy.querySync('SELECT 1 + 1 AS x FROM t');
+    assert.equal(result.rowCount, 100000);
+    const x = /** @type {Int32Array} */ (result.toColumns().x);
+    assert.ok(x instanceof Int32Array && x.length === 100000 && x[0] === 2 && x[99999] === 2);
+});
+
 test('text that grouping keeps counts toward the memory limit, also when an expression created it', () => {
     // Grain: 10,000 rows, each with a text of 1,000 characters of its own. A batch of their upper-case copies takes about 4 million bytes.
     const database = new Database({ limits: { memoryBytes: 6000000 } });
