@@ -155,7 +155,17 @@ export function createStatementGenerator(seed) {
                 () => pick(['TRUE', 'FALSE'])
             ])();
         }
-        switch (pick(['and', 'or', 'not', 'compare', 'compareText', 'in', 'inText', 'isNull', 'null'])) {
+        switch (pick(['and', 'or', 'guard', 'guard', 'not', 'compare', 'compareText', 'in', 'inText', 'isNull', 'null'])) {
+            case 'guard': {
+                // A condition to the left of a part that can count a row or fail: a division, or a sum or a
+                // product that can leave its range. AND and OR compute that part only for some rows.
+                const guarded = pick([
+                    () => `${numberLeaf()} / ${pick(['n', 'x', 'id', '0'])}`,
+                    () => `(n + ${pick(['1', '2147483647'])})`,
+                    () => `(big * ${pick(['2', '9007199254740991'])})`
+                ])();
+                return `(${condition(0)} ${pick(['AND', 'OR'])} ${guarded} ${comparison()} ${numberLeaf()})`;
+            }
             case 'and':
                 return `(${condition(depth - 1)} AND ${condition(depth - 1)})`;
             case 'or':

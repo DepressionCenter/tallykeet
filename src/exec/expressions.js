@@ -2,7 +2,7 @@
 // src/exec/expressions.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Compiles a bound expression into a function that computes a whole batch of rows at a time.
 // Notes: See README file for documentation and full license information.
 //
@@ -30,7 +30,7 @@ import { NULL_HANDLING } from '../core/functions.js';
 import { isNullType } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { arithmetic, compare, concatenate, divide, isNull, logic, negate, not, splitByTruth } from './kernels.js';
-import { allocateValues, constantVector, copyBytes, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, scatter, setNull, slotBytes, valueAt, vectorBytes } from './vectors.js';
+import { allocateValues, constantVector, copyBytes, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, numbersOf, scatter, setNull, slotBytes, valueAt, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
@@ -130,6 +130,58 @@ function compileCase(expression) {
                 scatter(values, validity, rows, evaluateRows(otherwise, batch, context, rows, count));
             }
             return makeVector(type, values, validity, length);
+        }
+    };
+}
+
+/**
+ * Compiles AND and OR. The left side is computed first, for every row. The right side is
+ * computed only for the rows that the left side does not decide: FALSE decides AND, and
+ * TRUE decides OR. A condition on the left therefore guards the right side, so that
+ * `n <> 0 AND 100 / n > 1` never divides by zero.
+ * @param {import('../plan/bound.js').BoundLogic} expression
+ * @returns {CompiledExpression}
+ */
+function compileLogic(expression) {
+    const left = compileExpression(expression.left);
+    const right = compileExpression(expression.right);
+    const operator = expression.operator;
+    const type = expression.type;
+    if (right.total) {
+        // The right side can neither fail nor report, so no result shows that it is computed for every row.
+        return { type, total: left.total, evaluate: (batch, context) => logic(operator, left.evaluate(batch, context), right.evaluate(batch, context)) };
+    }
+    const deciding = operator === 'AND' ? 0 : 1;
+    return {
+        type,
+        total: false,
+        evaluate(batch, context) {
+            const length = batch.length;
+            const first = left.evaluate(batch, context);
+            const firstValues = numbersOf(first);
+            // The rows in which the left side is NULL or does not decide the answer.
+            const open = new Int32Array(length);
+            let openCount = 0;
+            for (let row = 0; row < length; row += 1) {
+                if (firstValues[row] !== deciding || !isValid(first.validity, row)) {
+                    open[openCount] = row;
+                    openCount += 1;
+                }
+            }
+            if (openCount === length) {
+                return logic(operator, first, right.evaluate(batch, context));
+            }
+            if (openCount === 0) {
+                return first;
+            }
+            const rows = open.subarray(0, openCount);
+            // The right side gets a place in every row. A row that the left side decided stays NULL there,
+            // and the answer of such a row does not depend on the right side.
+            const secondValues = new Uint8Array(length);
+            const secondValidity = createValidity(length, false);
+            context.reserveTemporary(secondValues.byteLength + secondValidity.byteLength);
+            scatter(secondValues, secondValidity, rows, evaluateRows(right, batch, context, rows, openCount));
+            return logic(operator, first, makeVector(type, secondValues, secondValidity, length));
         }
     };
 }
@@ -297,12 +349,8 @@ function compilePart(expression) {
             const negated = expression.negated;
             return { type, total: operand.total, evaluate: (batch, context) => isNull(operand.evaluate(batch, context), negated) };
         }
-        case 'logic': {
-            const left = compileExpression(expression.left);
-            const right = compileExpression(expression.right);
-            const operator = expression.operator;
-            return { type, total: left.total && right.total, evaluate: (batch, context) => logic(operator, left.evaluate(batch, context), right.evaluate(batch, context)) };
-        }
+        case 'logic':
+            return compileLogic(expression);
         case 'arithmetic':
         case 'concat':
         case 'compare': {

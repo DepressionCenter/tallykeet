@@ -2,7 +2,7 @@
 // tests/engine/statements.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Tests for running statements: the result object, the rules of the native profile, diagnostics, lineage, errors, limits, and cancellation.
 // Notes: See README file for documentation and full license information.
 //
@@ -183,6 +183,44 @@ test('CASE and COALESCE compute a branch only for the rows that take it, so a sk
     const fallback = database.querySync('SELECT id, COALESCE(bonus, salary / 0) AS v FROM emp ORDER BY id');
     assert.deepEqual(fallback.toRows().map((row) => row.v), [null, 10, null, 20, null]);
     assert.deepEqual(fallback.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.count]), [[DIAGNOSTIC_CODES.DIVISION_BY_ZERO, 2]]);
+});
+
+test('AND and OR compute their right side only for the rows that the left side does not decide', () => {
+    const database = new Database();
+    // FALSE decides AND, and TRUE decides OR. The right side would leave the range of an INTEGER, and it is not computed.
+    assert.deepEqual(database.querySync('SELECT (FALSE AND 2147483647 + 1 > 0) AS a, (TRUE OR 2147483647 + 1 > 0) AS b').toRows(), [{ a: false, b: true }]);
+    // TRUE and NULL do not decide AND, and FALSE and NULL do not decide OR, so the right side is computed and fails.
+    for (const sql of ['SELECT (TRUE AND 2147483647 + 1 > 0) AS v', 'SELECT (NULL AND 2147483647 + 1 > 0) AS v', 'SELECT (FALSE OR 2147483647 + 1 > 0) AS v', 'SELECT (NULL OR 2147483647 + 1 > 0) AS v']) {
+        statementError(database, sql, ERROR_CODES.NUMERIC_OVERFLOW);
+    }
+    // The left side is always computed, so a condition guards only what stands to its right.
+    statementError(database, 'SELECT (2147483647 + 1 > 0 AND FALSE) AS v', ERROR_CODES.NUMERIC_OVERFLOW);
+
+    // Grain: one row for each id. The last value of n makes n + 2147483640 leave the range of an INTEGER.
+    database.register('t', [{ id: 1, n: 0 }, { id: 2, n: 5 }, { id: 3, n: null }, { id: 4, n: -3 }, { id: 5, n: 2147483647 }]);
+    assert.deepEqual(database.querySync('SELECT id FROM t WHERE n < 10 AND n + 2147483640 > 0 ORDER BY id').toRows(), [{ id: 1 }, { id: 2 }, { id: 4 }]);
+    statementError(database, 'SELECT id FROM t WHERE n + 2147483640 > 0 AND n < 10 ORDER BY id', ERROR_CODES.NUMERIC_OVERFLOW);
+    assert.deepEqual(database.querySync('SELECT id FROM t WHERE n >= 10 OR n + 2147483640 > 0 ORDER BY id').toRows(), [{ id: 1 }, { id: 2 }, { id: 4 }, { id: 5 }]);
+
+    // A guarded division is not computed for the row with zero, so no diagnostic counts that row.
+    const guarded = database.querySync('SELECT id FROM t WHERE n <> 0 AND 10 / n > 1 ORDER BY id');
+    assert.deepEqual(guarded.toRows(), [{ id: 2 }]);
+    assert.deepEqual(guarded.diagnostics, []);
+    const unguarded = database.querySync('SELECT id FROM t WHERE 10 / n > 1 AND n <> 0 ORDER BY id');
+    assert.deepEqual(unguarded.toRows(), [{ id: 2 }]);
+    assert.deepEqual(unguarded.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.count]), [['division_by_zero', 1]]);
+
+    // The three-valued answers stay the same when the right side is computed for some rows only.
+    // Grain: one row for each pair of a left value and a divisor. The right side is TRUE for 5, FALSE for 20, and NULL for 0 and for NULL.
+    const sides = [true, false, null].flatMap((flag) => [5, 20, 0, null].map((d) => ({ flag, d })));
+    database.register('sides', sides.map((row, index) => ({ id: index, ...row })));
+    const right = (/** @type {number|null} */ d) => (d === null || d === 0 ? null : 10 / d > 1);
+    const and = (/** @type {boolean|null} */ a, /** @type {boolean|null} */ b) => (a === false || b === false ? false : a === null || b === null ? null : true);
+    const or = (/** @type {boolean|null} */ a, /** @type {boolean|null} */ b) => (a === true || b === true ? true : a === null || b === null ? null : false);
+    const logic = database.querySync('SELECT (flag AND 10 / d > 1) AS both, (flag OR 10 / d > 1) AS either FROM sides ORDER BY id');
+    assert.deepEqual(logic.toRows(), sides.map((row) => ({ both: and(row.flag, right(row.d)), either: or(row.flag, right(row.d)) })));
+    // AND divides in the rows where flag is TRUE or NULL, and OR in the rows where it is FALSE or NULL. Each of those has one row with zero.
+    assert.deepEqual(logic.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.count]), [['division_by_zero', 4]]);
 });
 
 test('a result that leaves the range of its type is an error and never wraps around', () => {

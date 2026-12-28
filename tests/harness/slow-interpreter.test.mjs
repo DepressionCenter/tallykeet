@@ -126,8 +126,11 @@ test('the slow interpreter follows the rules of the native profile in cases that
     assert.deepEqual(rowsOf('SELECT x AS x, COUNT(*) AS n FROM x GROUP BY x ORDER BY x NULLS FIRST'), [[null, 1], [-Infinity, 1], [-0, 2], [1.5, 1], [NaN, 2]]);
     assert.deepEqual(rowsOf('SELECT MAX(x) AS top, MIN(x) AS low FROM x'), [[NaN, -Infinity]]);
 
-    // The four choices of the executor that a statement can observe.
-    assert.equal(codeOf('SELECT (FALSE AND 2147483647 + 1 > 0) AS v'), ERROR_CODES.NUMERIC_OVERFLOW.code);
+    // The rules of decision record 0008 for the parts of an expression that are computed.
+    assert.deepEqual(rowsOf('SELECT (FALSE AND 2147483647 + 1 > 0) AS a, (TRUE OR 2147483647 + 1 > 0) AS b'), [[false, true]]);
+    assert.equal(codeOf('SELECT (NULL AND 2147483647 + 1 > 0) AS v'), ERROR_CODES.NUMERIC_OVERFLOW.code);
+    assert.equal(codeOf('SELECT (2147483647 + 1 > 0 AND FALSE) AS v'), ERROR_CODES.NUMERIC_OVERFLOW.code);
+    assert.equal(codeOf('SELECT 1 IN (1, 2147483647 + 1) AS v'), ERROR_CODES.NUMERIC_OVERFLOW.code);
     assert.deepEqual(rowsOf('SELECT (2147483647 + 1) + NULL AS v'), [[null]]);
     assert.deepEqual(rowsOf('SELECT CASE WHEN TRUE THEN 1 ELSE 2147483647 + 1 END AS a, COALESCE(1, 2147483647 + 1) AS b'), [[1, 1]]);
     assert.deepEqual(rowsOf('SELECT 2147483647 + 1 AS v LIMIT 0'), []);
@@ -198,13 +201,16 @@ test('the engine and the slow interpreter agree on an empty table, on hostile ke
         'SELECT x * 0 AS zero, x / x AS one, x - x AS none, -x AS turned FROM x ORDER BY x',
         'SELECT x = x AS same, x > 1e308 AS huge, x IN (0, 1.5e0) AS listed FROM x ORDER BY x',
         'SELECT (FALSE AND 2147483647 + 1 > 0) AS v',
+        'SELECT (TRUE AND 2147483647 + 1 > 0) AS v',
+        'SELECT x AS x FROM x WHERE x <> 0 AND 1 / x > 0',
+        'SELECT x AS x FROM x WHERE 1 / x > 0 OR x = 0',
         'SELECT (2147483647 + 1) + NULL AS v',
         'SELECT 2147483647 + 1 AS v LIMIT 0',
         'SELECT 1 / 0 AS v LIMIT 0'
     ], { everyNthAlsoAsync: 1 });
     assertNoDifference(comparison.differing, 'over the hand-written tables');
-    // Every statement but one gives a result. The one with AND fails on both sides, because its right side is computed.
-    assert.deepEqual({ compared: comparison.compared, results: comparison.results }, { compared: 20, results: 19 });
+    // Every statement but one gives a result. The one with TRUE AND fails on both sides, because TRUE does not decide AND.
+    assert.deepEqual({ compared: comparison.compared, results: comparison.results }, { compared: 23, results: 22 });
 });
 
 /* ### The tools of the comparison ### */

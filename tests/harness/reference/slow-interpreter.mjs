@@ -30,10 +30,14 @@
 // not copy a loop from the executor. A rule that is hard to write simply is a reason to
 // ask whether the rule is right.
 //
-// Four choices of the executor are rules here as well, because a statement can observe them:
-// - Both sides of an operator are computed for every row. AND and OR do not stop at the
-//   first side that decides the answer, so an error on the other side still happens.
-// - An operator with an operand of the type NULL gives NULL, and it computes neither side.
+// A statement can observe which parts of an expression are computed, because a part can
+// fail or count a row for a diagnostic. Decision record 0008 fixes the rules, and they are
+// rules here as well:
+// - AND and OR compute their left side first. When it decides the answer of a row, FALSE
+//   for AND and TRUE for OR, the right side is not computed for that row.
+// - Every other operator computes both sides for every row, and IN computes every item of its list.
+// - An arithmetic operator, a text operator, or a comparison with an operand of the type NULL
+//   gives NULL, and it computes neither side.
 // - CASE computes a branch only for a row that reaches it, and COALESCE computes an
 //   argument only for a row in which every earlier argument is NULL.
 // - A statement with LIMIT 0 computes nothing for any row, so no row can fail and no
@@ -220,6 +224,10 @@ function evaluate(expression, row, notes) {
             return (compute(expression.operand) === null) !== expression.negated;
         case 'logic': {
             const left = compute(expression.left);
+            // FALSE decides AND, and TRUE decides OR. The right side is then not computed.
+            if (left === (expression.operator === 'OR')) {
+                return left;
+            }
             const right = compute(expression.right);
             return expression.operator === 'AND' ? and(left, right) : or(left, right);
         }
