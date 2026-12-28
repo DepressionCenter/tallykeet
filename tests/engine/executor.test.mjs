@@ -31,6 +31,7 @@ import { GroupTable } from '../../src/exec/group-table.js';
 import { compileExpression } from '../../src/exec/expressions.js';
 import { aggregateOperator } from '../../src/exec/operators/aggregate.js';
 import { scanOperator } from '../../src/exec/operators/scan.js';
+import { createResultCollector } from '../../src/exec/result.js';
 import { arithmetic, compare, divide, logic, not } from '../../src/exec/kernels.js';
 import { concatVectors, constantVector, createValidity, gather, makeVector, setNull, sliceVector, valueAt } from '../../src/exec/vectors.js';
 import { BUILT_IN_FUNCTIONS } from '../../src/functions/builtins.js';
@@ -315,6 +316,41 @@ test('the aggregation operator counts its result before it builds it, and gives 
     assert.equal(operator.next(), null);
     operator.close();
     assert.equal(released, reserved.reduce((total, bytes) => total + bytes, 0));
+});
+
+test('the result counts its arrays before it builds them, and checks the limits once more when they are complete', () => {
+    const columns = [{ position: 1, name: 'x', type: INTEGER, nullable: true, lineage: [] }];
+    /**
+     * @param {boolean} slowCopy True to let the time limit pass while the arrays are built.
+     * @returns {{finish: () => import('../../src/database.js').QueryResult, reserved: Array<number>}}
+     */
+    const collect = (slowCopy) => {
+        const real = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 1000, timeMs: 50 } }).context;
+        /** @type {Array<number>} */
+        const reserved = [];
+        let elapsed = 0;
+        const context = {
+            ...real,
+            elapsedMs: () => elapsed,
+            reserve(/** @type {number} */ bytes) {
+                reserved.push(bytes);
+                real.reserve(bytes);
+                // The third count is the one for the arrays, so the clock moves while they are built.
+                elapsed = slowCopy && reserved.length === 3 ? 51 : elapsed;
+            }
+        };
+        const collector = createResultCollector(columns, context);
+        collector.add({ length: 2, columns: [vectorOf(INTEGER, [1, 2])] });
+        collector.add({ length: 2, columns: [vectorOf(INTEGER, [null, 4])] });
+        return { finish: () => collector.finish([]), reserved };
+    };
+    const quick = collect(false);
+    assert.deepEqual(quick.finish().toRows(), [{ x: 1 }, { x: 2 }, { x: null }, { x: 4 }]);
+    // Two batches of two INTEGER values, the second with a validity bitmap of one byte. Then the array of four values with its bitmap.
+    assert.deepEqual(quick.reserved, [8, 9, 17]);
+
+    const slow = collect(true);
+    assert.throws(() => slow.finish(), (error) => error instanceof TallykeetError && error.code === ERROR_CODES.RESOURCE_LIMIT.code && /longer than its time limit of 50 milliseconds/.test(error.message));
 });
 
 test('both drivers give back the memory of one step before the next step starts', async () => {

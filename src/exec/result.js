@@ -23,6 +23,7 @@
 
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { SQL_TYPES } from '../core/types.js';
+import { checkStatement } from './driver.js';
 import { concatVectors, isValid, slotBytes, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
@@ -80,7 +81,7 @@ function hasNull(vector) {
 /**
  * Creates the object that gathers the batches of one statement.
  * @param {Array<import('../database.js').ResultColumn>} columns The columns of the result.
- * @param {import('../core/operators.js').ExecutionContext} context The context of the statement, for the memory limit.
+ * @param {import('../core/operators.js').ExecutionContext} context The context of the statement, for its limits.
  * @param {number} [maxRows] The most rows the result may hold.
  * @returns {{add: (batch: Batch) => void, finish: (diagnostics: Array<import('../core/diagnostics.js').Diagnostic>) => import('../database.js').QueryResult}}
  *     add takes the next batch, and finish returns the result.
@@ -112,6 +113,8 @@ export function createResultCollector(columns, context, maxRows) {
             const vectors = columns.map((column, index) => concatVectors(column.type, batches.map((batch) => batch.columns[index])));
             // The result object would keep the batches alive for as long as it lives.
             batches.length = 0;
+            // The copy is the last step of a statement, and it can take the statement past a limit like any other step.
+            checkStatement(context);
             return {
                 columns,
                 rowCount,
