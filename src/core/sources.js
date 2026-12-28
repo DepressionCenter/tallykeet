@@ -49,7 +49,7 @@ export const FILTER_OPERATORS = Object.freeze({
  * A request for data from a source. It lists what the query needs. The source may apply
  * less than what is asked, and it must say what it applied.
  * @typedef {object} ScanRequest
- * @property {Array<string>} columns The columns the query reads. The source returns at least these.
+ * @property {Array<string>} columns The columns the query reads. Every batch holds exactly these columns, in this order.
  * @property {Array<SourceFilter>} [filters] Comparisons that every returned row should pass.
  * @property {Array<{column: string, descending: boolean, nullsFirst: boolean}>} [order] The order the query wants.
  * @property {number} [limit] The most rows the query needs. A source must not apply it

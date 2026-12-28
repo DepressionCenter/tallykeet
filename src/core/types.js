@@ -39,7 +39,9 @@ export const SQL_TYPES = Object.freeze({
     INTERVAL: 'INTERVAL',
     LIST: 'LIST',
     STRUCT: 'STRUCT',
-    ANY: 'ANY'
+    ANY: 'ANY',
+    // The type of a NULL that nothing else gives a type, such as the literal NULL.
+    NULL: 'NULL'
 });
 
 // A DECIMAL with more digits than this is rejected.

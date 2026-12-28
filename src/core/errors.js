@@ -27,14 +27,17 @@
 export const ERROR_CATEGORIES = Object.freeze({
     PARSE: 'parse error',
     NAME: 'unknown or ambiguous name',
+    GROUPING: 'grouping error',
     TYPE: 'type error',
+    RANGE: 'value out of range',
     UNSUPPORTED: 'unsupported feature',
     CARDINALITY: 'cardinality violation',
     RESOURCE: 'resource limit',
     SOURCE: 'source error',
     CANCELLED: 'cancelled',
     USAGE: 'incorrect use of the interface',
-    ADDIN: 'add-in error'
+    ADDIN: 'add-in error',
+    INTERNAL: 'defect in the engine'
 });
 
 /**
@@ -46,7 +49,7 @@ export const ERROR_CATEGORIES = Object.freeze({
 /**
  * Stable error codes. The first digit groups codes by the stage that raises them:
  * 1 parsing, 2 name resolution, 3 types, 4 execution, 5 resources, 6 sources and the
- * catalog, 7 the host interface and add-ins, 9 features that are not built.
+ * catalog, 7 the host interface and add-ins, 9 features that are not built and defects of the engine.
  * Add a code here before raising a new kind of error. Never reuse or renumber a code.
  * @readonly
  * @type {Readonly<Record<string, Readonly<ErrorDefinition>>>}
@@ -58,10 +61,12 @@ export const ERROR_CODES = Object.freeze({
     UNKNOWN_COLUMN: Object.freeze({ code: 'TK2002', category: ERROR_CATEGORIES.NAME }),
     AMBIGUOUS_COLUMN: Object.freeze({ code: 'TK2003', category: ERROR_CATEGORIES.NAME }),
     UNKNOWN_FUNCTION: Object.freeze({ code: 'TK2004', category: ERROR_CATEGORIES.NAME }),
+    GROUPING_ERROR: Object.freeze({ code: 'TK2005', category: ERROR_CATEGORIES.GROUPING }),
     TYPE_MISMATCH: Object.freeze({ code: 'TK3001', category: ERROR_CATEGORIES.TYPE }),
     INVALID_CAST: Object.freeze({ code: 'TK3002', category: ERROR_CATEGORIES.TYPE }),
     CARDINALITY_VIOLATION: Object.freeze({ code: 'TK4001', category: ERROR_CATEGORIES.CARDINALITY }),
     CANCELLED: Object.freeze({ code: 'TK4002', category: ERROR_CATEGORIES.CANCELLED }),
+    NUMERIC_OVERFLOW: Object.freeze({ code: 'TK4003', category: ERROR_CATEGORIES.RANGE }),
     RESOURCE_LIMIT: Object.freeze({ code: 'TK5001', category: ERROR_CATEGORIES.RESOURCE }),
     SOURCE_CHANGED: Object.freeze({ code: 'TK6001', category: ERROR_CATEGORIES.SOURCE }),
     SOURCE_FAILED: Object.freeze({ code: 'TK6002', category: ERROR_CATEGORIES.SOURCE }),
@@ -69,7 +74,8 @@ export const ERROR_CODES = Object.freeze({
     ADDIN_REJECTED: Object.freeze({ code: 'TK7002', category: ERROR_CATEGORIES.ADDIN }),
     CAPABILITY_NOT_GRANTED: Object.freeze({ code: 'TK7003', category: ERROR_CATEGORIES.ADDIN }),
     UNSUPPORTED_FEATURE: Object.freeze({ code: 'TK9001', category: ERROR_CATEGORIES.UNSUPPORTED }),
-    NOT_IMPLEMENTED: Object.freeze({ code: 'TK9002', category: ERROR_CATEGORIES.UNSUPPORTED })
+    NOT_IMPLEMENTED: Object.freeze({ code: 'TK9002', category: ERROR_CATEGORIES.UNSUPPORTED }),
+    INTERNAL_ERROR: Object.freeze({ code: 'TK9003', category: ERROR_CATEGORIES.INTERNAL })
 });
 
 /**
@@ -114,8 +120,20 @@ export class TallykeetError extends Error {
  * Creates the error for a part of the interface that exists and has no behavior yet.
  * @param {string} operation The thing the caller tried to do, as it should read after
  *     "Tallykeet cannot", such as "run a query".
+ * @param {ErrorDetails} [details] Position, profile, and suggestion.
  * @returns {TallykeetError} An error with the code NOT_IMPLEMENTED.
  */
-export function notImplemented(operation) {
-    return new TallykeetError(ERROR_CODES.NOT_IMPLEMENTED, `Tallykeet cannot ${operation} yet. This part of the engine is not built.`);
+export function notImplemented(operation, details) {
+    return new TallykeetError(ERROR_CODES.NOT_IMPLEMENTED, `Tallykeet cannot ${operation} yet. This part of the engine is not built.`, details);
+}
+
+/**
+ * Creates the error for a state that the engine's own rules exclude. Seeing this error
+ * always means that the engine has a defect.
+ * @param {string} finding What the engine found, as a full sentence that holds no data value.
+ * @returns {TallykeetError} An error with the code INTERNAL_ERROR.
+ */
+export function internalError(finding) {
+    return new TallykeetError(ERROR_CODES.INTERNAL_ERROR, `Tallykeet found a defect in itself. ${finding}`,
+        { suggestion: 'Report this message and the statement, without its data, to the maintainers of Tallykeet.' });
 }

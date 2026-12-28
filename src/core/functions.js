@@ -72,12 +72,15 @@ export const REVIEW_STATUSES = Object.freeze({
  * @property {boolean} [deterministic] True when equal arguments always give an equal result. Defaults to false for JavaScript functions.
  * @property {string} [onNull] One of NULL_HANDLING. Defaults to RETURN_NULL.
  * @property {boolean} [vectorized] True when a scalar function takes whole columns with their validity bitmaps.
+ * @property {boolean} [neverNull] True when the result is never NULL, such as the result of COUNT.
  * @property {Array<number>} [lineageArguments] Positions of the arguments whose values reach the result.
  *     When absent, lineage assumes that every argument does.
  */
 
 /**
- * An aggregate that works one value at a time. The built-in aggregates have this shape.
+ * An aggregate that works one value at a time. This shape and ReducerAggregate are the
+ * two shapes for an aggregate that a host registers.
+ * TODO: wrap both shapes as a GroupedAggregate, so that the hash aggregation operator can run them.
  * @template State
  * @typedef {object} IncrementalAggregate
  * @property {() => State} init Creates the state for an empty group.
@@ -86,6 +89,22 @@ export const REVIEW_STATUSES = Object.freeze({
  * @property {(state: State) => unknown} final Returns the result for a group. It must not change the state.
  * @property {(state: State, ...values: Array<unknown>) => void} [inverse] Takes one row out of a group, for sliding windows.
  *     An aggregate that has it must state its numerical error.
+ */
+
+/**
+ * An aggregate that works on a whole batch of rows and keeps the state of every group
+ * in arrays indexed by group number. The hash aggregation operator runs this shape, and
+ * the built-in aggregates are written in it.
+ * @template State
+ * @typedef {object} GroupedAggregate
+ * @property {() => State} init Creates the state of one use of the aggregate in one statement, with no groups yet.
+ * @property {(state: State, groupCount: number, groups: Int32Array, length: number, args: Array<import('./columns.js').ColumnVector>) => void} step
+ *     Adds a batch of rows. Row i belongs to group groups[i], and every group number is below groupCount.
+ *     A row whose argument is NULL is skipped.
+ * @property {(target: State, targetGroupCount: number, other: State, groupMap: Int32Array, count: number) => void} merge
+ *     Adds group j of the other state to group groupMap[j] of the target, for every j below count.
+ * @property {(state: State, groupCount: number) => import('./columns.js').ColumnVector} final
+ *     Returns one value for each group. It must not change the state.
  */
 
 /**
@@ -102,9 +121,11 @@ export const REVIEW_STATUSES = Object.freeze({
  * @property {string} kind One of FUNCTION_KINDS.
  * @property {FunctionSignature} signature Argument and result types.
  * @property {string} language One of FUNCTION_LANGUAGES.
- * @property {string} status One of REVIEW_STATUSES.
+ * @property {string} [status] One of REVIEW_STATUSES. Absent for a function that the reference databases judge
+ *     and that waits for no statistician, such as UPPER or AVG.
  * @property {Array<string>} profiles The dialect profiles that offer the function. An empty list means every profile.
- * @property {Function|IncrementalAggregate<unknown>} implementation The code that computes the result.
+ * @property {Function|IncrementalAggregate<any>|GroupedAggregate<any>} implementation The code that computes the result.
+ *     A built-in scalar function takes one value for each argument and returns one value. A built-in aggregate is a GroupedAggregate.
  */
 
 export {};
