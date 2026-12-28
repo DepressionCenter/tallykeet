@@ -66,6 +66,7 @@ Each row gives the assumption this draft works under, so that work can start wit
 | 16 | Is the nine-tab data dictionary export still the goal for DataLaVista? | Not assumed. `DATA_DICTIONARY` returns one flat relation, and a host can shape it into either export. | Phase 5 |
 | 17 | Should `ISBLANK` count a value that is not a number (NaN) as blank? The maintainer answered the other points of section 9.9 on 2026-12-28. | Yes | Phase 1 |
 | 18 | Which ideas of sections 23.6 and 23.7 are worth building after version 1.0, and in which order? | None is committed. Reading many files with the file name as a column, finding the header line, and `UNION ALL BY NAME` would come first, because the glucose exports need all three. | After 1.0 |
+| 19 | Which functions of section 23.8 would analysts use, and should the checks of section 23.9 against R and Python run in the workflow? | Nobody has asked analysts yet. The checks would run on a schedule, with the statistics of Phase 4. | Phase 4 |
 
 ### Conclusion
 

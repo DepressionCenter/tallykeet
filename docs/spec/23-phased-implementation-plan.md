@@ -289,6 +289,7 @@ Exit criteria:
 - Survival functions and more vendor syntax.
 - Cleaning data and combining files, as section 23.6 lists the ideas, with a geocoding add-in among them.
 - Tools that work on SQL text, as section 23.7 lists them: a verifier, a minifier, and a simplifier.
+- Functions that make common analysis easier, as section 23.8 lists the ideas: ranges of dates, short names for window functions, and functions for healthcare, operations, and finance.
 
 ### 23.3 Foundation pull requests
 
@@ -415,6 +416,93 @@ The maintainer added these three ideas on 2026-12-28. They also wait until after
 | Simplifier | Rewrites a statement into one that is easier to read and gives the same result. Examples are a subquery that becomes a join, a nested `CASE` that becomes a flat one, and a condition that is written twice. | The same result must hold for every input, including NULL and duplicate rows. Many rewrites that look right are wrong for one of those. Each rewrite therefore needs a proof or a test against the slow interpreter on generated data. A judgment of what is easier to read is a matter of opinion, so the tool shows its result as a suggestion and changes nothing by itself. |
 
 All three tools need a part that writes a syntax tree back as SQL text. The connectors of section 14.9 need the same part when they send a piece of a plan to a remote database, which section 23.2 also places after version 1.0. One printer can serve all of them.
+
+### 23.8 Functions that make common analysis easier
+
+The maintainer added these ideas on 2026-12-28. They are ideas for a later time, every name is a proposal, and some of them may never be built. The suggestions in the second and third table come from general experience with dashboards in healthcare, business operations, and finance. Nobody has asked analysts about them yet, and that should happen before any of them is built.
+
+The maintainer asked for table functions that give a range that people use often. Each one returns one column, so that it works after `IN`.
+
+| Function | Rows that it returns |
+|---|---|
+| `YEAR_RANGE(first_year, last_year)` | One row for each year, as a whole number |
+| `MONTH_RANGE(first_date, last_date)` | The first day of each month |
+| `DATE_RANGE(first_date, last_date)` | Every day |
+| `WEEKDAY_RANGE(first_date, last_date)` | Every day from Monday to Friday |
+| `WEEKEND_RANGE(first_date, last_date)` | Every Saturday and Sunday |
+| `BUSINESSDAY_RANGE(first_date, last_date [, calendar])` | Every weekday that is not a holiday of the calendar |
+
+- A statement could say `WHERE visit_date IN WEEKDAY_RANGE('2027-01-01', '2027-03-31')`. Standard SQL needs `IN (SELECT ... FROM ...)`, so the short form would be friendly syntax of the native profile.
+- The engine has no list of holidays. The host gives a calendar as a table of dates, because holidays differ by country, by state, and by employer.
+- `GENERATE_SERIES` of Phase 3 and the date dimension of section 8.6 already give the rows. These functions would be short names for common cases.
+- For whole years, `BETWEEN` does the same work. The functions for weekdays and business days save the most writing.
+
+The next table suggests functions for results that take long or fragile SQL today.
+
+| Field | Need | Suggested function | Notes |
+|---|---|---|---|
+| All | Each row as a share of its total | `PCT_OF_TOTAL(x [, PER group])` | Today this needs a window function or a join with a subquery. |
+| All | The latest row for each person or account | `LATEST_BY(value, time)` as an aggregate | Today this needs `ROW_NUMBER` and a filter. Section 4 lists `MAX_BY` from another engine as a model. |
+| All | Change between two numbers | `PCT_CHANGE(new, old)` | NULL when the old value is zero or NULL, with the diagnostic for a division by zero. |
+| All | A number as a band, such as an age group | `BAND(x, 18, 40, 65)`, which returns a label such as "18 to 39" | Today this is a long `CASE`. |
+| All | Duplicate rows | `DEDUPLICATE` as a clause that keeps the first or the latest row of each key | It says how many rows it removed. |
+| Healthcare | Age on a given day | `AGE_YEARS(birth_date, on_date)` | Counts birthdays that have passed. A birthday on February 29 needs a stated rule. |
+| Healthcare | Length of a stay | `LENGTH_OF_STAY(admitted, discharged)` | Counts midnights, which is the usual rule. A stay within one day is 0 or 1 by a stated option. |
+| Healthcare | A return within 30 days | `DAYS_SINCE_PREVIOUS(time PER person)` | It is the third table's `CHANGE_FROM_PREVIOUS` on a date. The definition of a readmission stays with the study. |
+| Healthcare | People present on each day | `EXPAND_PERIOD(start, end, unit)` as a table function | One row for each day of a stay, which a `GROUP BY` then counts. |
+| Healthcare | Stays or prescriptions that overlap | `MERGE_PERIODS(start, end PER person [, gap])` | Joins periods that overlap or that lie within a stated gap. Section 12 plans `SESSION_ID`, which is close to it. |
+| Operations | Working days between two dates | `BUSINESS_DAYS_BETWEEN(a, b [, calendar])`, `ADD_BUSINESS_DAYS(d, n [, calendar])` | With the calendar of the first table. |
+| Operations | Whether work met its deadline | `WITHIN_BUSINESS_DAYS(start, end, n [, calendar])` | TRUE, FALSE, or NULL while the work is open. |
+| Finance | Totals for the year, the quarter, or the month so far | `YTD(x, date)`, `QTD(x, date)`, `MTD(x, date)`, each with a fiscal form | They use the calendars of decision 0004. |
+| Finance | The same period one year earlier | `SAME_PERIOD_LAST_YEAR(x, date)`, `YOY_CHANGE(x, date)` | A leap day and a 53rd week need a stated rule. |
+| Finance | Growth over several years | `CAGR(first_value, last_value, years)` | A scalar function with a method sheet. |
+| Finance | Actual against budget | `VARIANCE_PCT(actual, budget)` | The sign rule differs for income and for cost, so the function takes it as an option. |
+| Finance | An average with weights | `WEIGHTED_AVG(x, weight)` | An aggregate with a method sheet. |
+
+The maintainer also asked for running totals, running averages, and comparisons with the previous or the next value. Standard SQL has all of them as window functions, and Phase 2 plans those. Section 11.6 plans `CUMSUM`, `DIFF`, and `MOVING_AVG` for Phase 4. Window syntax is hard to read, so the next table suggests names that say what they do. Each one would be defined as exactly one standard window expression, and it would give the same answer.
+
+| Suggested function | Standard SQL that it stands for |
+|---|---|
+| `RUNNING_SUM(x ORDER BY t [PER g])` | `SUM(x) OVER (PARTITION BY g ORDER BY t ROWS UNBOUNDED PRECEDING)` |
+| `RUNNING_AVG(x ORDER BY t [PER g])` | The same with `AVG` |
+| `RUNNING_COUNT`, `RUNNING_MIN`, `RUNNING_MAX` | The same with `COUNT`, `MIN`, and `MAX` |
+| `MOVING_AVG(x, n ORDER BY t [PER g])` | `AVG(x) OVER (... ROWS BETWEEN n - 1 PRECEDING AND CURRENT ROW)` |
+| `PREVIOUS(x ORDER BY t [PER g])` | `LAG(x) OVER (PARTITION BY g ORDER BY t)` |
+| `NEXT(x ORDER BY t [PER g])` | `LEAD(x) OVER (PARTITION BY g ORDER BY t)` |
+| `CHANGE_FROM_PREVIOUS(x ORDER BY t [PER g])` | `x - LAG(x) OVER (...)` |
+| `PCT_CHANGE_FROM_PREVIOUS(x ORDER BY t [PER g])` | `(x - LAG(x) OVER (...)) / LAG(x) OVER (...)` |
+| `RANK_IN(g ORDER BY x)`, `ROW_NUMBER_IN(g ORDER BY x)` | `RANK()` and `ROW_NUMBER()` over the group |
+| `FIRST_IN(g, x ORDER BY t)`, `LAST_IN(g, x ORDER BY t)` | `FIRST_VALUE` and `LAST_VALUE` with a frame over the whole group |
+
+These rules would apply to the functions of the third table:
+
+- `ORDER BY` is required. A running total without a stated order would depend on the order of the rows in the file.
+- `PER` names the group, as `PARTITION BY` does. It is one short word in the place where people forget the long one.
+- Rows that tie in the order get a stated rule and a diagnostic, because a running total over ties can differ between two runs.
+- The simplifier of section 23.7 could show the standard SQL for each call, so that a person can move the statement to another database.
+
+### 23.9 Checks against R and Python in continuous integration
+
+The maintainer asked on 2026-12-28 that the tests for statistical and mathematical functions run against R and Python, so that a result is checked against more than one reference. Section 22.2 already takes fixture values from R and SciPy, and a person runs the reference by hand. This idea makes the workflow run it.
+
+- A job installs R and Python with SciPy at pinned versions. A script for each fixture file runs the reference again and compares the output with the expected values in the file.
+- The job then fails for two different reasons: the engine no longer matches the file, or the reference no longer gives the values in the file.
+- Some functions are checked against both references and some against one, because not every function exists in both.
+- The job costs paid minutes. It would run on a schedule or when a person starts it, and not on every push. A change to the workflow needs the maintainer's agreement first.
+
+The hard part is to know which function of R or Python is the same as an SQL function. R has several functions for an average, and only one of them matches `AVG`. The next table is a first list from general knowledge. Each row counts only after a fixture file has confirmed it.
+
+| SQL | R | Python | Differences to watch |
+|---|---|---|---|
+| `AVG(x)` | `mean(x, na.rm = TRUE)` | `numpy.nanmean(x)` after NULL became NaN | `mean` with `trim`, `weighted.mean`, and `median` are other functions. Without `na.rm`, R returns NA where SQL skips NULL. |
+| `STDDEV_SAMP(x)` | `sd(x, na.rm = TRUE)` | `numpy.std(x, ddof=1)` | The default of `numpy.std` divides by n, which is `STDDEV_POP`. The default of pandas divides by n - 1. |
+| `STDDEV_POP(x)` | No function in base R | `numpy.std(x)` | In R it is computed from `sd` and the count. |
+| `VAR_SAMP(x)` | `var(x, na.rm = TRUE)` | `numpy.var(x, ddof=1)` | The same difference in the divisor. |
+| `MEDIAN(x)` | `median(x, na.rm = TRUE)` | `numpy.median(x)` | None known. |
+| `PERCENTILE_CONT(p)` | `quantile(x, p, type = 7)` | `numpy.percentile(x, 100 * p)` | R has nine types of quantile. Type 7 is its default. |
+| `PERCENTILE_DISC(p)` | `quantile(x, p, type = 1)` | `numpy.percentile(x, 100 * p, method='inverted_cdf')` | To be confirmed at the ends and for ties. |
+| `CORR(y, x)` | `cor(x, y)` | `scipy.stats.pearsonr(x, y)` | R needs `use = "complete.obs"` to skip a pair with a NULL. |
+| `INV_LOGIT(x)` | `plogis(x)` | `scipy.special.expit(x)` | Confirmed for SciPy in `tests/fixtures/inv-logit.json`. R is not confirmed. |
 
 ### Conclusion
 
