@@ -268,5 +268,8 @@ test('an expression that is nested or chained too deeply is refused before it ca
     parseError(chained(MAX_EXPRESSION_DEPTH + 10), ERROR_CODES.PARSE_ERROR.code, /nests or chains more than 200 parts/);
     parseError(`SELECT ${'NOT '.repeat(MAX_EXPRESSION_DEPTH + 10)}a`, ERROR_CODES.PARSE_ERROR.code, /nests or chains/);
     parseError(`SELECT ${'- '.repeat(MAX_EXPRESSION_DEPTH + 10)}a`, ERROR_CODES.PARSE_ERROR.code, /nests or chains/);
+    parseError(`SELECT a${' IS NULL'.repeat(MAX_EXPRESSION_DEPTH + 10)}`, ERROR_CODES.PARSE_ERROR.code, /nests or chains/);
+    parseError(`SELECT a${' IS NOT NULL'.repeat(10000)} AS x`, ERROR_CODES.PARSE_ERROR.code, /nests or chains/);
+    assert.equal(parseStatement(`SELECT a${' IS NULL'.repeat(MAX_EXPRESSION_DEPTH - 10)}`).items.length, 1);
     assert.equal(parseStatement(`SELECT a FROM t WHERE a IN (${Array.from({ length: 5000 }, (_, index) => index).join(', ')})`).items.length, 1);
 });

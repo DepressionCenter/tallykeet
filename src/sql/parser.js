@@ -255,8 +255,12 @@ export function parseStatement(sql) {
     /** @returns {Expression} */
     const parseIs = () => {
         let left = parseComparison();
+        let links = 0;
         while (isWord(peek(), 'IS')) {
             const token = advance();
+            // Each test wraps the expression so far, so a chain of tests counts toward the depth like any other chain.
+            descend(token);
+            links += 1;
             const negated = acceptWord('NOT');
             if (acceptWord('NULL')) {
                 left = { kind: 'isNull', operand: left, negated, position: positionOf(token) };
@@ -268,6 +272,7 @@ export function parseStatement(sql) {
                 throw unexpected(peek(), 'the word NULL');
             }
         }
+        depth -= links;
         return left;
     };
 
