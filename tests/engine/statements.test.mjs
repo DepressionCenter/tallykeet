@@ -29,7 +29,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Database, DIAGNOSTIC_CODES, ERROR_CODES, LINEAGE_KINDS, LINEAGE_ROLES, TallykeetError } from '../../src/index.js';
 import { checkStatement } from '../../src/exec/driver.js';
-import { MAX_ALIAS_EXPANSION } from '../../src/plan/binder.js';
+import { MAX_ALIAS_EXPANSION, MAX_BOUND_DEPTH } from '../../src/plan/binder.js';
 
 /**
  * Creates a Database with a small synthetic table.
@@ -253,6 +253,24 @@ test('aliases that build on each other are refused once their expressions grow p
         assert.ok(error.position !== undefined);
     }
     statementError(database, `${doubling(40)} FROM emp WHERE a40 > 0`, ERROR_CODES.RESOURCE_LIMIT);
+});
+
+test('a chain of aliases that nests too deep is refused and never overflows the call stack', () => {
+    const database = createDatabase();
+    // Each item names the alias before it once, so the expression gains a level with every item and never doubles.
+    const chain = (/** @type {number} */ links, /** @type {(alias: string) => string} */ step) =>
+        `SELECT TRUE AS a0${Array.from({ length: links }, (_, index) => `, ${step(`a${index}`)} AS a${index + 1}`).join('')} WHERE a${links}`;
+    assert.equal(database.querySync(chain(100, (alias) => alias)).rowCount, 1);
+    for (const links of [MAX_BOUND_DEPTH, 3000, 9000]) {
+        const error = statementError(database, chain(links, (alias) => alias), ERROR_CODES.RESOURCE_LIMIT, new RegExp(`nests more than ${MAX_BOUND_DEPTH} parts`));
+        assert.match(String(error.suggestion), /shorter chain of aliases/);
+        assert.ok(error.position !== undefined);
+    }
+    statementError(database, chain(3000, (alias) => `NOT ${alias}`), ERROR_CODES.RESOURCE_LIMIT, /nests more than/);
+
+    // Two aliases that are each close to the deepest expression the parser accepts stay under the limit together.
+    const deep = `SELECT ${'NOT '.repeat(190)}TRUE AS a0, ${'NOT '.repeat(190)}a0 AS a1`;
+    assert.equal(database.querySync(deep).toRows()[0].a1, true);
 });
 
 /* ### Errors ### */

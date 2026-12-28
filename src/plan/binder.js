@@ -56,6 +56,13 @@ import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
 // expression with every step. The limit stops such a statement before it takes long to bind.
 export const MAX_ALIAS_EXPANSION = 10000;
 
+// The most parts that an expression may nest once every SELECT alias in it is replaced by the
+// expression it names. The parser limits what is written, but an alias that names another alias
+// adds the depth of both, so a chain of aliases can be deeper than anything the parser accepts.
+// The limit keeps the binder, and every later stage that walks the expression, inside the call
+// stack of the platform.
+export const MAX_BOUND_DEPTH = 400;
+
 /**
  * @param {SqlType} type
  * @returns {boolean} True for a type that a condition can have. An untyped NULL counts, because NULL is a truth value.
@@ -75,7 +82,8 @@ function isCondition(type) {
  * @returns {import('./bound.js').BoundSelect} The bound statement. Binding reads no data.
  * @throws {TallykeetError} With a code for an unknown or ambiguous name, a type mismatch, a
  *     grouping error, a part of SQL that is not built, or expressions that grow past
- *     MAX_ALIAS_EXPANSION through reused aliases. No message holds a data value.
+ *     MAX_ALIAS_EXPANSION or nest deeper than MAX_BOUND_DEPTH through reused aliases.
+ *     No message holds a data value.
  */
 export function bindSelect(statement, environment) {
     /* ### The table ### */
@@ -125,6 +133,8 @@ export function bindSelect(statement, environment) {
     // How many alias expansions enclose the expression that is being bound, and how many parts they have produced so far.
     let aliasDepth = 0;
     let expandedParts = 0;
+    // How many expressions enclose the one that is being bound, aliases replaced.
+    let nesting = 0;
 
     /* ### Errors ### */
 
@@ -427,6 +437,24 @@ export function bindSelect(statement, environment) {
      * @returns {BoundExpression}
      */
     function bindExpression(node, context) {
+        nesting += 1;
+        if (nesting > MAX_BOUND_DEPTH) {
+            throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT,
+                `An expression nests more than ${MAX_BOUND_DEPTH} parts once its SELECT aliases are replaced by the expressions they name.`,
+                { position: node.position, suggestion: 'Use a shorter chain of aliases. An alias that names another alias is as deep as both of their expressions together.' });
+        }
+        const bound = bindPart(node, context);
+        nesting -= 1;
+        return bound;
+    }
+
+    /**
+     * Binds one part of an expression. Only bindExpression calls it, so that every part counts toward the limits.
+     * @param {Expression} node
+     * @param {BindContext} context
+     * @returns {BoundExpression}
+     */
+    function bindPart(node, context) {
         if (aliasDepth > 0) {
             expandedParts += 1;
             if (expandedParts > MAX_ALIAS_EXPANSION) {
