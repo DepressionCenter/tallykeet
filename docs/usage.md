@@ -126,10 +126,50 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - The operators `+`, `-`, `*`, `/`, `||`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, and `NOT`
 - `IS NULL`, `IS NOT NULL`, `IN` and `NOT IN` with a list of values, and `CASE WHEN`
 - The functions `COALESCE`, `NULLIF`, `UPPER`, and `LOWER`
+- The functions for empty and blank values in "Clean empty and blank values" below, and `STARTSWITH`, `ENDSWITH`, `STARTSWITH_BLANK`, and `ENDSWITH_BLANK`
 - The aggregates `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX`
 - A `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, and later `SELECT` items
 
 Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Joins, subqueries, window functions, `DISTINCT`, `LIKE`, `CAST`, dates, and parameters are among the parts that are not built.
+
+### Clean empty and blank values
+
+A file can hold an empty text, a space, or an invisible character where a value is missing. SQL does not treat these as NULL, so `COALESCE` and `IS NULL` do not find them. The functions in this table do.
+
+| Counts as missing | Test | Replace a value | First value that is not missing |
+|---|---|---|---|
+| NULL | `x IS NULL` | `COALESCE(x, r)` | `COALESCE(a, b, ...)` |
+| NULL and an empty text | `ISEMPTY(x)` | `IFEMPTY(x, r)` | `COALESCE_EMPTY(a, b, ...)` |
+| NULL, an empty text, a text of blank characters only, and NaN | `ISBLANK(x)` | `IFBLANK(x, r)` | `COALESCE_BLANK(a, b, ...)` |
+
+A blank character is one that nobody can see, such as a space, a tab, a line break, a no-break space, or a byte-order mark. One space is enough to make a value blank.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+database.register('visits', [
+    { id: 1, site: 'north' },
+    { id: 2, site: '' },
+    { id: 3, site: ' ' },
+    { id: 4, site: 'north ' }
+]);
+const result = database.querySync(
+    "SELECT id, IFEMPTY(site, 'none') AS a, IFBLANK(site, 'none') AS b, ENDSWITH_BLANK(site) AS c FROM visits ORDER BY id"
+);
+console.log(result.toRows());
+// { id: 1, a: 'north', b: 'north', c: false }
+// { id: 2, a: 'none', b: 'none', c: false }
+// { id: 3, a: ' ', b: 'none', c: true }
+// { id: 4, a: 'north ', b: 'north ', c: true }
+```
+
+- `IFEMPTY` and `IFBLANK` return the replacement as you wrote it. `COALESCE_EMPTY` and `COALESCE_BLANK` return NULL when every value is missing.
+- None of these functions trims a value. `STARTSWITH_BLANK` and `ENDSWITH_BLANK` find the values that have a blank character at the start or the end.
+- Zero and FALSE are values, and no function counts them as missing.
+- `STARTSWITH(x, 'ab')` and `ENDSWITH(x, 'ab')` look for a text at the start or the end. They tell upper-case letters from lower-case ones.
+
+[Decision 0009](decisions/0009-empty-and-blank-values.md) has the full rules.
 
 ### Rules that can surprise
 
