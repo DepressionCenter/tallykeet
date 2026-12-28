@@ -27,7 +27,7 @@
 
 import { NOT_READY } from '../../core/operators.js';
 import { splitByTruth } from '../kernels.js';
-import { gatherBatch } from '../vectors.js';
+import { copyBytes, gatherBatch } from '../vectors.js';
 
 /**
  * Creates a filter. A row passes only when the condition is true. A row for which the
@@ -56,7 +56,12 @@ export function filterOperator(input, condition) {
                 return batch;
             }
             // A batch with no passing row is not handed on. The driver calls next again.
-            return split.trueCount === 0 ? NOT_READY : gatherBatch(batch, split.trueRows, split.trueCount);
+            if (split.trueCount === 0) {
+                return NOT_READY;
+            }
+            // The passing rows are copied. The copy counts toward the memory limit until the driver has handed it on.
+            context.reserveTemporary(copyBytes(batch.columns, split.trueCount));
+            return gatherBatch(batch, split.trueRows, split.trueCount);
         },
         close() {
             input.close();

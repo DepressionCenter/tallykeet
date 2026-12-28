@@ -30,7 +30,7 @@ import { NULL_HANDLING } from '../core/functions.js';
 import { isNullType } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { arithmetic, compare, concatenate, divide, isNull, logic, negate, not, splitByTruth } from './kernels.js';
-import { allocateValues, constantVector, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, scatter, setNull, slotBytes, valueAt, vectorBytes } from './vectors.js';
+import { allocateValues, constantVector, copyBytes, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, scatter, setNull, slotBytes, valueAt, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
@@ -62,10 +62,18 @@ function evaluateRows(expression, batch, context, rows, count) {
         return expression.evaluate(batch, context);
     }
     if (expression.total) {
-        return gather(expression.evaluate(batch, context), rows, count);
+        const everyRow = expression.evaluate(batch, context);
+        context.reserveTemporary(copyBytes([everyRow], count));
+        return gather(everyRow, rows, count);
     }
-    // An expression that can fail or report must not see a row that was not asked for.
-    return expression.evaluate(gatherBatch(batch, rows, count), context);
+    // An expression that can fail or report must not see a row that was not asked for, so it gets
+    // a copy of the listed rows. The copy is counted only while the expression runs. A CASE
+    // with many branches makes one such copy after another, and never holds two of them.
+    const bytes = copyBytes(batch.columns, count);
+    context.reserve(bytes);
+    const result = expression.evaluate(gatherBatch(batch, rows, count), context);
+    context.release(bytes);
+    return result;
 }
 
 /**

@@ -68,6 +68,7 @@ The plan of a statement is a chain, read from the source upward: scan, filter fo
 - The source for an array of objects builds a typed column the first time a statement reads it and keeps it for later statements.
 - The grouping operator counts its group table, the state of every aggregate, and its result. The sort counts the rows that it holds. Text that an operator keeps counts in full, with two bytes for each character, also when the rows of the host hold the same text.
 - The result counts every batch that it gathers. When the statement ends it also counts the arrays of the result, before it builds them, because the batches and the arrays exist together for a moment.
+- A filter counts the copy that it makes of the rows that pass. A `CASE` or a `COALESCE` counts the copy of the rows that it gives to a branch, for as long as the branch runs.
 - Each part of an expression counts the vector that it computes for a batch toward the memory limit, through `reserveTemporary` of the context. New text counts in full. Text that a part only passes on counts as one slot for each row. The driver gives this memory back after each step.
 - A scan request carries a function named `reserve`. A source that keeps storage of its own calls it with the size of the columns that the scan reads, before it builds any of them. The source for an array of objects counts a column in every statement that reads it, so a statement counts the same memory every time it runs.
 

@@ -560,6 +560,26 @@ test('the typed columns that a statement reads count toward its memory limit, al
     assert.equal(valueOf(small, 'SELECT COUNT(*) AS n FROM t'), 10000);
 });
 
+test('the copies that a filter and a CASE make of some rows count toward the memory limit while they exist', () => {
+    // Grain: 2,048 rows with 100 DOUBLE columns, positive in every second row. The typed columns take 1,664,000 bytes.
+    const columnCount = 100;
+    const rows = Array.from({ length: 2048 }, (_, row) => Object.fromEntries(Array.from({ length: columnCount }, (_, column) => [`x${column}`, row % 2 === 0 ? 0.5 : -0.5])));
+    const everyColumn = Array.from({ length: columnCount }, (_, column) => `x${column}`).join(', ');
+    // The filter copies the 1,024 passing rows of all 100 columns, which is 819,200 bytes more.
+    const filtered = `SELECT 1 AS k FROM t WHERE COALESCE(${everyColumn}) > 0 LIMIT 1`;
+    const tight = new Database({ limits: { memoryBytes: 1700000 } });
+    tight.register('t', rows);
+    statementError(tight, filtered, ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 1700000 bytes/);
+
+    const roomy = new Database({ limits: { memoryBytes: 3500000 } });
+    roomy.register('t', rows);
+    assert.equal(roomy.querySync(filtered).rowCount, 1);
+    // Each of the 50 divisions sees a copy of the 1,024 rows that no earlier branch took, with the 51 columns that the statement reads.
+    // One copy takes about 420,000 bytes. Fifty of them together would not fit the limit, so each one has to be given back before the next.
+    const branches = Array.from({ length: 50 }, (_, index) => `WHEN x${index} / x${index + 1} > 5e0 THEN ${index}e0`).join(' ');
+    assert.deepEqual(roomy.querySync(`SELECT CASE WHEN x0 > 0 THEN -1e0 ${branches} ELSE -2e0 END AS v FROM t WHERE x0 < 0 LIMIT 1`).toRows(), [{ v: -2 }]);
+});
+
 test('the arrays of a result count toward the memory limit on top of the batches they are built from', () => {
     // Grain: 100,000 rows without a column. The batches of the computed INTEGER column take 400,000 bytes,
     // and the array of the result takes 400,000 more while the batches still exist.

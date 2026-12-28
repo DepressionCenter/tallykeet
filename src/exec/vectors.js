@@ -226,6 +226,21 @@ export function gatherBatch(batch, indexes, count) {
 }
 
 /**
+ * Says how much memory a copy of some rows of vectors takes, before the copy is made.
+ * The copy shares the text of a text vector, so such a vector costs one slot for each row.
+ * @param {ReadonlyArray<ColumnVector>} vectors The vectors that gather or gatherBatch will copy from.
+ * @param {number} count How many rows the copy holds.
+ * @returns {number} Bytes.
+ */
+export function copyBytes(vectors, count) {
+    let bytes = 0;
+    for (const vector of vectors) {
+        bytes += count * slotBytes(vector.type) + (vector.validity === null ? 0 : (count + 7) >> 3);
+    }
+    return bytes;
+}
+
+/**
  * Returns a run of rows of a vector. Number values are shared with the input and not copied.
  * @param {ColumnVector} vector
  * @param {number} start First row.
