@@ -87,6 +87,7 @@ A statement that uses a `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, or a la
 3. `toColumns` returns a typed array for a column of numbers with no NULL. It returns a plain array for every other column, with `null` for each NULL.
 4. A function that the reference databases judge, such as `UPPER` or `AVG`, has no review status. The two statuses of section 11.7 of the specification are for functions that wait for a statistician.
 5. A scan request carries a function named `reserve`, which the source interface of the first foundation pull request did not have. A source that keeps storage of its own calls it with the size of that storage for the columns of the request, before it builds any of it. The memory of a statement therefore includes the typed columns that it reads from an array of objects. A column counts in every statement that reads it, and not only in the one that built it, so the same statement on the same table always counts the same memory.
+6. The drivers check for cancellation and the time limit after the plan opens and after every call of `next`, also the call that reports the end of the rows. A statement that passed its time limit fails even when its result is complete. Section 16 of the specification rules that a run that hit a limit is never reported as successful.
 
 ### Consequences
 

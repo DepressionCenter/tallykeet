@@ -72,7 +72,8 @@ export const NOT_READY = Symbol('not ready');
 
 /**
  * Runs a plan on the calling thread and hands each batch to a function.
- * The driver checks the signal and the time limit between batches, and it always closes the plan.
+ * The driver checks the signal and the time limit after it opens the plan and after every call
+ * of next, also the call that reports the end of the rows. It always closes the plan.
  * @callback RunPlan
  * @param {Operator} root The top operator of the plan.
  * @param {ExecutionContext} context The context of the statement.

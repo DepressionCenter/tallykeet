@@ -70,7 +70,7 @@ The plan of a statement is a chain, read from the source upward: scan, filter fo
 
 ### Two drivers
 
-`querySync` runs a plan to its end on the calling thread. `query` runs the same operators and pauses about every 16 milliseconds, so that other work can run and a request to cancel can arrive. Both drivers check for cancellation and the time limit between calls of an operator.
+`querySync` runs a plan to its end on the calling thread. `query` runs the same operators and pauses about every 16 milliseconds, so that other work can run and a request to cancel can arrive. Both drivers check for cancellation and the time limit after the plan opens and after every call of an operator, also the call that reports the end of the rows. A statement that passed its time limit fails even when its result is complete.
 
 One call of an operator does a bounded amount of work. An operator that has to read all of its input first, such as the sort, reads one batch in each call and answers `NOT_READY`. The driver then checks the limits and calls again.
 

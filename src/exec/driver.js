@@ -110,15 +110,18 @@ export function runPlan(root, context, onBatch) {
     try {
         checkStatement(context);
         root.open(context);
+        checkStatement(context);
         for (;;) {
             const batch = root.next();
+            // The check also follows the call that reports the end of the rows, so that a
+            // statement that passed a limit in its last step is not reported as successful.
+            checkStatement(context);
             if (batch === null) {
                 break;
             }
             if (batch !== NOT_READY) {
                 onBatch(batch);
             }
-            checkStatement(context);
         }
     } finally {
         root.close();
@@ -162,9 +165,12 @@ export async function runPlanAsync(root, context, onBatch) {
     try {
         checkStatement(context);
         await root.open(context);
+        checkStatement(context);
         let lastPause = context.elapsedMs();
         for (;;) {
             const batch = await root.next();
+            // The check also follows the call that reports the end of the rows, as in runPlan.
+            checkStatement(context);
             if (batch === null) {
                 break;
             }
@@ -174,8 +180,9 @@ export async function runPlanAsync(root, context, onBatch) {
             if (context.elapsedMs() - lastPause >= PAUSE_INTERVAL_MS) {
                 await pause();
                 lastPause = context.elapsedMs();
+                // A request to cancel can arrive during the pause.
+                checkStatement(context);
             }
-            checkStatement(context);
         }
     } finally {
         await root.close();

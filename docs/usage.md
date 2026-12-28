@@ -93,6 +93,7 @@ const result = await database.query('SELECT participant, steps FROM readings', u
 A statement may use at most 512 MiB of memory and 30 seconds. One MiB is 1,048,576 bytes. Set other limits with the `limits` option of the `Database`.
 
 - The memory of a statement includes the typed copy that the engine keeps of each column the statement reads. A column of one million numbers takes up to 8 million bytes. The count leaves out the objects that you registered, which your own code holds.
+- A statement that passes a limit ends with the code `TK5001`, also when it passed its time limit in its last step.
 
 ### Read the result
 

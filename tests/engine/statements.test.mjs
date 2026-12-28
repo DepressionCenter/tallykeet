@@ -525,6 +525,27 @@ test('the typed columns that a statement reads count toward its memory limit, al
     assert.equal(valueOf(small, 'SELECT COUNT(*) AS n FROM t'), 10000);
 });
 
+test('a statement whose only slow step is reading its table for the first time stops at its time limit', () => {
+    let slow = false;
+    // The value of the one row takes a quarter of a second to read once the switch is on.
+    const row = {
+        get x() {
+            if (slow) {
+                const end = performance.now() + 250;
+                while (performance.now() < end) { /* wait */ }
+            }
+            return 1;
+        }
+    };
+    const database = new Database({ limits: { timeMs: 200 } });
+    database.register('t', [row]);
+    assert.equal(database.querySync('SELECT x FROM t LIMIT 0').rowCount, 0);
+    // After touch the next statement builds the column again, and LIMIT 0 ends the rows at once.
+    database.touch('t');
+    slow = true;
+    statementError(database, 'SELECT x FROM t LIMIT 0', ERROR_CODES.RESOURCE_LIMIT, /longer than its time limit of 200 milliseconds/);
+});
+
 test('the arrays that grouping keeps for each key of a batch count toward the memory limit', () => {
     const database = new Database({ limits: { memoryBytes: 100000 } });
     database.register('t', Array.from({ length: 2048 }, () => ({ id: 1 })));

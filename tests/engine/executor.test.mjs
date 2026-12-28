@@ -261,6 +261,47 @@ test('both drivers hand on every batch, call next again after NOT_READY, and clo
     }
 });
 
+test('both drivers check the limits after the plan opens and after the call that ends the rows', async () => {
+    const limits = { memoryBytes: 1000, timeMs: 50 };
+    /**
+     * @param {(root: any, context: any) => unknown} run
+     * @param {any} root
+     * @param {any} context
+     * @returns {Promise<unknown>} What the driver threw, or null.
+     */
+    const failureOf = async (run, root, context) => {
+        try {
+            await run(root, context);
+        } catch (error) {
+            return error;
+        }
+        return null;
+    };
+    for (const run of [(/** @type {any} */ root, /** @type {any} */ context) => runPlan(root, context, () => {}), (/** @type {any} */ root, /** @type {any} */ context) => runPlanAsync(asAsyncOperator(root), context, () => {})]) {
+        // The plan has no rows. The step named here takes the statement past its time limit.
+        for (const slowStep of /** @type {Array<'open'|'next'>} */ (['open', 'next'])) {
+            let elapsed = 0;
+            const plan = scriptedOperator([null]);
+            const step = plan.operator[slowStep];
+            const slow = { ...plan.operator, [slowStep]: (/** @type {any} */ argument) => { elapsed = 51; return step(argument); } };
+            const context = { ...createExecutionContext({ clock: { now: () => 0 }, limits }).context, elapsedMs: () => elapsed };
+            const failure = await failureOf(run, slow, context);
+            assert.ok(failure instanceof TallykeetError && failure.code === ERROR_CODES.RESOURCE_LIMIT.code, `a slow ${slowStep}: ${String(failure)}`);
+            assert.match(failure.message, /longer than its time limit of 50 milliseconds/);
+            assert.deepEqual(plan.calls, slowStep === 'open' ? ['open', 'close'] : ['open', 'next', 'close']);
+        }
+
+        // A request to cancel that arrives during the last call of next is honored too.
+        const controller = new AbortController();
+        const plan = scriptedOperator([null]);
+        const next = plan.operator.next;
+        const cancelled = { ...plan.operator, next: () => { controller.abort(); return next(); } };
+        const failure = await failureOf(run, cancelled, createExecutionContext({ clock: { now: () => 0 }, limits, signal: controller.signal }).context);
+        assert.ok(failure instanceof TallykeetError && failure.code === ERROR_CODES.CANCELLED.code, String(failure));
+        assert.equal(plan.calls[plan.calls.length - 1], 'close');
+    }
+});
+
 test('the scan operator counts what a source reserves, gives it back when it closes, and refuses a count that is not a number of bytes', () => {
     const { context } = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 100, timeMs: 1000 } });
     const tooMuch = (/** @type {unknown} */ error) => error instanceof TallykeetError && error.code === ERROR_CODES.RESOURCE_LIMIT.code;
