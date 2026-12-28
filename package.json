@@ -1,0 +1,27 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright © 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "name": "tallykeet",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An embedded SQL query engine for data analysis, written in plain JavaScript. The interfaces exist, and the engine itself is not built yet.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "probes": "node tests/harness/run-probes.mjs",
+    "benchmark": "node tests/harness/benchmark/run-benchmark.mjs",
+    "check-expected-rows": "node tests/harness/reference/check-expected-rows.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node scripts/build.mjs",
+    "check-forbidden": "node scripts/check-forbidden-constructs.mjs",
+    "size": "node scripts/report-size.mjs",
+    "check": "npm run typecheck && npm test && npm run probes && npm run benchmark && npm run size && npm run check-forbidden"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}

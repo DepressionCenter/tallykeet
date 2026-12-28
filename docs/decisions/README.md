@@ -1,0 +1,48 @@
+<!--
+This file is part of Tallykeet
+Copyright © 2026-2027 The Regents of the University of Michigan
+Licensed under the GNU Free Documentation License v1.3 or later.
+See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license information.
+-->
+
+# Tallykeet
+
+## Decision records
+
+[Back to project README](../../README.md)
+
+### Summary
+
+A decision record states one choice that the whole engine depends on, the reason for it, and what follows from it. This page lists the records. It is for contributors and coding agents, who must follow these decisions and must not change one without the maintainer's agreement.
+
+### Records
+
+| Record | Subject | Status |
+|---|---|---|
+| [0001](0001-value-types.md) | Value types and their storage | Proposed |
+| [0002](0002-null-and-comparison-rules.md) | Rules for NULL, text, and comparison | Proposed |
+| [0003](0003-native-profile-rules.md) | Rules of the native profile | Accepted on 2026-12-27 |
+| [0004](0004-calendars.md) | Calendars and period boundaries | Accepted on 2026-12-27 |
+| [0005](0005-source-language-and-tools.md) | Source language, type check, and build tools | Proposed |
+| [0006](0006-interface-conventions.md) | Error codes, default settings, and the default schema | Proposed |
+
+A record with the status "Proposed" takes effect when the pull request that adds it is merged. Until then it describes what the first interface files assume.
+
+### Rules for records
+
+- Only a pull request that the maintainer merges changes a record. A coding agent never edits one on its own.
+- A record that is replaced stays in the folder. Its status changes to "Replaced by" with the number of the new record.
+- Each record follows the same order: status, context, decision, and consequences.
+- Nobody reuses a number.
+
+### Conclusion
+
+You now know which decisions are fixed and where to read each one. To propose a change, open a pull request that adds a new record and names the record it replaces.
+
+### Additional resources
+
+- [Documentation index](../README.md)
+- [Architecture](../architecture.md)
+- [Technical specification](../specification.md)
+
+[Back to project README](../../README.md)

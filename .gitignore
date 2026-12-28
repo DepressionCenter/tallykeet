@@ -54,3 +54,9 @@ CHATGPT.md
 *.cache
 __pycache__/
 .venv/
+
+# Ignore packages installed by npm
+node_modules/
+
+# Ignore built files
+dist/

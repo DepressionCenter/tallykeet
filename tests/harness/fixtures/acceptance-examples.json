@@ -1,0 +1,432 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright © 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Acceptance examples from Appendix E of the specification. Each one states an input and the outcome the engine must give. None is automated yet. When a test covers an example, add the path of the test file under \"testedBy\".",
+  "examples": [
+    {
+      "id": "T01",
+      "group": "Data and SQL",
+      "input": "The values NULL, 0, 2, 4, 10",
+      "requiredOutcome": "`COUNT(*)` is 5, `COUNT(x)` is 4, `SUM` is 16, `AVG` is 4, `VAR_POP` is 14, the continuous median is 3, and the discrete median is 2",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "T02",
+      "group": "Data and SQL",
+      "input": "No rows, or only NULL values",
+      "requiredOutcome": "`COUNT(x)` is 0 and `SUM` and `AVG` are NULL. No rows and rows without a value are reported differently."
+    },
+    {
+      "id": "T03",
+      "group": "Data and SQL",
+      "input": "`2 NOT IN (1, NULL)`",
+      "requiredOutcome": "Unknown. The row does not pass `WHERE`.",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "T04",
+      "group": "Data and SQL",
+      "input": "The text values `'001'`, `'1'`, `' '`, `''`, and NULL",
+      "requiredOutcome": "Five distinct groups. Oracle's empty-string rule is tested separately.",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "T05",
+      "group": "Data and SQL",
+      "input": "Composite keys whose parts would be equal if joined with a delimiter",
+      "requiredOutcome": "Two distinct keys. Reversing the order of the `AND` terms changes nothing."
+    },
+    {
+      "id": "T06",
+      "group": "Data and SQL",
+      "input": "A scalar subquery with zero, one, or two rows",
+      "requiredOutcome": "NULL, the value, then a cardinality error. A `COUNT` over no rows still returns 0."
+    },
+    {
+      "id": "T07",
+      "group": "Data and SQL",
+      "input": "Rows at times 0, 1, 1, 4 with values 10, 20, 30, 40",
+      "requiredOutcome": "`RANGE BETWEEN 1 PRECEDING AND CURRENT ROW` sums to 10, 60, 60, 40. `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW`, ordered by time and id, sums to 10, 30, 50, 70.",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "T08",
+      "group": "Data and SQL",
+      "input": "One event with no readings and one whose only reading is NULL",
+      "requiredOutcome": "A left join returns two rows. Matched counts are 0 and 1. Valid counts are both 0. Both sums are NULL."
+    },
+    {
+      "id": "T09",
+      "group": "Data and SQL",
+      "input": "The window from 1439 up to 1442, over (1439, 0), (1440, NULL), (1441, 10), (1441, 20), (1442, 100)",
+      "requiredOutcome": "Four matching rows, three valid values, a sum of 30, and a mean of 10",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "T10",
+      "group": "Data and SQL",
+      "input": "A decimal and the integer 9007199254740993, through a worker and a JSON export",
+      "requiredOutcome": "Both come back exactly"
+    },
+    {
+      "id": "T11",
+      "group": "Data and SQL",
+      "input": "A group of 12 rows split across files, batches, or partial aggregates",
+      "requiredOutcome": "Merged counts and sums equal the single pass"
+    },
+    {
+      "id": "T12",
+      "group": "Data and SQL",
+      "input": "A prepared plan and an old result handle after the table is replaced",
+      "requiredOutcome": "The old snapshot stays consistent or reports that it expired. A new run sees the new data."
+    },
+    {
+      "id": "S01",
+      "group": "Numbers and time",
+      "input": "1,000,000,000,001 to 1,000,000,000,003",
+      "requiredOutcome": "The sample variance is 1, whatever the batch boundaries",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "S02",
+      "group": "Numbers and time",
+      "input": "One value",
+      "requiredOutcome": "The population variance is 0. The sample variance and standard deviation are NULL. Oracle's `STDDEV` returns 0 in the Oracle profile.",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "S03",
+      "group": "Numbers and time",
+      "input": "The pairs (1, 10), (NULL, 100), (2, 20), (500, NULL), (3, 30) as (x, y)",
+      "requiredOutcome": "Three complete pairs, a correlation of 1, and a slope of 10 within tolerance",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "S04",
+      "group": "Numbers and time",
+      "input": "The values 5, 5, 5",
+      "requiredOutcome": "The median absolute deviation is 0. A robust score is NULL, with a diagnostic.",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "S05",
+      "group": "Numbers and time",
+      "input": "A straight line from 0 to 2 over one unit of time",
+      "requiredOutcome": "The area is 1, the time-weighted mean is 1, and the time-weighted population variance is 1/3",
+      "checkedBy": "By hand"
+    },
+    {
+      "id": "S06",
+      "group": "Numbers and time",
+      "input": "The values 0, 10, 10 at times 0, 1, 10",
+      "requiredOutcome": "The sample mean is 20/3. The linear time-weighted mean over 0 to 10 is 9.5. With a maximum gap of 2, only the first segment is covered and its mean is 5. A minimum coverage of 90 percent then returns NULL.",
+      "checkedBy": "By hand"
+    },
+    {
+      "id": "S07",
+      "group": "Numbers and time",
+      "input": "A five-minute window at a one-minute cadence, with values at 0, 1, 1, 4 and a NULL at 3",
+      "requiredOutcome": "Four occupied bins and three valid bins, so 80 percent and 60 percent. One duplicate.",
+      "checkedBy": "By hand"
+    },
+    {
+      "id": "S08",
+      "group": "Numbers and time",
+      "input": "A local time inside a daylight-saving gap or a repeated hour",
+      "requiredOutcome": "The conversion needs a stated policy. Order in UTC is kept, and a diagnostic is raised."
+    },
+    {
+      "id": "S09",
+      "group": "Numbers and time",
+      "input": "Two sessions with the same table name and different rows",
+      "requiredOutcome": "Pages, cached structures, plans, and diagnostics never cross sessions"
+    },
+    {
+      "id": "S10",
+      "group": "Numbers and time",
+      "input": "An export cancelled after a few batches",
+      "requiredOutcome": "Exactly one cancelled status, no completion message, and no leftover memory"
+    },
+    {
+      "id": "N01",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`SELECT a * 100 AS big FROM t WHERE big > 150`",
+      "requiredOutcome": "One row, 200",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "N02",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`SELECT a + 100 AS b FROM t WHERE b > 15`",
+      "requiredOutcome": "One row, 102. The real column `b` wins over the alias.",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "N03",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`SELECT a * 2 AS d, d + 1 AS e FROM t`",
+      "requiredOutcome": "(2, 3) and (4, 5)",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "N04",
+      "group": "Requirements added on 2026-12-27",
+      "input": "An alias of `SUM(a)` used in `WHERE`, and an alias of `ROW_NUMBER()` used in `WHERE`",
+      "requiredOutcome": "Two errors. The first suggests `HAVING`, and the second suggests `QUALIFY`."
+    },
+    {
+      "id": "N05",
+      "group": "Requirements added on 2026-12-27",
+      "input": "The queries of N01 to N03 under the `postgres`, `sqlserver`, and `oracle` profiles",
+      "requiredOutcome": "N01 and N03 are rejected with the profile's rule. N02 returns 102."
+    },
+    {
+      "id": "N06",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`ISNULL(x, 0)`, `NVL(x, 0)`, `IFNULL(x, 0)`, and `COALESCE(x, 0)`",
+      "requiredOutcome": "Each returns 0 for a NULL `x` and `x` otherwise"
+    },
+    {
+      "id": "N07",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`NVL('', 'm')`",
+      "requiredOutcome": "The empty string under `native`, and `'m'` under `oracle`"
+    },
+    {
+      "id": "N08",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`DATEDIFF` of day, year, and hour from 2025-12-31 23:59 to 2026-01-01 00:01",
+      "requiredOutcome": "1, 1, and 1",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "N09",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`TIME_BETWEEN(hour, ...)` for the same two times",
+      "requiredOutcome": "0.0333, to four places"
+    },
+    {
+      "id": "N10",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`5 / 2` and `5 // 2`",
+      "requiredOutcome": "2.5 and 2 under `native`. 2 for `5 / 2` under `postgres` and `sqlserver`.",
+      "checkedBy": "DuckDB, for the native values"
+    },
+    {
+      "id": "N11",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`ORDER BY x DESC` over 1, NULL, 2",
+      "requiredOutcome": "2, 1, NULL under `native`. NULL, 2, 1 under `postgres`.",
+      "checkedBy": "DuckDB, for the native order"
+    },
+    {
+      "id": "N12",
+      "group": "Requirements added on 2026-12-27",
+      "input": "A SQL function `cv(x)` defined as `STDDEV_SAMP(x) / AVG(x)`, used with `GROUP BY` over the groups (10, 20) and (5, 5)",
+      "requiredOutcome": "0.471405 and 0",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "N13",
+      "group": "Requirements added on 2026-12-27",
+      "input": "A SQL table function that returns the rows of `t` with `b` at or above its argument, called with 15",
+      "requiredOutcome": "The row (2, 20)",
+      "checkedBy": "DuckDB"
+    },
+    {
+      "id": "N14",
+      "group": "Requirements added on 2026-12-27",
+      "input": "A JavaScript function that throws, and one that returns text where a number was declared",
+      "requiredOutcome": "A query error that names the function in each case, with no partial result"
+    },
+    {
+      "id": "N15",
+      "group": "Requirements added on 2026-12-27",
+      "input": "A materialized view over `t`, after `t` is replaced",
+      "requiredOutcome": "With `REFRESH ON READ`, the next query sees the new data. With `REFRESH MANUAL`, it sees the old data and the result is marked stale until `REFRESH`."
+    },
+    {
+      "id": "N16",
+      "group": "Requirements added on 2026-12-27",
+      "input": "`INSERT` of a row that repeats a primary key",
+      "requiredOutcome": "The statement fails and the table is unchanged"
+    },
+    {
+      "id": "N17",
+      "group": "Requirements added on 2026-12-27",
+      "input": "Rows at minutes 0, 1, and 4 with values 0, 10, and 40, at a one-minute cadence",
+      "requiredOutcome": "`TS_GAPS` returns one gap, from minute 1 to minute 4, with two samples missing. `FILL_GAPS` adds marked rows at minutes 2 and 3. `INTERPOLATE` gives 20 and 30, and gives NULL for both with a maximum gap of 2 minutes.",
+      "checkedBy": "By hand"
+    },
+    {
+      "id": "P01",
+      "group": "Requirements added in draft 3",
+      "input": "`PERIOD_START` and `PERIOD_END` for each spec in the table of section 8.5",
+      "requiredOutcome": "The 22 ranges in that table",
+      "checkedBy": "`verify-periods.mjs`"
+    },
+    {
+      "id": "P02",
+      "group": "Requirements added in draft 3",
+      "input": "`IN_PERIOD(ts, 'this year')` for the timestamps 2026-12-31 23:59:59 and 2027-01-01 00:00:00",
+      "requiredOutcome": "True and false",
+      "checkedBy": "By hand"
+    },
+    {
+      "id": "P03",
+      "group": "Requirements added in draft 3",
+      "input": "`FISCAL_YEAR(DATE '2026-12-27')` with the label setting `end`, then `start`",
+      "requiredOutcome": "2027, then 2026",
+      "checkedBy": "By hand"
+    },
+    {
+      "id": "P04",
+      "group": "Requirements added in draft 3",
+      "input": "`IN_PERIOD(d, 'next blue moon')`",
+      "requiredOutcome": "An error at bind time that lists the valid forms"
+    },
+    {
+      "id": "P05",
+      "group": "Requirements added in draft 3",
+      "input": "An inner join and a left join to `DATE_DIM` on a date column that holds one NULL",
+      "requiredOutcome": "A plan with no join in both cases. The inner join leaves the NULL row out, and `COUNT(*)` does not count it. The left join keeps it, with NULL dimension columns."
+    },
+    {
+      "id": "P06",
+      "group": "Requirements added in draft 3",
+      "input": "`STUDY_DAY` for the reference date, the day before, and the day after, under the `cdisc` convention",
+      "requiredOutcome": "1, -1, and 2",
+      "checkedBy": "By hand"
+    },
+    {
+      "id": "C01",
+      "group": "Requirements added in draft 3",
+      "input": "2,000 samples every 300 seconds with 2 seconds of jitter and one gap of 40 minutes",
+      "requiredOutcome": "A cadence of 5 minutes with the status `regular_with_gaps`",
+      "checkedBy": "`verify-periods.mjs`, for the cadence"
+    },
+    {
+      "id": "C02",
+      "group": "Requirements added in draft 3",
+      "input": "1,500 samples every minute followed by 1,500 samples every 5 minutes",
+      "requiredOutcome": "The status `mixed`, and two segments",
+      "checkedBy": "`verify-periods.mjs`, for the flag"
+    },
+    {
+      "id": "C03",
+      "group": "Requirements added in draft 3",
+      "input": "40 events at uneven times",
+      "requiredOutcome": "A NULL cadence with the status `irregular`, and completeness reported as unknown"
+    },
+    {
+      "id": "C04",
+      "group": "Requirements added in draft 3",
+      "input": "1,600 samples every minute followed by 1,400 samples every 5 minutes",
+      "requiredOutcome": "The status `mixed` and two segments, even though 5 minutes is a whole multiple of the more frequent interval. The status is not `regular_with_gaps`."
+    },
+    {
+      "id": "Q01",
+      "group": "Requirements added in draft 3",
+      "input": "`CREATE QUERY q AS SELECT * FROM missing_table`",
+      "requiredOutcome": "The statement succeeds. `SHOW QUERIES` reports `q` as broken and names the table. Using `q` raises an error that names both."
+    },
+    {
+      "id": "Q02",
+      "group": "Requirements added in draft 3",
+      "input": "A saved query over `t`, then `ALTER TABLE t DROP COLUMN b`, then the column added again",
+      "requiredOutcome": "The `ALTER` succeeds. The query is broken, then valid again, with no statement in between."
+    },
+    {
+      "id": "Q03",
+      "group": "Requirements added in draft 3",
+      "input": "A view over `t`, then `ALTER TABLE t DROP COLUMN b`",
+      "requiredOutcome": "The `ALTER` is refused and names the view. With `CASCADE` it succeeds and drops the view."
+    },
+    {
+      "id": "L01",
+      "group": "Requirements added in draft 3",
+      "input": "`SELECT a * 2 AS d, b FROM v WHERE a > 0`, where `v` is a view that renames the columns of `t`",
+      "requiredOutcome": "`d` has a `value` edge of kind `expression` to `t.a`. `b` has a `copy` edge to `t.b`. `t.a` also has a `filter` edge."
+    },
+    {
+      "id": "L02",
+      "group": "Requirements added in draft 3",
+      "input": "`SELECT COUNT(*) AS n FROM t GROUP BY b`",
+      "requiredOutcome": "`n` has no `value` edge to a column. `t.b` has a `group` edge."
+    },
+    {
+      "id": "L03",
+      "group": "Requirements added in draft 3",
+      "input": "A column commented on `t.b`, selected unchanged through two views, and selected as `b + 1`",
+      "requiredOutcome": "The comment reaches the first result column and not the second"
+    },
+    {
+      "id": "L04",
+      "group": "Requirements added in draft 3",
+      "input": "`LINEAGE('t.a', direction => 'downstream')`",
+      "requiredOutcome": "Every view, saved query, and materialized view that reads `t.a`"
+    },
+    {
+      "id": "J01",
+      "group": "Requirements added in draft 3",
+      "input": "An array of objects in which one object lacks a key and one has the key `__proto__`",
+      "requiredOutcome": "A NULL for the missing key, and a column named `__proto__` that holds the value"
+    },
+    {
+      "id": "J02",
+      "group": "Requirements added in draft 3",
+      "input": "`SELECT * FROM :m` where `m` is a `Map` of three entries",
+      "requiredOutcome": "Three rows with `key` and `value`"
+    },
+    {
+      "id": "J03",
+      "group": "Requirements added in draft 3",
+      "input": "An object with a getter that throws",
+      "requiredOutcome": "The getter is not called, and the column is absent"
+    },
+    {
+      "id": "J04",
+      "group": "Requirements added in draft 3",
+      "input": "The tagged template with a text value of `'; DROP TABLE t; --`",
+      "requiredOutcome": "The value is compared as text. No statement is added."
+    },
+    {
+      "id": "A01",
+      "group": "Requirements added in draft 3",
+      "input": "An importer add-in that returns a column shorter than its schema says",
+      "requiredOutcome": "A query error that names the add-in"
+    },
+    {
+      "id": "A02",
+      "group": "Requirements added in draft 3",
+      "input": "`REMOTE_QUERY` on a connector without the pass-through grant",
+      "requiredOutcome": "An error when the statement is bound. The connector is not called."
+    },
+    {
+      "id": "A03",
+      "group": "Requirements added in draft 3",
+      "input": "A join of a mock remote table and a local table, with a filter that the connector declines",
+      "requiredOutcome": "A correct result. `EXPLAIN` shows the filter applied by the engine and the rows fetched."
+    },
+    {
+      "id": "M01",
+      "group": "Requirements added in draft 3",
+      "input": "`INTEGRAL(y, x)` over (0, 0), (1, 2), (3, 2)",
+      "requiredOutcome": "5",
+      "checkedBy": "By hand"
+    },
+    {
+      "id": "M02",
+      "group": "Requirements added in draft 3",
+      "input": "`DERIVATIVE(y, x)` over (0, 0), (1, 1), (2, 4)",
+      "requiredOutcome": "1, 2, and 3",
+      "checkedBy": "By hand"
+    },
+    {
+      "id": "M03",
+      "group": "Requirements added in draft 3",
+      "input": "`DOT` of [1, 2, 3] and [4, 5, 6], and of arrays of different lengths",
+      "requiredOutcome": "32, and an error",
+      "checkedBy": "By hand"
+    }
+  ]
+}

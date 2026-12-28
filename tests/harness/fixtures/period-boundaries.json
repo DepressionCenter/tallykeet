@@ -1,0 +1,122 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright © 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Period boundaries from section 8.5 of the specification. Each period starts on the start date and ends just before the exclusive end date.",
+  "referenceDate": "2026-12-27",
+  "settings": {
+    "fiscalYearStart": "07-01",
+    "academicYearStart": "08-01",
+    "weekStart": "sunday"
+  },
+  "periods": [
+    {
+      "spec": "today",
+      "start": "2026-12-27",
+      "endExclusive": "2026-12-28"
+    },
+    {
+      "spec": "this week",
+      "start": "2026-12-27",
+      "endExclusive": "2027-01-03"
+    },
+    {
+      "spec": "last week",
+      "start": "2026-12-20",
+      "endExclusive": "2026-12-27"
+    },
+    {
+      "spec": "this month",
+      "start": "2026-12-01",
+      "endExclusive": "2027-01-01"
+    },
+    {
+      "spec": "month to date",
+      "start": "2026-12-01",
+      "endExclusive": "2026-12-28"
+    },
+    {
+      "spec": "past 30 days",
+      "start": "2026-11-28",
+      "endExclusive": "2026-12-28"
+    },
+    {
+      "spec": "last 7 days",
+      "start": "2026-12-20",
+      "endExclusive": "2026-12-27"
+    },
+    {
+      "spec": "past 6 months",
+      "start": "2026-07-01",
+      "endExclusive": "2026-12-28"
+    },
+    {
+      "spec": "this year",
+      "start": "2026-01-01",
+      "endExclusive": "2027-01-01"
+    },
+    {
+      "spec": "last year",
+      "start": "2025-01-01",
+      "endExclusive": "2026-01-01"
+    },
+    {
+      "spec": "next year",
+      "start": "2027-01-01",
+      "endExclusive": "2028-01-01"
+    },
+    {
+      "spec": "year to date",
+      "start": "2026-01-01",
+      "endExclusive": "2026-12-28"
+    },
+    {
+      "spec": "past 3 years",
+      "start": "2024-01-01",
+      "endExclusive": "2026-12-28"
+    },
+    {
+      "spec": "last 3 years",
+      "start": "2023-01-01",
+      "endExclusive": "2026-01-01"
+    },
+    {
+      "spec": "rolling 12 months",
+      "start": "2025-12-28",
+      "endExclusive": "2026-12-28"
+    },
+    {
+      "spec": "this fiscal year",
+      "start": "2026-07-01",
+      "endExclusive": "2027-07-01"
+    },
+    {
+      "spec": "last fiscal year",
+      "start": "2025-07-01",
+      "endExclusive": "2026-07-01"
+    },
+    {
+      "spec": "fiscal year to date",
+      "start": "2026-07-01",
+      "endExclusive": "2026-12-28"
+    },
+    {
+      "spec": "past 2 fiscal years",
+      "start": "2025-07-01",
+      "endExclusive": "2026-12-28"
+    },
+    {
+      "spec": "this fiscal quarter",
+      "start": "2026-10-01",
+      "endExclusive": "2027-01-01"
+    },
+    {
+      "spec": "this academic year",
+      "start": "2026-08-01",
+      "endExclusive": "2027-08-01"
+    },
+    {
+      "spec": "last academic year",
+      "start": "2025-08-01",
+      "endExclusive": "2026-08-01"
+    }
+  ]
+}
