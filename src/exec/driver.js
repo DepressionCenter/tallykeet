@@ -55,6 +55,8 @@ function monotonicNow() {
 export function createExecutionContext(options) {
     const started = monotonicNow();
     let reservedBytes = 0;
+    // The part of reservedBytes that is counted only until the current step of the driver ends.
+    let temporaryBytes = 0;
     /** @type {Array<Diagnostic>} */
     const diagnostics = [];
     /** @type {ExecutionContext} */
@@ -81,6 +83,14 @@ export function createExecutionContext(options) {
         },
         release(bytes) {
             reservedBytes = Math.max(0, reservedBytes - bytes);
+        },
+        reserveTemporary(bytes) {
+            context.reserve(bytes);
+            temporaryBytes += bytes;
+        },
+        releaseTemporary() {
+            context.release(temporaryBytes);
+            temporaryBytes = 0;
         }
     };
     return { context, diagnostics };
@@ -122,6 +132,8 @@ export function runPlan(root, context, onBatch) {
             if (batch !== NOT_READY) {
                 onBatch(batch);
             }
+            // Whatever the operators computed for this step is used by now or kept under a count of its own.
+            context.releaseTemporary();
         }
     } finally {
         root.close();
@@ -177,6 +189,7 @@ export async function runPlanAsync(root, context, onBatch) {
             if (batch !== NOT_READY) {
                 await onBatch(batch);
             }
+            context.releaseTemporary();
             if (context.elapsedMs() - lastPause >= PAUSE_INTERVAL_MS) {
                 await pause();
                 lastPause = context.elapsedMs();

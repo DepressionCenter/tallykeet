@@ -30,7 +30,7 @@ import { NULL_HANDLING } from '../core/functions.js';
 import { isNullType } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { arithmetic, compare, concatenate, divide, isNull, logic, negate, not, splitByTruth } from './kernels.js';
-import { allocateValues, constantVector, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, scatter, setNull, valueAt } from './vectors.js';
+import { allocateValues, constantVector, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, scatter, setNull, slotBytes, valueAt, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
@@ -221,10 +221,39 @@ function compileCall(expression) {
 /**
  * Compiles a bound expression. The expression must not hold the result of an aggregate:
  * the binder replaces each one with a column of the grouped rows.
+ *
+ * Every part of the expression counts the vector that it computes for a batch toward the
+ * memory limit of the statement, as memory that the driver gives back after the step.
  * @param {BoundExpression} expression
  * @returns {CompiledExpression}
  */
 export function compileExpression(expression) {
+    const part = compilePart(expression);
+    if (expression.kind === 'column') {
+        // A column is the vector of the batch itself, so reading it adds no memory.
+        return part;
+    }
+    // A function and the joining of text create new text. Every other part that returns text passes on text that exists.
+    const createsText = expression.type.name === SQL_TYPES.TEXT && (expression.kind === 'call' || expression.kind === 'concat');
+    return {
+        type: part.type,
+        total: part.total,
+        evaluate(batch, context) {
+            const result = part.evaluate(batch, context);
+            context.reserveTemporary(createsText
+                ? vectorBytes(result)
+                : result.length * slotBytes(result.type) + (result.validity === null ? 0 : result.validity.byteLength));
+            return result;
+        }
+    };
+}
+
+/**
+ * Compiles one part of an expression and, through compileExpression, the parts inside it.
+ * @param {BoundExpression} expression
+ * @returns {CompiledExpression} The part, which does not count its own result yet.
+ */
+function compilePart(expression) {
     const type = expression.type;
     switch (expression.kind) {
         case 'column': {

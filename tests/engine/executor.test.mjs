@@ -261,6 +261,19 @@ test('both drivers hand on every batch, call next again after NOT_READY, and clo
     }
 });
 
+test('both drivers give back the memory of one step before the next step starts', async () => {
+    const batch = { length: 1, columns: [] };
+    for (const run of [(/** @type {any} */ root, /** @type {any} */ context) => runPlan(root, context, () => {}), (/** @type {any} */ root, /** @type {any} */ context) => runPlanAsync(asAsyncOperator(root), context, () => {})]) {
+        const { context } = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 100, timeMs: 60000 } });
+        const plan = scriptedOperator([batch, NOT_READY, batch, null]);
+        const next = plan.operator.next;
+        // Every step counts 60 of the 100 bytes for itself. A second step fits only when the first one was given back.
+        const counting = { ...plan.operator, next: () => { context.reserveTemporary(60); return next(); } };
+        await run(counting, context);
+        assert.deepEqual(plan.calls, ['open', 'next', 'next', 'next', 'next', 'close']);
+    }
+});
+
 test('both drivers check the limits after the plan opens and after the call that ends the rows', async () => {
     const limits = { memoryBytes: 1000, timeMs: 50 };
     /**
@@ -345,4 +358,17 @@ test('the context of a statement adds up reports of one kind and enforces the me
     context.release(60);
     context.reserve(100);
     assert.ok(context.elapsedMs() >= 0);
+
+    // Memory for one step counts toward the same limit, and it is given back all at once.
+    const tooMuch = (/** @type {unknown} */ error) => error instanceof TallykeetError && error.code === ERROR_CODES.RESOURCE_LIMIT.code;
+    context.release(100);
+    context.reserve(10);
+    context.reserveTemporary(60);
+    context.reserveTemporary(30);
+    assert.throws(() => context.reserveTemporary(1), tooMuch);
+    assert.throws(() => context.reserve(1), tooMuch);
+    context.releaseTemporary();
+    context.reserve(90);
+    context.releaseTemporary();
+    assert.throws(() => context.reserve(1), tooMuch);
 });

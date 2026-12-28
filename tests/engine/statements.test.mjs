@@ -525,6 +525,23 @@ test('the typed columns that a statement reads count toward its memory limit, al
     assert.equal(valueOf(small, 'SELECT COUNT(*) AS n FROM t'), 10000);
 });
 
+test('what expressions compute for a batch counts toward the memory limit until the step ends', async () => {
+    // One batch of 2,048 texts of 10,000 characters. Their upper-case copies take about 40 million bytes.
+    const wide = new Database({ limits: { memoryBytes: 30000 } });
+    wide.register('t', Array.from({ length: 2048 }, () => ({ x: 'a'.repeat(10000) })));
+    statementError(wide, 'SELECT 1 AS k FROM t WHERE UPPER(x) <> x', ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 30000 bytes/);
+    statementError(wide, "SELECT 1 AS k FROM t WHERE x || 'b' <> x", ERROR_CODES.RESOURCE_LIMIT, /more memory than its limit of 30000 bytes/);
+    // A comparison of text that exists creates no text.
+    assert.equal(wide.querySync('SELECT 1 AS k FROM t WHERE x <> x').rowCount, 0);
+
+    // Ten batches of 2,048 texts of 100 characters. The upper-case copies of one batch take about 440,000 bytes,
+    // so the limit holds one batch of them and not ten. Both drivers have to give the memory back after each step.
+    const tall = new Database({ limits: { memoryBytes: 1000000 } });
+    tall.register('t', Array.from({ length: 20480 }, () => ({ x: 'a'.repeat(100) })));
+    assert.equal(valueOf(tall, 'SELECT COUNT(*) AS n FROM t WHERE UPPER(x) <> x'), 20480);
+    assert.equal((await tall.query('SELECT COUNT(*) AS n FROM t WHERE UPPER(x) <> x')).toRows()[0].n, 20480);
+});
+
 test('a statement whose only slow step is reading its table for the first time stops at its time limit', () => {
     let slow = false;
     // The value of the one row takes a quarter of a second to read once the switch is on.
