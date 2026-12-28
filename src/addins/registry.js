@@ -116,13 +116,21 @@ export function createAddinStore() {
             if (addinNames.has(addin.name)) {
                 throw rejected(`An add-in named "${addin.name}" is installed already.`);
             }
+            // The errors that the engine creates while the add-in installs. Only these are shown as they are. The class of an
+            // error proves nothing, because the code of an add-in can create a TallykeetError with any message.
+            /** @type {WeakSet<object>} */
+            const safeErrors = new WeakSet();
+            const safe = (/** @type {TallykeetError} */ error) => {
+                safeErrors.add(error);
+                return error;
+            };
             // What the add-in supplies waits here until install has ended without an error.
             /** @type {Map<string, InstalledImporter>} */
             const pending = new Map();
             let installing = true;
             const checkInstalling = () => {
                 if (!installing) {
-                    throw rejected(`${label} tried to add something after it was installed. An add-in can add things only while its install function runs.`);
+                    throw safe(rejected(`${label} tried to add something after it was installed. An add-in can add things only while its install function runs.`));
                 }
             };
             /** @type {import('../core/addins.js').AddinRegistry} */
@@ -130,24 +138,24 @@ export function createAddinStore() {
                 importer(importer) {
                     checkInstalling();
                     if (importer === null || typeof importer !== 'object' || typeof importer.name !== 'string' || !IMPORTER_NAME.test(importer.name) || typeof importer.open !== 'function') {
-                        throw rejected(`${label} supplied an importer that the engine cannot use. An importer needs a function named open and a name of lower-case letters, digits, and underscores that starts with a letter.`);
+                        throw safe(rejected(`${label} supplied an importer that the engine cannot use. An importer needs a function named open and a name of lower-case letters, digits, and underscores that starts with a letter.`));
                     }
                     if (importers.has(importer.name) || pending.has(importer.name)) {
-                        throw rejected(`${label} supplied an importer named "${importer.name}", and an importer with that name is installed already.`);
+                        throw safe(rejected(`${label} supplied an importer named "${importer.name}", and an importer with that name is installed already.`));
                     }
                     pending.set(importer.name, { importer, addinName: addin.name, builtIn });
                 },
                 exporter() {
                     checkInstalling();
-                    throw notImplemented('install an exporter from an add-in');
+                    throw safe(notImplemented('install an exporter from an add-in'));
                 },
                 connector() {
                     checkInstalling();
-                    throw notImplemented('install a connector from an add-in');
+                    throw safe(notImplemented('install a connector from an add-in'));
                 },
                 function() {
                     checkInstalling();
-                    throw notImplemented('install a function from an add-in');
+                    throw safe(notImplemented('install a function from an add-in'));
                 }
             });
             try {
@@ -155,11 +163,11 @@ export function createAddinStore() {
                 if (outcome !== null && typeof outcome === 'object' && typeof (/** @type {{then?: unknown}} */ (outcome)).then === 'function') {
                     // The promise is not awaited, and its failure must not surface later as an unhandled one.
                     /** @type {Promise<unknown>} */ (outcome).then(undefined, () => undefined);
-                    throw rejected(`${label} has an install function that works asynchronously. It has to add its parts before it returns.`);
+                    throw safe(rejected(`${label} has an install function that works asynchronously. It has to add its parts before it returns.`));
                 }
             } catch (error) {
                 // The message of a foreign error can hold anything, so it is kept as the cause and not shown.
-                throw error instanceof TallykeetError ? error : rejected(`${label} failed while it was installed.`, error);
+                throw error instanceof TallykeetError && safeErrors.has(error) ? error : rejected(`${label} failed while it was installed.`, error);
             } finally {
                 installing = false;
             }

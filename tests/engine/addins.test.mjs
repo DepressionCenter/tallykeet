@@ -98,6 +98,8 @@ test('an add-in is checked before it is installed, and a refused add-in leaves n
         [addinWith('a', open, { install: (registry) => registry.connector(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a connector/],
         [addinWith('a', open, { install: (registry) => registry.function(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a function/],
         [addinWith('a', open, { install: /** @type {any} */ (async () => { throw new Error(SECRET); }) }), ERROR_CODES.ADDIN_REJECTED, /has an install function that works asynchronously/],
+        // An error of the engine's class from the code of an add-in is not trusted either.
+        [addinWith('a', open, { install: () => { throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, SECRET); } }), ERROR_CODES.ADDIN_REJECTED, /The add-in "test-a" failed while it was installed/],
         // The first importer is fine and the second is not, so neither is kept.
         [addinWith('a', open, { install: (registry) => { registry.importer({ name: 'a', open }); registry.importer({ name: 'a', open }); } }), ERROR_CODES.ADDIN_REJECTED, /installed already/]
     ];
@@ -262,6 +264,20 @@ test('an import keeps to the memory limit and the time limit, and it can be canc
         yield new TextEncoder().encode(line);
     })();
     await failure(() => slow.import('t', late, { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /The import ran longer than the time limit of 1 milliseconds/);
+
+    // The stream is code of the host. Its error is not shown, whatever its class, and the stream is told when nobody reads on.
+    for (const thrown of [new Error(SECRET), new TallykeetError(ERROR_CODES.RESOURCE_LIMIT, SECRET)]) {
+        const failing = (async function* give() {
+            yield new TextEncoder().encode(line);
+            throw thrown;
+        })();
+        const error = await failure(() => new Database().import('t', failing, { format: 'jsonl' }), ERROR_CODES.SOURCE_FAILED, /The stream that the host gave for the import failed while it was read/);
+        assert.equal(error.cause, thrown);
+    }
+    let returned = 0;
+    const watched = { [Symbol.asyncIterator]: () => ({ next: async () => ({ done: false, value: new TextEncoder().encode(line) }), return: async () => { returned += 1; return { done: true, value: undefined }; } }) };
+    await failure(() => small.import('t', /** @type {any} */ (watched), { format: 'jsonl' }), ERROR_CODES.RESOURCE_LIMIT, /more memory/);
+    assert.equal(returned, 1);
 });
 
 /* ### What an importer returns ### */
@@ -330,6 +346,14 @@ test('the engine keeps its own copy of imported columns, splits a large batch, a
     const result = database.querySync('SELECT COUNT(*) AS rows, COUNT(n) AS filled, SUM(n) AS total, MIN(s) AS low, MAX(s) AS high FROM t').toRows();
     assert.deepEqual(result, [{ rows: 5000, filled: 4999, total: 12497500, low: 'n0', high: 'n999' }]);
     assert.deepEqual(database.querySync('SELECT n, s FROM t ORDER BY s LIMIT 2').toRows(), [{ n: null, s: 'n0' }, { n: 1, s: 'n1' }]);
+    // A Buffer of Node.js is a Uint8Array whose slice method shares memory. The engine still gets its own copy.
+    const flags = Buffer.from([1, 0, 1]);
+    const marks = Buffer.from([0b111]);
+    database.use(addinWith('buffers', () => sourceOf([{ name: 'b', type: { name: 'BOOLEAN' }, nullable: true }], [{ length: 3, columns: [{ type: { name: 'BOOLEAN' }, length: 3, values: flags, validity: marks }] }])));
+    await database.import('flags', '', { format: 'buffers' });
+    flags.fill(0);
+    marks.fill(0);
+    assert.deepEqual(database.querySync('SELECT b FROM flags').toRows(), [{ b: true }, { b: false }, { b: true }]);
     // A statement counts the stored columns that it reads toward its memory limit.
     const tight = new Database({ limits: { memoryBytes: 301000 } });
     tight.use(addinWith('columns', () => sourceOf([{ name: 'n', type: INTEGER, nullable: false }, { name: 's', type: TEXT, nullable: false }],

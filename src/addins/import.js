@@ -28,7 +28,7 @@
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { MAX_EXACT_BIGINT, storageOf, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
-import { BATCH_ROWS, createValidity, isValid, makeVector, sliceVector, vectorBytes } from '../exec/vectors.js';
+import { allocateValues, BATCH_ROWS, createValidity, isValid, makeVector, sliceVector, vectorBytes } from '../exec/vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/columns.js').ColumnSchema} ColumnSchema */
@@ -71,8 +71,8 @@ export async function runImporter(installed, input, options, context) {
         ownErrors.add(error);
         return error;
     };
-    const own = (/** @type {{code: string, category: string}} */ definition, /** @type {string} */ message, /** @type {string|undefined} */ suggestion = undefined) => {
-        const error = new TallykeetError(definition, message, { suggestion });
+    const own = (/** @type {{code: string, category: string}} */ definition, /** @type {string} */ message, /** @type {string|undefined} */ suggestion = undefined, /** @type {unknown} */ cause = undefined) => {
+        const error = new TallykeetError(definition, message, { suggestion, cause });
         ownErrors.add(error);
         return error;
     };
@@ -97,7 +97,9 @@ export async function runImporter(installed, input, options, context) {
     /**
      * Runs a step of the importer. An error that this function created passes, and so does an error of a
      * built-in importer, because its message is written for a person. Any other error can hold a value from
-     * the input in its message, so it is kept as the cause and a safe message is shown.
+     * the input in its message, so it is kept as the cause and a safe message is shown. The class of an
+     * error proves nothing here, because the code of a host can create a TallykeetError too. An error of
+     * the host's stream never reaches a built-in importer as it is: countInput replaces it first.
      * @template T
      * @param {string} step What the importer was doing, for the message.
      * @param {() => T|Promise<T>} work
@@ -159,7 +161,7 @@ export async function runImporter(installed, input, options, context) {
  * @param {unknown} input
  * @param {(bytes: number) => void} hold Counts bytes and throws when the limit is passed.
  * @param {() => void} check Throws when the import was cancelled or ran too long.
- * @param {(definition: {code: string, category: string}, message: string) => TallykeetError} own Creates an error that passes through the importer unchanged.
+ * @param {(definition: {code: string, category: string}, message: string, suggestion?: string, cause?: unknown) => TallykeetError} own Creates an error that passes through the importer unchanged.
  * @returns {unknown} The input to give to the importer.
  */
 function countInput(input, hold, check, own) {
@@ -175,14 +177,41 @@ function countInput(input, hold, check, own) {
     if (input === null || typeof input !== 'object' || typeof stream[Symbol.asyncIterator] !== 'function') {
         throw own(ERROR_CODES.INVALID_ARGUMENT, 'The input of an import must be text, a Uint8Array of bytes, or a stream that gives Uint8Array pieces.');
     }
+    // The stream is code of the host. Whatever it throws can hold a value from the file, whatever the class of
+    // the error, so the importer gets a safe error in its place and the original is kept as the cause.
+    const streamFailed = (/** @type {unknown} */ cause) => own(ERROR_CODES.SOURCE_FAILED, 'The stream that the host gave for the import failed while it was read.', undefined, cause);
     return (async function* countedPieces() {
-        for await (const piece of /** @type {AsyncIterable<unknown>} */ (input)) {
-            check();
-            if (!(piece instanceof Uint8Array)) {
-                throw own(ERROR_CODES.INVALID_ARGUMENT, 'A stream for an import must give Uint8Array pieces, and it gave something else.');
+        /** @type {AsyncIterator<unknown>} */
+        let pieces;
+        try {
+            pieces = /** @type {AsyncIterable<unknown>} */ (input)[Symbol.asyncIterator]();
+        } catch (error) {
+            throw streamFailed(error);
+        }
+        try {
+            for (;;) {
+                let step;
+                try {
+                    step = await pieces.next();
+                } catch (error) {
+                    throw streamFailed(error);
+                }
+                if (step === null || typeof step !== 'object' || step.done === true) {
+                    return;
+                }
+                check();
+                const piece = step.value;
+                if (!(piece instanceof Uint8Array)) {
+                    throw own(ERROR_CODES.INVALID_ARGUMENT, 'A stream for an import must give Uint8Array pieces, and it gave something else.');
+                }
+                hold(piece.byteLength);
+                yield piece;
             }
-            hold(piece.byteLength);
-            yield piece;
+        } finally {
+            if (typeof pieces.return === 'function') {
+                // The stream is told that nobody reads on. A failure of that call changes nothing.
+                await Promise.resolve().then(() => /** @type {() => Promise<unknown>} */ (pieces.return)()).catch(() => undefined);
+            }
         }
     })();
 }
@@ -262,9 +291,21 @@ function copyBatch(batch, schema, failed, hold) {
             return makeVector(column.type, new Uint8Array(length), createValidity(length, false), length);
         }
         // The copy is taken first and checked afterward, so that no later change of the importer's arrays can pass unchecked.
-        const copy = makeVector(column.type,
-            Array.isArray(values) ? /** @type {Array<string>} */ (values.slice(0, length)) : /** @type {Uint8Array|Int32Array|Float64Array} */ (values).slice(0, length),
-            vector.validity === null ? null : vector.validity.slice(0, (length + 7) >> 3), length);
+        // Each slot is read by its position into an array that the engine created. A method of the importer's array is
+        // never called for the copy, because a subclass can change it: slice of a Node.js Buffer shares its memory.
+        const copiedValues = allocateValues(column.type, length);
+        for (let row = 0; row < length; row += 1) {
+            copiedValues[row] = /** @type {any} */ (values)[row];
+        }
+        /** @type {Uint8Array|null} */
+        let copiedValidity = null;
+        if (vector.validity !== null) {
+            copiedValidity = new Uint8Array((length + 7) >> 3);
+            for (let index = 0; index < copiedValidity.length; index += 1) {
+                copiedValidity[index] = vector.validity[index];
+            }
+        }
+        const copy = makeVector(column.type, copiedValues, copiedValidity, length);
         checkValues(copy, column, wrong);
         hold(Math.max(0, vectorBytes(copy) - slotBytes));
         return copy;
