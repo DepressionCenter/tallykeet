@@ -237,7 +237,7 @@ test('the registry chooses the form of a function that fits the argument types m
     assert.equal(registry.resolve('MAX', [TEXT]).signature.returns, 'TEXT');
     assert.equal(registry.resolve('COUNT', [BOOLEAN]).signature.returns, 'BIGINT');
     assert.equal(registry.resolve('UPPER', [NULL_TYPE]).signature.returns, 'TEXT');
-    assert.deepEqual(registry.names().sort(), ['AVG', 'COUNT', 'LOWER', 'MAX', 'MIN', 'SUM', 'UPPER']);
+    assert.deepEqual(registry.names().sort(), ['AVG', 'COUNT', 'ENDSWITH', 'ENDSWITH_BLANK', 'LOWER', 'MAX', 'MIN', 'STARTSWITH', 'STARTSWITH_BLANK', 'SUM', 'UPPER']);
 });
 
 /* ### Drivers ### */

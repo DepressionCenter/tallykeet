@@ -132,6 +132,10 @@ test('the slow interpreter follows the rules of the native profile in cases that
     assert.equal(codeOf('SELECT (2147483647 + 1 > 0 AND FALSE) AS v'), ERROR_CODES.NUMERIC_OVERFLOW.code);
     assert.equal(codeOf('SELECT 1 IN (1, 2147483647 + 1) AS v'), ERROR_CODES.NUMERIC_OVERFLOW.code);
     assert.deepEqual(rowsOf('SELECT (2147483647 + 1) + NULL AS v'), [[null]]);
+    // The rules of decision record 0009 for empty and blank values.
+    assert.deepEqual(rowsOf("SELECT ISEMPTY('') AS a, ISEMPTY(' ') AS b, ISBLANK(' ') AS c, ISBLANK(0) AS d"), [[true, false, true, false]]);
+    assert.deepEqual(rowsOf("SELECT IFEMPTY('', '') AS a, COALESCE_EMPTY('', '') AS b, COALESCE_BLANK(' ', 'x') AS c"), [['', null, 'x']]);
+    assert.deepEqual(rowsOf('SELECT IFBLANK(1, 2147483647 + 1) AS v'), [[1]]);
     assert.deepEqual(rowsOf('SELECT CASE WHEN TRUE THEN 1 ELSE 2147483647 + 1 END AS a, COALESCE(1, 2147483647 + 1) AS b'), [[1, 1]]);
     assert.deepEqual(rowsOf('SELECT 2147483647 + 1 AS v LIMIT 0'), []);
 

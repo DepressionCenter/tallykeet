@@ -2,7 +2,7 @@
 // src/plan/bound.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Describes the bound form of a statement, in which every name is resolved and every expression has a type.
 // Notes: See README file for documentation and full license information.
 //
@@ -24,6 +24,9 @@
 // The binder turns the syntax tree into these shapes. A bound expression holds no name:
 // a column is a position in the rows that the expression reads, and a function is an
 // entry of the registry. The planner and the executor read only bound shapes.
+
+import { isBlankText, MISSING_LEVELS } from '../core/missing-values.js';
+import { SQL_TYPES } from '../core/types.js';
 
 /** @typedef {import('../core/types.js').SqlType} SqlType */
 /** @typedef {import('../sql/syntax.js').SourcePosition} SourcePosition */
@@ -139,6 +142,17 @@
  */
 
 /**
+ * NULL when a value is empty or blank, and the value otherwise. The functions for empty
+ * and blank values are written with this part and the parts for NULL: ISEMPTY(x) is an
+ * IS NULL test of it, and COALESCE_EMPTY is a COALESCE in which every argument is one.
+ * @typedef {object} BoundNullIfMissing
+ * @property {'nullIfMissing'} kind
+ * @property {import('../core/missing-values.js').MissingLevel} level The values that become NULL.
+ * @property {BoundExpression} operand
+ * @property {SqlType} type
+ */
+
+/**
  * A call of a scalar function.
  * @typedef {object} BoundCall
  * @property {'call'} kind
@@ -157,7 +171,7 @@
  */
 
 /**
- * @typedef {BoundColumn|BoundConstant|BoundNegate|BoundNot|BoundArithmetic|BoundConcat|BoundCompare|BoundLogic|BoundIsNull|BoundIn|BoundCase|BoundCoalesce|BoundNullIf|BoundCall|BoundAggregateResult} BoundExpression
+ * @typedef {BoundColumn|BoundConstant|BoundNegate|BoundNot|BoundArithmetic|BoundConcat|BoundCompare|BoundLogic|BoundIsNull|BoundIn|BoundCase|BoundCoalesce|BoundNullIf|BoundNullIfMissing|BoundCall|BoundAggregateResult} BoundExpression
  */
 
 /**
@@ -216,6 +230,7 @@ export function childrenOf(expression) {
         case 'negate':
         case 'not':
         case 'isNull':
+        case 'nullIfMissing':
             return [expression.operand];
         case 'arithmetic':
         case 'concat':
@@ -248,6 +263,7 @@ export function mapChildren(expression, replace) {
         case 'negate':
         case 'not':
         case 'isNull':
+        case 'nullIfMissing':
             return { ...expression, operand: replace(expression.operand) };
         case 'arithmetic':
         case 'concat':
@@ -296,6 +312,8 @@ export function fingerprint(expression) {
             return `${expression.kind}${expression.negated ? ' not' : ''}(${inner()})`;
         case 'case':
             return `case${expression.otherwise === null ? '' : ' else'}(${inner()})`;
+        case 'nullIfMissing':
+            return `null if ${expression.level}(${inner()})`;
         case 'call':
             return `call ${expression.entry.name}(${inner()})`;
         default:
@@ -330,6 +348,15 @@ export function isNullable(expression) {
             return expression.otherwise === null || isNullable(expression.otherwise) || expression.branches.some((branch) => isNullable(branch.then));
         case 'coalesce':
             return expression.args.every(isNullable);
+        case 'nullIfMissing': {
+            const { operand, level } = expression;
+            if (operand.kind === 'constant' && typeof operand.value === 'string') {
+                return level === MISSING_LEVELS.BLANK ? isBlankText(operand.value) : operand.value === '';
+            }
+            // Any other text can be empty, and any DOUBLE can be NaN.
+            return isNullable(operand) || operand.type.name === SQL_TYPES.TEXT ||
+                (level === MISSING_LEVELS.BLANK && operand.type.name === SQL_TYPES.DOUBLE);
+        }
         default:
             return true;
     }

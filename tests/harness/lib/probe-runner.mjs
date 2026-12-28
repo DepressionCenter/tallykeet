@@ -2,7 +2,7 @@
 // tests/harness/lib/probe-runner.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Runs a set of probes against one engine and compares the outcome with the list of probes that are expected to fail.
 // Notes: See README file for documentation and full license information.
 //
@@ -30,6 +30,7 @@ import { normalizeRows, rowsMatch } from './compare-rows.mjs';
  * @property {string[]} columns Output columns, in the order the expected rows list them.
  * @property {string} sql The statement to run. Every output column has an alias and the order is fixed.
  * @property {Array<Array<string|number|boolean|null>>} expected Rows the statement must return.
+ * @property {string} [referenceSql] The same question in the words of the reference database, for a statement that it cannot run as written.
  * @property {string} [profile] Dialect profile the probe needs. A probe without one runs under the native profile.
  */
 
