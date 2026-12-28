@@ -39,7 +39,8 @@
 // - An arithmetic operator, a text operator, or a comparison with an operand of the type NULL
 //   gives NULL, and it computes neither side.
 // - CASE computes a branch only for a row that reaches it, and COALESCE computes an
-//   argument only for a row in which every earlier argument is NULL.
+//   argument only for a row in which every earlier argument is NULL. IFEMPTY, IFBLANK,
+//   COALESCE_EMPTY, and COALESCE_BLANK do the same for empty and blank values.
 // - A statement with LIMIT 0 computes nothing for any row, so no row can fail and no
 //   diagnostic counts a row.
 //
@@ -84,6 +85,10 @@ import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
 // The ranges of the two whole-number types, as exact integers.
 const INTEGER_RANGE = Object.freeze({ lowest: -2147483648n, highest: 2147483647n });
 const BIGINT_RANGE = Object.freeze({ lowest: -9007199254740991n, highest: 9007199254740991n });
+
+// A text in which every character is one of the blank characters of decision record 0009.
+// An empty text matches too.
+const BLANK_TEXT = /^[\u0000-\u0020\u007F-\u00A0\u00AD\u1680\u2000-\u200F\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF]*$/;
 
 /**
  * @param {SqlType} type
@@ -301,6 +306,14 @@ function evaluate(expression, row, notes) {
                 }
             }
             return null;
+        }
+        case 'nullIfMissing': {
+            const value = compute(expression.operand);
+            if (expression.level === 'empty') {
+                return value === '' ? null : value;
+            }
+            const blank = typeof value === 'string' ? BLANK_TEXT.test(value) : Number.isNaN(value);
+            return blank ? null : value;
         }
         case 'call': {
             // A scalar function has one definition, which already works on one row. The interpreter

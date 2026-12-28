@@ -29,7 +29,7 @@ import { internalError } from '../core/errors.js';
 import { NULL_HANDLING } from '../core/functions.js';
 import { isNullType } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
-import { arithmetic, compare, concatenate, divide, isNull, logic, negate, not, splitByTruth } from './kernels.js';
+import { arithmetic, compare, concatenate, divide, isNull, logic, negate, not, nullIfMissing, splitByTruth } from './kernels.js';
 import { allocateValues, constantVector, copyBytes, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, numbersOf, scatter, setNull, slotBytes, valueAt, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
@@ -414,6 +414,11 @@ function compilePart(expression) {
                     return negated ? not(result) : result;
                 }
             };
+        }
+        case 'nullIfMissing': {
+            const operand = compileExpression(expression.operand);
+            const level = expression.level;
+            return { type, total: operand.total, evaluate: (batch, context) => nullIfMissing(operand.evaluate(batch, context), level) };
         }
         case 'nullif': {
             const left = compileExpression(expression.left);

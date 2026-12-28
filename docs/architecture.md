@@ -89,7 +89,7 @@ A statement can observe which parts of an expression are computed, because a par
 - `AND` and `OR` compute their left side first. They compute their right side only for a row that the left side does not decide, so `n <> 0 AND 100 / n > 1` never divides by zero.
 - Every other operator computes both sides for every row, and `IN` computes every item of its list.
 - An arithmetic operator, a text operator, or a comparison with an operand of the type NULL gives NULL, and it computes neither side.
-- `CASE` computes a branch only for a row that reaches it. `COALESCE` computes an argument only for a row in which every earlier argument is NULL.
+- `CASE` computes a branch only for a row that reaches it. `COALESCE` computes an argument only for a row in which every earlier argument is NULL. The functions that replace an empty or a blank value do the same for those values.
 - A statement with `LIMIT 0` computes nothing for any row, so no row can fail.
 
 The interpreter reads every row of a table. The engine may stop early for a statement with `LIMIT` that neither sorts nor groups, so the two can differ for such a statement in whether a later row fails. The generated statements of the comparison always sort before they limit.
@@ -107,6 +107,7 @@ Each of these files is written as the example for more of its kind.
 | A diagnostic | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |
 | A lineage record | The function `lineageOf` in `src/plan/binder.js` | None |
 | An error | A call of `TallykeetError` with a code from `src/core/errors.js` | A new code for a new kind of error |
+| A function that skips an argument for some rows, or that replaces NULL | The map `MISSING_VALUE_FUNCTIONS` in `src/plan/binder.js`, which writes such a function with parts that exist | The parts themselves when a new one is needed, as in the next row |
 | A form of expression or a clause | The matching case of `evaluate` or `runBound` in `tests/harness/reference/slow-interpreter.mjs` | The parser, the binder, the executor, and the statement generator in `tests/harness/lib` |
 
 ### Shared files
@@ -125,6 +126,7 @@ Each file under `src/core` describes one kind of thing that the parts of the eng
 | `errors.js` | The error class, the error categories, and the stable error codes |
 | `diagnostics.js` | A note that a successful query returns about its own result |
 | `lineage.js` | A record that says which source column an output column came from |
+| `missing-values.js` | The definition of an empty and a blank value, and the list of blank characters. [Decision 0009](decisions/0009-empty-and-blank-values.md) fixes both. |
 | `names.js` | Matching of names without regard to letter case, and the search for a close name |
 | `addins.js` | An importer, an exporter, or a connector that a host installs, and the version of that interface |
 | `platform.js` | The few platform interfaces the engine relies on, described by shape |

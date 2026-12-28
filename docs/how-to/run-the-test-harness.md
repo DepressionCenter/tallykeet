@@ -33,13 +33,14 @@ Run these from the root of the repository.
 
 ### Probes
 
-A probe is one SQL statement with the rows it must return. The harness has three sets.
+A probe is one SQL statement with the rows it must return. The harness has four sets.
 
 | Set | Probes | Content |
 |---|---|---|
 | `correctness` | 59 | Correlated subqueries, rules for NULL and text, aggregates, common table expressions, window functions, and joins |
 | `analytical` | 16 | Longer statements that combine joins, window functions, recursion, and grouping sets |
 | `singleTable` | 60 | Statements over one table: conditions, arithmetic, `CASE`, aggregates, order, row limits, and alias reuse |
+| `missingValues` | 17 | The functions for empty values, blank values, and the start and end of text |
 
 `npm run probes` prints one summary for each set, such as this one:
 
@@ -105,6 +106,8 @@ The expected rows came from DuckDB, a database that is not part of this package.
 npm install --no-save @duckdb/node-api@2.0.1-r.2
 npm run check-expected-rows
 ```
+
+Some functions exist only in Tallykeet. A probe for such a function also has a field named `referenceSql`, which asks DuckDB the same question in its own words. The check runs that statement in place of the first one.
 
 Change an expected row only when a reference database disagrees with it. Never change one to make a test pass.
 

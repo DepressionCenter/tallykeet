@@ -50,7 +50,7 @@ const VALUE_POOLS = Object.freeze({
     big: [0, 12, 5000000000, -5000000000, 4000000000000, null],
     x: [0.5, -0.5, 2.25, 0, -0, 0.1, 1e300, 1e-300, NaN, Infinity, -Infinity, null],
     flag: [true, false, null],
-    label: ['north', 'South', 'south', '', 'caf\u00e9', 'stra\u00dfe', null]
+    label: ['north', 'South', 'south', '', 'caf\u00e9', 'stra\u00dfe', ' ', '\t\u200b', ' north', 'north\u200b', null]
 });
 
 // Values that are rare in the table, because most arithmetic on them leaves the range of its type.
@@ -101,7 +101,9 @@ export function createStatementGenerator(seed) {
     const numberLeaf = () => (chance(0.6)
         ? pick(['id', 'n', 'n', 'big', 'x', 'x'])
         : chance(0.03) ? pick(['2147483647', '9007199254740991']) : pick(['0', '1', '2', '3', '10', '5e-1', '2e0', '1e308']));
-    const textLeaf = () => (chance(0.7) ? pick(['grp', 'label']) : pick(["'a'", "''", "'B'", "'north'"]));
+    const textLeaf = () => (chance(0.7) ? pick(['grp', 'label']) : pick(["'a'", "''", "'B'", "'north'", "' '"]));
+    // The functions that replace a missing value, with NULL, an empty value, or a blank value counted as missing.
+    const replacement = () => pick(['COALESCE', 'COALESCE_EMPTY', 'COALESCE_BLANK', 'IFEMPTY', 'IFBLANK']);
     const comparison = () => pick(['=', '<>', '<', '<=', '>', '>=']);
 
     /** @param {number} depth @returns {string} An expression that gives a number. */
@@ -117,7 +119,7 @@ export function createStatementGenerator(seed) {
             case 'case':
                 return `CASE WHEN ${condition(depth - 1)} THEN ${number(depth - 1)}${chance(0.7) ? ` ELSE ${number(depth - 1)}` : ''} END`;
             case 'coalesce':
-                return `COALESCE(${number(depth - 1)}, ${number(depth - 1)})`;
+                return `${replacement()}(${number(depth - 1)}, ${number(depth - 1)})`;
             default:
                 return `NULLIF(${number(depth - 1)}, ${number(depth - 1)})`;
         }
@@ -138,7 +140,7 @@ export function createStatementGenerator(seed) {
             case 'case':
                 return `CASE WHEN ${condition(depth - 1)} THEN ${text(depth - 1)}${chance(0.7) ? ` ELSE ${text(depth - 1)}` : ''} END`;
             case 'coalesce':
-                return `COALESCE(${text(depth - 1)}, ${text(depth - 1)})`;
+                return `${replacement()}(${text(depth - 1)}, ${text(depth - 1)})`;
             default:
                 return `NULLIF(${text(depth - 1)}, ${text(depth - 1)})`;
         }
@@ -155,7 +157,7 @@ export function createStatementGenerator(seed) {
                 () => pick(['TRUE', 'FALSE'])
             ])();
         }
-        switch (pick(['and', 'or', 'guard', 'guard', 'not', 'compare', 'compareText', 'in', 'inText', 'isNull', 'null'])) {
+        switch (pick(['and', 'or', 'guard', 'guard', 'not', 'compare', 'compareText', 'in', 'inText', 'isNull', 'isMissing', 'startOrEnd', 'null'])) {
             case 'guard': {
                 // A condition to the left of a part that can count a row or fail: a division, or a sum or a
                 // product that can leave its range. AND and OR compute that part only for some rows.
@@ -182,6 +184,12 @@ export function createStatementGenerator(seed) {
                 return `${text(depth - 1)} ${chance(0.3) ? 'NOT ' : ''}IN (${textLeaf()}, ${textLeaf()}${chance(0.3) ? ', NULL' : ''})`;
             case 'isNull':
                 return `(${pick([number, text])(depth - 1)}) IS ${chance(0.5) ? 'NOT ' : ''}NULL`;
+            case 'isMissing':
+                return `${pick(['ISEMPTY', 'ISBLANK'])}(${pick([number, text, text, condition])(depth - 1)})`;
+            case 'startOrEnd':
+                return chance(0.5)
+                    ? `${pick(['STARTSWITH', 'ENDSWITH'])}(${text(depth - 1)}, ${textLeaf()})`
+                    : `${pick(['STARTSWITH_BLANK', 'ENDSWITH_BLANK'])}(${text(depth - 1)})`;
             default:
                 return `(NULL ${pick(['AND', 'OR'])} ${condition(depth - 1)})`;
         }
@@ -207,7 +215,7 @@ export function createStatementGenerator(seed) {
 
     /** @returns {string} A statement with aggregates, with or without GROUP BY. */
     const grouped = () => {
-        const keys = Array.from({ length: Math.floor(random() * 3) }, () => pick(['grp', 'flag', 'label', 'n', 'x', 'UPPER(grp)', 'COALESCE(n, 0)', '(n > 0)', '(x * 0)', '(grp || label)']));
+        const keys = Array.from({ length: Math.floor(random() * 3) }, () => pick(['grp', 'flag', 'label', 'n', 'x', 'UPPER(grp)', 'COALESCE(n, 0)', "IFBLANK(label, 'none')", 'COALESCE_EMPTY(grp, label)', '(n > 0)', '(x * 0)', '(grp || label)']));
         const distinctKeys = [...new Set(keys)];
         const aggregate = () => pick([
             () => 'COUNT(*)',

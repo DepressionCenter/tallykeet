@@ -2,7 +2,7 @@
 // src/plan/binder.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Resolves the names of a SELECT statement, gives every expression a type, and records where each result column comes from.
 // Notes: See README file for documentation and full license information.
 //
@@ -26,6 +26,7 @@ import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js'
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { FUNCTION_KINDS } from '../core/functions.js';
 import { LINEAGE_KINDS, LINEAGE_ROLES } from '../core/lineage.js';
+import { MISSING_LEVELS } from '../core/missing-values.js';
 import { matchKey, suggestNames } from '../core/names.js';
 import { BIGINT, BOOLEAN, commonType, DOUBLE, INTEGER, isNullType, isNumeric, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
@@ -62,6 +63,18 @@ export const MAX_ALIAS_EXPANSION = 10000;
 // The limit keeps the binder, and every later stage that walks the expression, inside the call
 // stack of the platform.
 export const MAX_BOUND_DEPTH = 400;
+
+// The functions for empty and blank values, by name. Each one is a form of a part that
+// exists for NULL: IS NULL, COALESCE with a replacement that is returned as it is, or COALESCE.
+/** @type {Map<string, {level: import('../core/missing-values.js').MissingLevel, form: 'test'|'replace'|'first'}>} */
+const MISSING_VALUE_FUNCTIONS = new Map([
+    ['ISEMPTY', { level: MISSING_LEVELS.EMPTY, form: 'test' }],
+    ['ISBLANK', { level: MISSING_LEVELS.BLANK, form: 'test' }],
+    ['IFEMPTY', { level: MISSING_LEVELS.EMPTY, form: 'replace' }],
+    ['IFBLANK', { level: MISSING_LEVELS.BLANK, form: 'replace' }],
+    ['COALESCE_EMPTY', { level: MISSING_LEVELS.EMPTY, form: 'first' }],
+    ['COALESCE_BLANK', { level: MISSING_LEVELS.BLANK, form: 'first' }]
+]);
 
 /**
  * @param {SqlType} type
@@ -398,6 +411,35 @@ export function bindSelect(statement, environment) {
     };
 
     /**
+     * Writes a function for empty and blank values with the parts that exist for NULL.
+     * @param {string} name The function name in upper case, for an error message.
+     * @param {{level: import('../core/missing-values.js').MissingLevel, form: 'test'|'replace'|'first'}} definition
+     * @param {Array<BoundExpression>} args
+     * @param {SourcePosition} position
+     * @returns {BoundExpression}
+     */
+    const bindMissingValueFunction = (name, definition, args, position) => {
+        /** @type {(operand: BoundExpression) => BoundExpression} */
+        const nullIfMissing = (operand) => ({ kind: 'nullIfMissing', level: definition.level, operand, type: operand.type });
+        if (definition.form === 'test') {
+            if (args.length !== 1) {
+                throw typeMismatch(`${name} needs one value.`, position);
+            }
+            return { kind: 'isNull', operand: nullIfMissing(args[0]), negated: false, type: BOOLEAN };
+        }
+        if (definition.form === 'replace') {
+            if (args.length !== 2) {
+                throw typeMismatch(`${name} needs two values: the one to test and its replacement.`, position);
+            }
+            return { kind: 'coalesce', args: [nullIfMissing(args[0]), args[1]], type: commonTypeOf(args, name, position) };
+        }
+        if (args.length === 0) {
+            throw typeMismatch(`${name} needs at least one value.`, position);
+        }
+        return { kind: 'coalesce', args: args.map(nullIfMissing), type: commonTypeOf(args, name, position) };
+    };
+
+    /**
      * @param {import('../sql/syntax.js').FunctionCall} node
      * @param {BindContext} context
      * @returns {BoundExpression}
@@ -411,7 +453,11 @@ export function bindSelect(statement, environment) {
         if (node.star) {
             throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `An asterisk cannot be the argument of ${name}.`, { position: node.position, suggestion: 'Only COUNT(*) takes an asterisk.' });
         }
+        const missingValueFunction = MISSING_VALUE_FUNCTIONS.get(name);
+        // Such a function becomes two parts, one inside the other, so it counts twice toward the nesting limit.
+        nesting += missingValueFunction === undefined ? 0 : 1;
         const args = node.args.map((arg) => bindExpression(arg, context));
+        nesting -= missingValueFunction === undefined ? 0 : 1;
         if (name === 'COALESCE') {
             if (args.length === 0) {
                 throw typeMismatch('COALESCE needs at least one value.', node.position);
@@ -423,6 +469,9 @@ export function bindSelect(statement, environment) {
                 throw typeMismatch('NULLIF needs two values of one type.', node.position);
             }
             return { kind: 'nullif', left: args[0], right: args[1], type: args[0].type };
+        }
+        if (missingValueFunction !== undefined) {
+            return bindMissingValueFunction(name, missingValueFunction, args, node.position);
         }
         const entry = environment.functions.resolve(node.name.name, args.map((arg) => arg.type), node.position);
         if (entry.kind !== FUNCTION_KINDS.SCALAR) {

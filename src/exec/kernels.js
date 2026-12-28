@@ -2,7 +2,7 @@
 // src/exec/kernels.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Holds the small loops that compute one operator over whole column vectors.
 // Notes: See README file for documentation and full license information.
 //
@@ -27,6 +27,7 @@
 // bitmap of the result says which slots count.
 
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
+import { isBlankText, MISSING_LEVELS } from '../core/missing-values.js';
 import { BOOLEAN, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { allocateValues, createValidity, intersectValidity, isValid, makeVector, numbersOf, setNull, setValid, textsOf } from './vectors.js';
@@ -294,6 +295,38 @@ export function isNull(operand, negated) {
         }
     }
     return makeVector(BOOLEAN, out, null, length);
+}
+
+/**
+ * Turns the empty or the blank values of a vector into NULL, and keeps every other row.
+ * @param {ColumnVector} operand A vector of any type.
+ * @param {import('../core/missing-values.js').MissingLevel} level
+ * @returns {ColumnVector} The operand itself when no row changes, and otherwise a vector that shares its values.
+ */
+export function nullIfMissing(operand, level) {
+    const blankCounts = level === MISSING_LEVELS.BLANK;
+    const isText = operand.type.name === SQL_TYPES.TEXT;
+    if (!isText && !(blankCounts && operand.type.name === SQL_TYPES.DOUBLE)) {
+        // A whole number and a BOOLEAN are missing only when they are NULL.
+        return operand;
+    }
+    /** @type {Uint8Array|null} */
+    let validity = null;
+    for (let row = 0; row < operand.length; row += 1) {
+        if (!isValid(operand.validity, row)) {
+            continue;
+        }
+        const missing = isText
+            ? (blankCounts ? isBlankText(textsOf(operand)[row]) : textsOf(operand)[row].length === 0)
+            : Number.isNaN(numbersOf(operand)[row]);
+        if (missing) {
+            if (validity === null) {
+                validity = operand.validity === null ? createValidity(operand.length, true) : operand.validity.slice();
+            }
+            setNull(validity, row);
+        }
+    }
+    return validity === null ? operand : { ...operand, validity };
 }
 
 /**

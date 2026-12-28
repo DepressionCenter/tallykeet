@@ -2,7 +2,7 @@
 // tests/harness/reference/check-expected-rows.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Command-line program that runs every probe on the reference database and reports any expected row that the reference does not confirm.
 // Notes: See README file for documentation and full license information.
 //
@@ -37,7 +37,9 @@ for (const [setName, probeSet] of Object.entries(probeSets)) {
         console.error(error instanceof Error ? error.message : String(error));
         process.exit(2);
     }
-    const outcomes = await runProbes(engine, probeSet.tables, probeSet.probes);
+    // A function that only Tallykeet has is written out in the words of the reference database.
+    const probes = probeSet.probes.map((probe) => ({ ...probe, sql: probe.referenceSql ?? probe.sql }));
+    const outcomes = await runProbes(engine, probeSet.tables, probes);
     const confirmed = outcomes.filter((outcome) => outcome.status === STATUS.PASS).length;
     const skipped = outcomes.filter((outcome) => outcome.status === STATUS.NOT_APPLICABLE).length;
     console.log(`${probeSet.title} (${setName}): the reference database confirmed ${confirmed} of ${outcomes.length - skipped} expected results.`);

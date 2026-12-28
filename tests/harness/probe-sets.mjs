@@ -2,7 +2,7 @@
 // tests/harness/probe-sets.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Lists the probe sets that the harness can run, with the tables each one reads.
 // Notes: See README file for documentation and full license information.
 //
@@ -22,6 +22,7 @@
 
 import * as correctness from './probes/correctness-probes.mjs';
 import * as analytical from './probes/analytical-queries.mjs';
+import * as missingValues from './probes/missing-value-probes.mjs';
 import * as singleTable from './probes/single-table-probes.mjs';
 
 /**
@@ -31,5 +32,6 @@ import * as singleTable from './probes/single-table-probes.mjs';
 export const probeSets = {
     correctness: { title: 'Correctness probes', tables: correctness.tables, probes: correctness.probes },
     analytical: { title: 'Analytical queries', tables: analytical.tables, probes: analytical.probes },
-    singleTable: { title: 'Single-table statements', tables: singleTable.tables, probes: singleTable.probes }
+    singleTable: { title: 'Single-table statements', tables: singleTable.tables, probes: singleTable.probes },
+    missingValues: { title: 'Empty values, blank values, and the ends of text', tables: missingValues.tables, probes: missingValues.probes }
 };
