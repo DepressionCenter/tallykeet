@@ -38,7 +38,23 @@ Tallykeet is designed to let you query local files, join tables, and calculate s
 
 
 ## Quick Start Guide
-+ < Short compile/run instructions, without too much detail >
++ Install Node.js 20 or later. In this folder, run `npm ci` and then `npm run build`.
++ Load `dist/tallykeet.js` as a module, or `dist/tallykeet.iife.js` as a script that defines the global name `Tallykeet`.
++ Register an array of objects as a table, and query it with SQL:
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+database.register('readings', [
+    { participant: 'P01', steps: 4200 },
+    { participant: 'P02', steps: 6100 }
+]);
+database.querySync('SELECT participant, steps FROM readings ORDER BY steps DESC').toRows();
+// [ { participant: 'P02', steps: 6100 }, { participant: 'P01', steps: 4200 } ]
+```
+
++ The engine runs a `SELECT` over one table today. The [usage page](./docs/usage.md) lists the parts of SQL that run and the ones that are not built yet.
 
 
 
