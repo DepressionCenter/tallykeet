@@ -28,6 +28,7 @@
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { FUNCTION_KINDS } from '../core/functions.js';
 import { LINEAGE_ROLES } from '../core/lineage.js';
+import { placesNullsFirst } from '../core/profiles.js';
 import { typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { requireAggregateTypes } from './binding-rules.js';
@@ -50,6 +51,7 @@ const BOUND_WORDS = Object.freeze({
  * The parts of the binder that this file uses.
  * @typedef {object} WindowBinderTools
  * @property {import('../functions/registry.js').FunctionRegistry} functions
+ * @property {import('../core/profiles.js').Profile} profile
  * @property {(name: string) => boolean} isBinderFunction Says whether the binder writes a function itself, so that the registry does not know it.
  * @property {(node: Expression, context: BindContext) => BoundExpression} bindExpression
  * @property {(expression: BoundExpression) => string} textOf Writes an expression as a text in which two expressions that are written alike read the same.
@@ -207,8 +209,7 @@ export function createWindowBinder(tools) {
             /* ### Window ### */
 
             const partitionBy = node.partitionBy.map((key) => bindKey(key, 'PARTITION BY', inner));
-            // Under the native profile NULLs sort last in both directions unless the statement says otherwise.
-            const orderBy = node.orderBy.map((item) => ({ ...bindKey(item.expression, 'ORDER BY', inner), descending: item.descending, nullsFirst: item.nullsFirst === true }));
+            const orderBy = node.orderBy.map((item) => ({ ...bindKey(item.expression, 'ORDER BY', inner), descending: item.descending, nullsFirst: placesNullsFirst(item, tools.profile) }));
             requireDefaultFrame(node.frame);
             // Two equal windows or calls share one result, unless a function in them can give another value when it is called again.
             const sameEachTime = (/** @type {ReadonlyArray<PlacedExpression>} */ parts) => parts.every((part) => isDeterministic(part.expression));

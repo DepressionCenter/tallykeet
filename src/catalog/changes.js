@@ -242,7 +242,7 @@ function planCreate(statement, environment) {
         if (!isTable) {
             entry.definition = statement.queryText;
             entry.reads = query.reads;
-            entry.profile = environment.profile;
+            entry.profile = environment.profile.name;
             refuseCycle(entry, catalog, target.position);
         }
         checkViewsOver(entry, environment, target.position);

@@ -22,6 +22,7 @@
 
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { LINEAGE_KINDS, LINEAGE_ROLES } from '../core/lineage.js';
+import { placesNullsFirst } from '../core/profiles.js';
 import { commonType, typeText } from '../core/type-rules.js';
 import { adviceForText, checkRelationCount, outputAs, outputFinder, readTexts, refuseBareParameter, rowCountOf } from './binding-rules.js';
 import { edgesTo, sourceOf, usedAs } from './lineage-sources.js';
@@ -110,7 +111,8 @@ export function combineQueries(node, leftQuery, rightQuery, environment) {
     /* ### Order ### */
 
     const findOutput = outputFinder(left.outputs.map((output) => output.name));
-    const order = node.orderBy.map(({ expression: key, descending, nullsFirst }) => {
+    const order = node.orderBy.map((item) => {
+        const { expression: key, descending } = item;
         if (key.kind === 'number') {
             throw notImplemented('order by the position of a column', { position: key.position, suggestion: 'Write the column or its alias in ORDER BY.' });
         }
@@ -123,8 +125,7 @@ export function combineQueries(node, leftQuery, rightQuery, environment) {
             throw new TallykeetError(ERROR_CODES.UNKNOWN_COLUMN, `ORDER BY after ${operator} can name only a column of the result, and "${key.path[key.path.length - 1].name}" ${key.path.length === 1 ? 'is none' : 'has the name of a table in front'}.`,
                 { position: key.position, suggestion: 'The columns of the result have the names that the first query gives them.' });
         }
-        // Under the native profile NULLs sort last in both directions unless the statement says otherwise.
-        return { output, expression: null, descending, nullsFirst: nullsFirst === true };
+        return { output, expression: null, descending, nullsFirst: placesNullsFirst(item, environment.profile) };
     });
 
     /* ### Lineage ### */

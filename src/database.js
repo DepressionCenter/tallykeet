@@ -31,9 +31,11 @@ import { DEFAULT_SCHEMA, RELATION_KINDS } from './core/catalog.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from './core/errors.js';
 import { FUNCTION_KINDS } from './core/functions.js';
 import { matchKey } from './core/names.js';
+import { PROFILES } from './core/profiles.js';
 import { createTimeZone } from './core/time-zones.js';
 import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from './exec/driver.js';
 import { createResultCollector } from './exec/result.js';
+import { createResultHandle } from './exec/result-handle.js';
 import { createChangeCollector } from './exec/stored-rows.js';
 import { BUILT_IN_FUNCTIONS } from './functions/builtins.js';
 import { createHostCode, createHostFunction } from './functions/host-functions.js';
@@ -136,6 +138,19 @@ const DAYS_IN_MONTH = Object.freeze([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
  * @property {(format: string, options?: Record<string, unknown>, settings?: ExportSettings) => Promise<string|Uint8Array>} export Writes the
  *     rows in a format that an exporter knows, such as "jsonl", and returns text or bytes. The options are those of the exporter.
  *     The limits of the Database apply. It throws a TallykeetError for an unknown format and for a value that the format cannot hold.
+ */
+
+/**
+ * A result that stays in the engine. It suits a table on a page that shows a few rows at a time. The handle keeps the rows in memory until
+ * it is closed, or until the Database is closed.
+ * @typedef {object} ResultHandle
+ * @property {Array<ResultColumn>} columns The columns in order.
+ * @property {number} rowCount Number of rows of the whole result.
+ * @property {Array<import('./core/diagnostics.js').Diagnostic>} diagnostics Notes about the result.
+ * @property {(offset: number, count: number) => Promise<Array<Record<string, unknown>>>} page Returns up to count rows after the first offset rows, in the
+ *     form that toRows gives. A page behind the end is empty. It throws an error with the code INVALID_ARGUMENT for a closed result.
+ * @property {QueryResult['export']} export Writes all rows of the result, as export of a QueryResult does.
+ * @property {() => Promise<void>} close Gives the memory back. Closing twice is harmless.
  */
 
 /**
@@ -343,6 +358,9 @@ export class Database {
     /** @type {import('./functions/registry.js').FunctionRegistry} */
     #functions = createFunctionRegistry(BUILT_IN_FUNCTIONS, RESERVED_FUNCTION_NAMES);
 
+    /** @type {Set<ResultHandle>} */
+    #openResults = new Set();
+
     /** @type {import('./functions/host-functions.js').HostCode} */
     #hostCode = createHostCode();
 
@@ -535,6 +553,33 @@ export class Database {
             const statement = this.#prepare(sql, params, options, profile);
             await this.#runAsync(statement);
             return statement.collector.finish([...statement.prepared.diagnostics, ...statement.run.diagnostics]);
+        } catch (error) {
+            throw withProfile(error, profile);
+        }
+    }
+
+    /**
+     * Runs one statement as query does, and keeps its rows in the engine. The host reads them one page at a time.
+     * @param {string} sql One SQL statement that returns rows.
+     * @param {Array<unknown>|Record<string, unknown>} [params] Values for the statement's parameters, as for query.
+     * @param {QueryOptions} [options] Profile, cancellation, and result limits for this statement.
+     * @returns {Promise<ResultHandle>} The handle of the result. Close it when you no longer need it.
+     * @throws {TallykeetError} As query does, and with the code INVALID_ARGUMENT for a statement that returns no rows, such as CREATE TABLE.
+     */
+    async openResult(sql, params, options) {
+        const profile = this.#profileOf(options);
+        try {
+            const { prepared, run, collector, exportRows } = this.#prepare(sql, params, options, profile);
+            if (!('finishTable' in collector)) {
+                throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'openResult needs a statement that returns rows, and this one changes the session.', { suggestion: 'Run the statement with query.' });
+            }
+            await this.#runAsync({ prepared, run, collector });
+            // The statement took its time, and a handle of a closed Database would never be closed.
+            this.#checkOpen();
+            const { vectors, rowCount } = collector.finishTable();
+            const handle = createResultHandle({ schema: prepared.columns, vectors, rowCount }, [...prepared.diagnostics, ...run.diagnostics], exportRows, (closed) => this.#openResults.delete(closed));
+            this.#openResults.add(handle);
+            return handle;
         } catch (error) {
             throw withProfile(error, profile);
         }
@@ -860,7 +905,7 @@ export class Database {
      * @param {Array<unknown>|Record<string, unknown>|undefined} params The parameters the caller gave.
      * @param {QueryOptions|undefined} options The options the caller gave.
      * @param {string} profile The profile the statement runs under.
-     * @returns {{prepared: import('./statement.js').PreparedStatement, run: ReturnType<typeof createExecutionContext>, collector: ReturnType<typeof createResultCollector>}}
+     * @returns {{prepared: import('./statement.js').PreparedStatement, run: ReturnType<typeof createExecutionContext>, collector: ReturnType<typeof createResultCollector>|ReturnType<typeof createChangeCollector>, exportRows: import('./exec/result.js').ExportTable}}
      * @throws {TallykeetError}
      */
     #prepare(sql, params, options, profile) {
@@ -882,7 +927,7 @@ export class Database {
         const collector = prepared.change === null
             ? createResultCollector(prepared.columns, run.context, maxRows, exportRows)
             : createChangeCollector(prepared.change, run.context, () => this.#checkOpen(), exportRows);
-        return { prepared, run, collector };
+        return { prepared, run, collector, exportRows };
     }
 
     /**
@@ -925,7 +970,8 @@ export class Database {
      */
     #environment(profile) {
         return {
-            profile,
+            profile: /** @type {import('./core/profiles.js').Profile} */ (PROFILES.get(profile)),
+            profiles: PROFILES,
             catalog: this.#catalog,
             functions: this.#functions,
             timeZone: this.#timeZone,
@@ -940,7 +986,7 @@ export class Database {
      * @throws {TallykeetError} With the code NOT_IMPLEMENTED for a planned profile, and INVALID_ARGUMENT for any other name.
      */
     #checkProfile(profile) {
-        if (profile === DEFAULT_PROFILE) {
+        if (PROFILES.has(profile)) {
             return;
         }
         if (PLANNED_PROFILES.includes(profile)) {
@@ -961,5 +1007,6 @@ export class Database {
         this.#functions = createFunctionRegistry(BUILT_IN_FUNCTIONS, RESERVED_FUNCTION_NAMES);
         this.#addins.close();
         this.#registeredData.clear();
+        [...this.#openResults].forEach((handle) => handle.close());
     }
 }

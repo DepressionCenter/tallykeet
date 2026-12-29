@@ -239,6 +239,29 @@ A TIMESTAMP WITH TIME ZONE is a JavaScript `Date` in a row. A DATE, a TIME, and 
 
 The `lineage` of a column lists the table columns behind it. Each entry names the table and the column, and it says whether the value flows into the result or only filters, groups, or orders the rows.
 
+#### Show a long result in pages
+
+`openResult` runs a statement and keeps its rows in the engine. You then ask for the rows that you want to show.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+const handle = await database.openResult('SELECT day FROM GENERATE_SERIES(1, 50) AS days (day) ORDER BY day');
+console.log(handle.rowCount);
+// 50
+console.log(await handle.page(20, 3));
+// [ { day: 21 }, { day: 22 }, { day: 23 } ]
+await handle.close();
+```
+
+- `page(offset, count)` skips `offset` rows and returns up to `count` rows. A page behind the end is empty.
+- The handle also has `columns`, `diagnostics`, and `export`.
+- Write an `ORDER BY` with a column that tells the rows apart, so that the pages have an order that means something.
+- Close the handle when you no longer show the result. Until then it keeps all of its rows in memory.
+
+[Decision 0022](decisions/0022-profile-rules-and-paged-results.md) has the full rules.
+
 #### Export a result
 
 `await result.export('jsonl')` returns the rows as JSON Lines, with one JSON object on each line. The engine returns the text, and your code saves it.

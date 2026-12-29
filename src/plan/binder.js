@@ -31,6 +31,7 @@ import { FUNCTION_KINDS, REVIEW_STATUSES } from '../core/functions.js';
 import { LINEAGE_KINDS, LINEAGE_ROLES } from '../core/lineage.js';
 import { MISSING_LEVELS } from '../core/missing-values.js';
 import { matchKey, suggestNames } from '../core/names.js';
+import { placesNullsFirst } from '../core/profiles.js';
 import { readDecimalLiteral } from '../core/decimals.js';
 import { BIGINT, BOOLEAN, commonDecimal, commonType, DATE, decimalType, DOUBLE, INTEGER, INTERVAL, isDecimal, isNullType, isNumeric, isTemporal, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, sharesNumbers, TEXT, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, typeNamed, typeText } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
@@ -60,7 +61,8 @@ import { createWindowBinder } from './windows.js';
  * @property {import('../core/time-zones.js').TimeZone} timeZone The time zone of the session.
  * @property {number} weekStart The first day of a week, from 0 for Sunday to 6 for Saturday.
  * @property {() => number} now Returns the instant at which the statement started, in microseconds. Every call returns the same instant.
- * @property {string} [profile] The dialect profile of the statement. A view records it.
+ * @property {import('../core/profiles.js').Profile} profile The rules of the dialect profile under which the statement runs. A view records its name.
+ * @property {ReadonlyMap<string, import('../core/profiles.js').Profile>} profiles The profiles of the session. The query of a view runs under the one with which the view was created.
  * @property {boolean} [allowExperimental] False when the host refuses functions whose method no statistician has reviewed. Defaults to true.
  */
 
@@ -1085,6 +1087,7 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
     };
 
     const windows = createWindowBinder({
+        profile: environment.profile,
         textOf,
         functions: environment.functions,
         isBinderFunction: (name) => UNIT_FUNCTION_ALIASES.has(name) || BINDER_FUNCTIONS.some((definition) => definition.name === name),
@@ -1493,8 +1496,7 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
     /** @type {Array<{output: number, expression: BoundExpression|null, descending: boolean, nullsFirst: boolean}>} */
     const order = statement.orderBy.map((item) => {
         const node = item.expression;
-        // Under the native profile NULLs sort last in both directions unless the statement says otherwise.
-        const placement = { descending: item.descending, nullsFirst: item.nullsFirst === true };
+        const placement = { descending: item.descending, nullsFirst: placesNullsFirst(item, environment.profile) };
         if (node.kind === 'number') {
             throw notImplemented('order by the position of a column', { position: node.position, suggestion: 'Write the column or its alias in ORDER BY.' });
         }

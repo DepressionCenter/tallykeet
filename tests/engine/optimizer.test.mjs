@@ -30,6 +30,7 @@ import { test } from 'node:test';
 import { createCatalog } from '../../src/catalog/memory-catalog.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from '../../src/core/catalog.js';
 import { ERROR_CODES, TallykeetError } from '../../src/core/errors.js';
+import { NATIVE_PROFILE, PROFILES } from '../../src/core/profiles.js';
 import { createTimeZone } from '../../src/core/time-zones.js';
 import { createExecutionContext, runPlan } from '../../src/exec/driver.js';
 import { createResultCollector } from '../../src/exec/result.js';
@@ -60,7 +61,7 @@ function createRunner(tables) {
         const source = createObjectRowsSource(name, rows);
         catalog.put({ schema: DEFAULT_SCHEMA, name, kind: RELATION_KINDS.TABLE, columns: source.describe().schema, revision: 1, hidden: false, source });
     }
-    const environment = { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0 };
+    const environment = { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0, profile: NATIVE_PROFILE, profiles: PROFILES };
     return (sql, rules) => {
         /** @type {Array<string>} */
         let plan = [];
