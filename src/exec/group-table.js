@@ -2,7 +2,7 @@
 // src/exec/group-table.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Gives each distinct combination of key values a group number, with a hash table on typed arrays.
 // Notes: See README file for documentation and full license information.
 //
@@ -21,6 +21,7 @@
 // limitations under the License.
 
 
+import { storageOf } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { allocateValues, createValidity, isValid, makeVector, numbersOf, setNull, textsOf } from './vectors.js';
 
@@ -35,11 +36,13 @@ const SLOTS_PER_GROUP = 2;
 const TEXT_LOOKUP_BYTES = 48;
 // What one character of a text costs.
 const BYTES_FOR_EACH_CHARACTER = 2;
+// The code of a text that no group holds. It differs from every position in the list of texts.
+const UNKNOWN_TEXT = -1;
 // The code that stands for NULL when a row is hashed. Any fixed number works.
 const NULL_HASH = 0x5BD1E995;
 
 /**
- * Assigns group numbers to rows by their key values, for GROUP BY.
+ * Assigns group numbers to rows by their key values, for GROUP BY and for the key of a join.
  *
  * Two rows get the same group number when every key is equal or is NULL in both, so
  * two NULLs fall into one group. Each key is hashed and compared as a value of its own.
@@ -119,73 +122,10 @@ export class GroupTable {
      * @returns {Int32Array} The group number of each row. The array is reused by the next call.
      */
     assign(keys, length) {
-        this.#prepareWorkArrays(length);
+        this.#hashKeys(keys, length, true);
         const rowHashes = this.#rowHashes;
         const groups = this.#groups;
         const keyCount = keys.length;
-
-        /* ### Turn every key value into a number, and hash it ### */
-        rowHashes.fill(0, 0, length);
-        for (let key = 0; key < keyCount; key += 1) {
-            const vector = keys[key];
-            const codes = this.#codes[key];
-            const nulls = this.#codeNulls[key];
-            const validity = vector.validity;
-            if (vector.type.name === SQL_TYPES.TEXT) {
-                const values = textsOf(vector);
-                const texts = this.#texts[key];
-                const positions = this.#textPositions[key];
-                for (let row = 0; row < length; row += 1) {
-                    if (validity !== null && !isValid(validity, row)) {
-                        nulls[row] = 1;
-                        codes[row] = 0;
-                        continue;
-                    }
-                    let position = positions.get(values[row]);
-                    if (position === undefined) {
-                        position = texts.length;
-                        texts.push(values[row]);
-                        positions.set(values[row], position);
-                        this.#keptCharacters += values[row].length;
-                    }
-                    nulls[row] = 0;
-                    codes[row] = position;
-                }
-            } else {
-                const values = numbersOf(vector);
-                for (let row = 0; row < length; row += 1) {
-                    if (validity !== null && !isValid(validity, row)) {
-                        nulls[row] = 1;
-                        codes[row] = 0;
-                    } else {
-                        nulls[row] = 0;
-                        // Adding zero turns negative zero into zero, so that the two fall into one group.
-                        codes[row] = values[row] + 0;
-                    }
-                }
-            }
-            if (vector.storage === 'float64') {
-                // The two halves of the 64-bit pattern of each number.
-                const bits = this.#codeBits[key];
-                for (let row = 0; row < length; row += 1) {
-                    const code = codes[row] !== codes[row] ? NULL_HASH ^ 1 : bits[2 * row] ^ Math.imul(bits[2 * row + 1], 0x9E3779B1);
-                    rowHashes[row] = (Math.imul(rowHashes[row], 31) + (nulls[row] === 1 ? NULL_HASH : code)) | 0;
-                }
-            } else {
-                for (let row = 0; row < length; row += 1) {
-                    rowHashes[row] = (Math.imul(rowHashes[row], 31) + (nulls[row] === 1 ? NULL_HASH : codes[row] | 0)) | 0;
-                }
-            }
-        }
-        // Spread the bits, so that keys that differ only in their high bits land in different slots.
-        for (let row = 0; row < length; row += 1) {
-            let hash = rowHashes[row];
-            hash = Math.imul(hash ^ (hash >>> 16), 0x85EBCA6B);
-            hash = Math.imul(hash ^ (hash >>> 13), 0xC2B2AE35);
-            rowHashes[row] = hash ^ (hash >>> 16);
-        }
-
-        /* ### Find or create the group of each row ### */
         let slots = this.#slots;
         let mask = slots.length - 1;
         let groupHashes = this.#groupHashes;
@@ -221,6 +161,110 @@ export class GroupTable {
             }
         }
         return groups;
+    }
+
+    /**
+     * Finds the group of every row of a batch and creates none.
+     * @param {ReadonlyArray<ColumnVector>} keys One vector for each key, all of the same length.
+     * @param {number} length Number of rows.
+     * @returns {Int32Array} The group number of each row, or -1 for a row whose key no group has. The array is reused by the next call.
+     */
+    find(keys, length) {
+        this.#hashKeys(keys, length, false);
+        const rowHashes = this.#rowHashes;
+        const groups = this.#groups;
+        const keyCount = keys.length;
+        const slots = this.#slots;
+        const mask = slots.length - 1;
+        const groupHashes = this.#groupHashes;
+        for (let row = 0; row < length; row += 1) {
+            const hash = rowHashes[row];
+            let slot = hash & mask;
+            let found = -1;
+            for (let entry = slots[slot]; entry !== 0; entry = slots[slot]) {
+                if (groupHashes[entry - 1] === hash && this.#sameKey(entry - 1, row, keyCount)) {
+                    found = entry - 1;
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+            groups[row] = found;
+        }
+        return groups;
+    }
+
+    /**
+     * Turns every key value of a batch into a number and computes the hash of each row. The results are in the work arrays.
+     * @param {ReadonlyArray<ColumnVector>} keys
+     * @param {number} length Number of rows.
+     * @param {boolean} keepTexts True to add each new text to the table, and false to mark it as unknown.
+     */
+    #hashKeys(keys, length, keepTexts) {
+        this.#prepareWorkArrays(length);
+        const rowHashes = this.#rowHashes;
+        const keyCount = keys.length;
+        rowHashes.fill(0, 0, length);
+        for (let key = 0; key < keyCount; key += 1) {
+            const vector = keys[key];
+            const codes = this.#codes[key];
+            const nulls = this.#codeNulls[key];
+            const validity = vector.validity;
+            if (vector.type.name === SQL_TYPES.TEXT) {
+                const values = textsOf(vector);
+                const texts = this.#texts[key];
+                const positions = this.#textPositions[key];
+                for (let row = 0; row < length; row += 1) {
+                    if (validity !== null && !isValid(validity, row)) {
+                        nulls[row] = 1;
+                        codes[row] = 0;
+                        continue;
+                    }
+                    let position = positions.get(values[row]);
+                    if (position === undefined && !keepTexts) {
+                        position = UNKNOWN_TEXT;
+                    } else if (position === undefined) {
+                        position = texts.length;
+                        texts.push(values[row]);
+                        positions.set(values[row], position);
+                        this.#keptCharacters += values[row].length;
+                    }
+                    nulls[row] = 0;
+                    codes[row] = position;
+                }
+            } else {
+                const values = numbersOf(vector);
+                for (let row = 0; row < length; row += 1) {
+                    if (validity !== null && !isValid(validity, row)) {
+                        nulls[row] = 1;
+                        codes[row] = 0;
+                    } else {
+                        nulls[row] = 0;
+                        // Adding zero turns negative zero into zero, so that the two fall into one group.
+                        codes[row] = values[row] + 0;
+                    }
+                }
+            }
+            // The type of the key decides, and not the type of the vector, because a join can compare an INTEGER with a DOUBLE.
+            if (storageOf(this.#keyTypes[key]) === 'float64') {
+                // The two halves of the 64-bit pattern of each number.
+                const bits = this.#codeBits[key];
+                for (let row = 0; row < length; row += 1) {
+                    const code = codes[row] !== codes[row] ? NULL_HASH ^ 1 : bits[2 * row] ^ Math.imul(bits[2 * row + 1], 0x9E3779B1);
+                    rowHashes[row] = (Math.imul(rowHashes[row], 31) + (nulls[row] === 1 ? NULL_HASH : code)) | 0;
+                }
+            } else {
+                for (let row = 0; row < length; row += 1) {
+                    rowHashes[row] = (Math.imul(rowHashes[row], 31) + (nulls[row] === 1 ? NULL_HASH : codes[row] | 0)) | 0;
+                }
+            }
+        }
+        // Spread the bits, so that keys that differ only in their high bits land in different slots.
+        for (let row = 0; row < length; row += 1) {
+            let hash = rowHashes[row];
+            hash = Math.imul(hash ^ (hash >>> 16), 0x85EBCA6B);
+            hash = Math.imul(hash ^ (hash >>> 13), 0xC2B2AE35);
+            rowHashes[row] = hash ^ (hash >>> 16);
+        }
     }
 
     /**

@@ -2,7 +2,7 @@
 // tests/harness/slow-interpreter.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Checks the slow interpreter against rows that a reference database confirmed, and compares the engine with it on the probe statements, on generated statements, and on hand-written tables.
 // Notes: See README file for documentation and full license information.
 //
@@ -26,7 +26,7 @@ import { test } from 'node:test';
 import { ERROR_CODES, TallykeetError } from '../../src/index.js';
 import { databaseOf, differencesBetween, runOnEngine, runOnEngineAsync, runOnInterpreter, valuesAgree } from './lib/compare-outcomes.mjs';
 import { compareWithExpectedFailures, runProbes } from './lib/probe-runner.mjs';
-import { createEdgeRows, createRandom, createStatementGenerator, withParameters } from './lib/statement-generator.mjs';
+import { createEdgeRows, createRandom, createSideRows, createStatementGenerator, withParameters } from './lib/statement-generator.mjs';
 import { probeSets } from './probe-sets.mjs';
 import { createSlowInterpreterEngine, runSlowly } from './reference/slow-interpreter.mjs';
 
@@ -172,6 +172,17 @@ test('the engine and the slow interpreter agree on 2,000 generated statements ov
         results += comparison.results;
     }
     assert.ok(results >= 1500, `Only ${results} of the 2,000 statements gave a result.`);
+});
+
+test('the engine and the slow interpreter agree on 1,000 generated statements that join tables or read a subquery', async () => {
+    let results = 0;
+    for (const seed of [51, 52]) {
+        const tables = { m: createEdgeRows(seed, 40), s: createSideRows(seed, 14) };
+        const comparison = await compareAll(tables, take(500, createStatementGenerator(seed, { joins: true })), { everyNthAlsoAsync: 10 });
+        assertNoDifference(comparison.differing, `that seed ${seed} generated`);
+        results += comparison.results;
+    }
+    assert.ok(results >= 600, `Only ${results} of the 1,000 statements gave a result.`);
 });
 
 test('the engine and the slow interpreter agree in a time zone whose clocks change', async () => {

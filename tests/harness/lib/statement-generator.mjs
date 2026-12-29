@@ -2,7 +2,7 @@
 // tests/harness/lib/statement-generator.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Writes SELECT statements and a table of edge values from a seed, for the test that compares the engine with the slow interpreter.
 // Notes: See README file for documentation and full license information.
 //
@@ -97,26 +97,50 @@ export function createEdgeRows(seed, rowCount) {
 }
 
 /**
+ * Creates the rows of a second table, whose values meet those of createEdgeRows in many rows and miss them in others.
+ * Grain: one row for each sid, counted from 1.
+ * Columns: sid INTEGER without NULL, sgrp TEXT, sn INTEGER, sx DOUBLE, sat TIMESTAMP WITH TIME ZONE.
+ * @param {number} seed
+ * @param {number} rowCount At least 2, so that every column shows its type.
+ * @returns {Array<Record<string, number|string|Date|null>>}
+ */
+export function createSideRows(seed, rowCount) {
+    const random = createRandom(seed);
+    const pick = (/** @type {ReadonlyArray<any>} */ values) => values[Math.floor(random() * values.length)];
+    /** @type {Array<Record<string, number|string|Date|null>>} */
+    const rows = [];
+    for (let sid = 1; sid <= rowCount; sid += 1) {
+        rows.push({ sid, sgrp: pick([...VALUE_POOLS.grp, 'z']), sn: pick([...VALUE_POOLS.n, 8, 9]), sx: pick([...VALUE_POOLS.x, 1, 2, 7]), sat: pick(VALUE_POOLS.at) });
+    }
+    Object.assign(rows[0], { sgrp: 'a', sn: 1, sx: 0.5, sat: new Date(0) });
+    Object.assign(rows[1], { sgrp: null, sn: null, sx: null, sat: null });
+    return rows;
+}
+
+/**
  * Creates a writer of statements over the table of createEdgeRows, registered as "m".
  * @param {number} seed
+ * @param {{joins?: boolean}} [options] With joins, the statements also read the table of createSideRows, registered as "s".
  * @returns {() => string} Returns the next statement.
  */
-export function createStatementGenerator(seed) {
+export function createStatementGenerator(seed, options = {}) {
     const random = createRandom(seed);
     const chance = (/** @type {number} */ share) => random() < share;
     const pick = (/** @type {ReadonlyArray<any>} */ values) => values[Math.floor(random() * values.length)];
+    // True while a statement is written that reads both tables, so that it can name the columns of the second one.
+    let readsSide = false;
 
     const numberLeaf = () => (chance(0.6)
-        ? pick(['id', 'n', 'n', 'big', 'x', 'x'])
+        ? pick(readsSide ? ['id', 'n', 'big', 'x', 'sid', 'sn', 'sn', 'sx'] : ['id', 'n', 'n', 'big', 'x', 'x'])
         : chance(0.03) ? pick(['2147483647', '9007199254740991']) : pick(['0', '1', '2', '3', '10', '5e-1', '2e0', '1e308']));
-    const textLeaf = () => (chance(0.7) ? pick(['grp', 'label']) : pick(["'a'", "''", "'B'", "'north'", "' '"]));
+    const textLeaf = () => (chance(0.7) ? pick(readsSide ? ['grp', 'label', 'sgrp', 'sgrp'] : ['grp', 'label']) : pick(["'a'", "''", "'B'", "'north'", "' '"]));
     // The functions that replace a missing value, with NULL, an empty value, or a blank value counted as missing.
     const replacement = () => pick(['COALESCE', 'COALESCE_EMPTY', 'COALESCE_BLANK', 'IFEMPTY', 'IFBLANK']);
     const comparison = () => pick(['=', '<>', '<', '<=', '>', '>=']);
 
     // Texts are read with TRY_CAST only. A CAST that fails would be a second kind of error, and the order in which
     // the parts of a statement are computed decides which of two errors ends it.
-    const momentLeaf = () => pick(['at', 'at', "DATE '2026-03-08'", "TIMESTAMP '2026-11-01 01:30:00'", "TIMESTAMP WITH TIME ZONE '2026-12-28 03:00:00+00'",
+    const momentLeaf = () => pick(['at', readsSide ? 'sat' : 'at', "DATE '2026-03-08'", "TIMESTAMP '2026-11-01 01:30:00'", "TIMESTAMP WITH TIME ZONE '2026-12-28 03:00:00+00'",
         'TRY_CAST(written AS DATE)', 'TRY_CAST(written AS TIMESTAMP)', 'TRY_CAST(written AS TIMESTAMP WITH TIME ZONE)']);
 
     /** @param {number} depth @returns {string} An expression that gives a date, a timestamp, or an instant. */
@@ -250,23 +274,65 @@ export function createStatementGenerator(seed) {
     const direction = () => `${chance(0.4) ? ' DESC' : ''}${chance(0.4) ? pick([' NULLS FIRST', ' NULLS LAST']) : ''}`;
     const limit = () => (chance(0.3) ? ` LIMIT ${pick([0, 1, 3, 10])}${chance(0.4) ? ` OFFSET ${pick([0, 1, 5])}` : ''}` : '');
 
+    /**
+     * Writes the FROM clause of a statement.
+     * @returns {{from: string, identifiers: Array<string>}} The clause, and the columns that together name one row of it.
+     */
+    const relations = () => {
+        readsSide = false;
+        if (options.joins !== true) {
+            return { from: 'FROM m', identifiers: ['id'] };
+        }
+        if (chance(0.15)) {
+            // A subquery alone, with a query of WITH behind it or without one.
+            const inner = `SELECT id, grp, n, big, x, flag, label, at, written FROM m${chance(0.6) ? ` WHERE ${condition(1)}` : ''}${chance(0.4) ? ` ORDER BY ${pick(['n', 'x', 'at'])}${direction()}, id LIMIT ${pick([0, 5, 20])}` : ''}`;
+            return { from: `FROM (${chance(0.3) ? `WITH m AS (${inner}) SELECT * FROM m` : inner}) AS q`, identifiers: ['id'] };
+        }
+        const join = () => pick(['JOIN', 'INNER JOIN', 'LEFT JOIN', 'LEFT OUTER JOIN', 'RIGHT JOIN', 'FULL JOIN']);
+        const equality = () => pick(['m.grp = sgrp', 'sn = m.n', 'x = sx', 'm.n = sx', 'big = sn', 'at = sat', 'CAST(at AS DATE) = CAST(sat AS DATE)', 'm.n + 1 = sn * 2', 'UPPER(m.grp) = sgrp', "COALESCE(sgrp, 'a') = label", 'id = sid']);
+        if (chance(0.25)) {
+            // USING needs a column of the same name on both sides.
+            const [names, columns] = pick([['grp', 'sgrp AS grp'], ['n', 'sn AS n'], ['x', 'sx AS x'], ['grp, n', 'sgrp AS grp, sn AS n']]);
+            const from = `FROM m ${join()} (SELECT sid, sgrp, sn, sx, sat, ${columns} FROM s) AS q USING (${names})`;
+            readsSide = true;
+            return { from, identifiers: ['id', 'sid'] };
+        }
+        readsSide = true;
+        const rest = () => pick([() => '', () => '', () => ` AND ${condition(1)}`, () => ` AND ${equality()}`, () => ` AND ${equality()} AND ${condition(1)}`])();
+        const first = pick([
+            () => `m ${join()} s ON ${equality()}${rest()}`,
+            () => `m ${join()} s ON ${equality()}${rest()}`,
+            () => `s ${join()} m ON ${equality()}${rest()}`,
+            () => `m ${join()} s ON ${condition(1)}`,
+            () => 'm CROSS JOIN s',
+            () => 'm, s'
+        ])();
+        if (chance(0.75) || first === 'm, s') {
+            return { from: `FROM ${first}`, identifiers: ['id', 'sid'] };
+        }
+        return { from: `FROM ${first} ${join()} (SELECT id AS tid, n AS tn FROM m WHERE id < 6) AS t ON tn = sn${chance(0.3) ? ' AND tid < m.id' : ''}`, identifiers: ['id', 'sid', 'tid'] };
+    };
+
     /** @returns {string} A statement that does not group. */
     const plain = () => {
+        const { from, identifiers } = relations();
         const items = Array.from({ length: 1 + Math.floor(random() * 3) }, (_, index) => `${anyValue(3)} AS c${index}`);
         const where = chance(0.5) ? ` WHERE ${condition(2)}` : '';
         if (chance(0.35)) {
-            return `SELECT ${items.join(', ')} FROM m${where}`;
+            return `SELECT ${items.join(', ')} ${from}${where}`;
         }
-        // The id at the end leaves no two rows tied, so LIMIT keeps the same rows in every engine.
+        // The identifiers at the end leave no two rows tied, so LIMIT keeps the same rows in every engine.
         // A sort key of its own starts from a column, because a bare number in ORDER BY means the position of a result column.
         const ownKey = () => `(${pick(['n', 'x', 'big', 'id'])} ${pick(['+', '-', '*', '/'])} ${number(1)})${direction()}`;
-        const keys = [...items.map((_, index) => `c${index}${direction()}`).filter(() => chance(0.6)), ...(chance(0.3) ? [ownKey()] : []), 'id'];
-        return `SELECT ${items.join(', ')} FROM m${where} ORDER BY ${keys.join(', ')}${limit()}`;
+        const keys = [...items.map((_, index) => `c${index}${direction()}`).filter(() => chance(0.6)), ...(chance(0.3) ? [ownKey()] : []), ...identifiers];
+        return `SELECT ${items.join(', ')} ${from}${where} ORDER BY ${keys.join(', ')}${limit()}`;
     };
 
     /** @returns {string} A statement with aggregates, with or without GROUP BY. */
     const grouped = () => {
-        const keys = Array.from({ length: Math.floor(random() * 3) }, () => pick(['grp', 'flag', 'label', 'n', 'x', 'UPPER(grp)', 'COALESCE(n, 0)', "IFBLANK(label, 'none')", 'COALESCE_EMPTY(grp, label)', '(n > 0)', '(x * 0)', '(grp || label)', 'at', 'CAST(at AS DATE)', 'TRY_CAST(written AS DATE)', 'TRY_CAST(written AS TIMESTAMP)', 'MONTH(at)']));
+        const { from } = relations();
+        const sideKeys = readsSide ? ['sgrp', 'sn', 'sx', 'sat', 'COALESCE(sn, n)'] : [];
+        const keys = Array.from({ length: Math.floor(random() * 3) }, () => pick([...sideKeys, 'grp', 'flag', 'label', 'n', 'x', 'UPPER(grp)', 'COALESCE(n, 0)', "IFBLANK(label, 'none')", 'COALESCE_EMPTY(grp, label)', '(n > 0)', '(x * 0)', '(grp || label)', 'at', 'CAST(at AS DATE)', 'TRY_CAST(written AS DATE)', 'TRY_CAST(written AS TIMESTAMP)', 'MONTH(at)']));
         const distinctKeys = [...new Set(keys)];
         const aggregate = () => pick([
             () => 'COUNT(*)',
@@ -281,11 +347,11 @@ export function createStatementGenerator(seed) {
         const groupBy = distinctKeys.length > 0 ? ` GROUP BY ${distinctKeys.join(', ')}` : '';
         const having = chance(0.25) ? ` HAVING ${pick(['COUNT(*) > 1', `${aggregates[0]} IS NOT NULL`, 'COUNT(*) < 5 OR COUNT(n) = 0'])}` : '';
         if (chance(0.4)) {
-            return `SELECT ${items.join(', ')} FROM m${where}${groupBy}${having}`;
+            return `SELECT ${items.join(', ')} ${from}${where}${groupBy}${having}`;
         }
         // The group keys differ from group to group, so an order over every column leaves no two rows tied.
         const order = [...distinctKeys.map((_, index) => `k${index}${direction()}`), ...aggregates.map((_, index) => `a${index}${direction()}`)];
-        return `SELECT ${items.join(', ')} FROM m${where}${groupBy}${having} ORDER BY ${order.join(', ')}${limit()}`;
+        return `SELECT ${items.join(', ')} ${from}${where}${groupBy}${having} ORDER BY ${order.join(', ')}${limit()}`;
     };
 
     return () => (chance(0.55) ? plain() : grouped());

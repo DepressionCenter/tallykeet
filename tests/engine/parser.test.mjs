@@ -2,7 +2,7 @@
 // tests/engine/parser.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Tests for the parser: the shape of the syntax tree, operator precedence, and the error for each part of SQL that is wrong or not built.
 // Notes: See README file for documentation and full license information.
 //
@@ -156,16 +156,22 @@ test('operators group by precedence, and operators of one level group from the l
 
 test('each part of SQL that is not built gives the code NOT_IMPLEMENTED and names the part', () => {
     const cases = [
-        ['SELECT a FROM t JOIN u ON t.a = u.a', /join tables/],
-        ['SELECT a FROM t LEFT JOIN u ON 1 = 1', /join tables/],
-        ['SELECT a FROM t, u', /more than one table in FROM/],
-        ['SELECT a FROM (SELECT 1) x', /subquery in FROM/],
+        ['SELECT a FROM t NATURAL JOIN u', /NATURAL JOIN/],
+        ['SELECT a FROM t ASOF JOIN u ON t.a >= u.a', /ASOF JOIN/],
+        ['SELECT a FROM t LEFT ASOF JOIN u ON t.a >= u.a', /ASOF JOIN/],
+        ['SELECT a FROM t SEMI JOIN u ON t.a = u.a', /SEMI JOIN/],
+        ['SELECT a FROM t CROSS APPLY f(1)', /CROSS APPLY/],
+        ['SELECT a FROM t OUTER APPLY f(1)', /OUTER APPLY/],
+        ['SELECT a FROM t, LATERAL (SELECT 1) AS x', /LATERAL/],
+        ['SELECT a FROM t AS x (a)', /other names in FROM/],
+        ['WITH RECURSIVE x AS (SELECT 1 AS a) SELECT a FROM x', /WITH RECURSIVE/],
+        ['WITH x AS NOT MATERIALIZED (SELECT 1 AS a) SELECT a FROM x', /MATERIALIZED/],
+        ['SELECT a FROM (SELECT 1 AS a UNION SELECT 2) AS x', /UNION, INTERSECT, or EXCEPT/],
         ['SELECT a FROM f(1)', /table function/],
         ['SELECT (SELECT 1)', /subquery/],
         ['SELECT a FROM t WHERE a IN (SELECT 1)', /subquery/],
         ['SELECT a FROM t WHERE EXISTS (SELECT 1)', /subquery/],
         ['SELECT a FROM t WHERE a > ALL (SELECT 1)', /ANY or ALL/],
-        ['WITH x AS (SELECT 1) SELECT * FROM x', /starts with WITH/],
         ['SELECT a FROM t UNION SELECT a FROM u', /UNION, INTERSECT, or EXCEPT/],
         ['SELECT a FROM t EXCEPT SELECT a FROM u', /UNION, INTERSECT, or EXCEPT/],
         ['SELECT DISTINCT a FROM t', /DISTINCT/],

@@ -2,7 +2,7 @@
 // src/sql/parser.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Reads one SQL statement into a syntax tree, and says exactly which part of the language is not built.
 // Notes: See README file for documentation and full license information.
 //
@@ -45,7 +45,6 @@ const RESERVED_WORDS = new Set(['ALL', 'AND', 'AS', 'ASC', 'BETWEEN', 'BY', 'CAS
 // First words of statements that are planned and not built. The text completes the
 // sentence "Tallykeet cannot ... yet".
 const UNBUILT_STATEMENTS = new Map([
-    ['WITH', 'run a statement that starts with WITH'],
     ['VALUES', 'run a VALUES statement'],
     ['FROM', 'run a statement that starts with FROM'],
     ['INSERT', 'insert rows with SQL'],
@@ -96,13 +95,20 @@ const PART_FUNCTIONS = new Set(['DATE_PART', 'DATEPART']);
 
 // Functions that are written without parentheses. A column with such a name goes in quotes.
 const BARE_FUNCTION_WORDS = new Set(['CURRENT_DATE', 'CURRENT_TIMESTAMP']);
-const JOIN_WORDS = new Set(['JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'CROSS', 'NATURAL', 'LATERAL']);
+// The words that start a join, each with the type of the join.
+/** @type {Map<string, import('../plan/bound.js').JoinType>} */
+const JOIN_TYPES = new Map(/** @type {Array<[string, import('../plan/bound.js').JoinType]>} */ ([
+    ['JOIN', 'INNER'], ['INNER', 'INNER'], ['LEFT', 'LEFT'], ['RIGHT', 'RIGHT'], ['FULL', 'FULL'], ['CROSS', 'CROSS']
+]));
+// Kinds of joins that are planned and not built. The words are not reserved, so without this list
+// "a ASOF JOIN b" would read as a table with the alias ASOF in a plain join.
+const UNBUILT_JOIN_WORDS = new Set(['ASOF', 'SEMI', 'ANTI', 'POSITIONAL']);
 const SET_OPERATION_WORDS = new Set(['UNION', 'INTERSECT', 'EXCEPT', 'MINUS']);
 const COMPARISON_OPERATORS = new Set(['=', '<>', '!=', '<', '<=', '>', '>=']);
 const PREDICATE_WORDS = new Set(['IN', 'LIKE', 'ILIKE', 'BETWEEN']);
 
-// The deepest tree of expressions that the parser builds. Parentheses and chains of
-// operators both count. The limit keeps every later stage, which walks the tree by
+// The deepest tree that the parser builds. Parentheses, chains of operators, joins, and
+// nested queries all count. The limit keeps every later stage, which walks the tree by
 // recursion, well inside the call stack of the platform.
 export const MAX_EXPRESSION_DEPTH = 200;
 
@@ -111,7 +117,7 @@ export const MAX_EXPRESSION_DEPTH = 200;
 /**
  * Reads one statement into a syntax tree.
  *
- * The parser accepts a SELECT over one table, with WHERE, GROUP BY, HAVING, ORDER BY,
+ * The parser accepts a SELECT with WITH, joins and subqueries in FROM, WHERE, GROUP BY, HAVING, ORDER BY,
  * LIMIT, and OFFSET, and the statements SHOW, DESCRIBE, and EXPLAIN. Any other part of SQL ends with an error, and nothing is skipped
  * silently: a planned part that is not built gives the code NOT_IMPLEMENTED, and text
  * that is not SQL gives the code PARSE_ERROR.
@@ -204,15 +210,15 @@ export function parseStatement(sql) {
     };
 
     /**
-     * Counts one more level of the expression tree and stops a tree that is too deep.
+     * Counts one more level of the syntax tree and stops a tree that is too deep.
      * @param {Token} token The token at which the level starts.
      */
     const descend = (token) => {
         depth += 1;
         if (depth > MAX_EXPRESSION_DEPTH) {
             throw new TallykeetError(ERROR_CODES.PARSE_ERROR,
-                `An expression nests or chains more than ${MAX_EXPRESSION_DEPTH} parts at line ${token.line}, column ${token.column}.`,
-                { position: positionOf(token), suggestion: 'Split the expression, or replace a long chain of OR with IN and a list of values.' });
+                `The statement nests or chains more than ${MAX_EXPRESSION_DEPTH} parts at line ${token.line}, column ${token.column}.`,
+                { position: positionOf(token), suggestion: 'Nest fewer expressions or queries, join fewer tables, or replace a long chain of OR with IN and a list of values.' });
         }
     };
 
@@ -659,11 +665,64 @@ export function parseStatement(sql) {
         return { expression, alias, sourceText, position: positionOf(start) };
     };
 
-    /** @returns {import('./syntax.js').TableReference} */
-    const parseTableReference = () => {
+    /**
+     * Reads the names in parentheses after a name, as in t (a, b).
+     * @returns {Array<Identifier>|null} The names, or null when no parenthesis follows.
+     */
+    const parseColumnNames = () => {
+        if (!acceptOperator('(')) {
+            return null;
+        }
+        const names = [parseIdentifier('a name for a column')];
+        while (acceptOperator(',')) {
+            names.push(parseIdentifier('a name for a column'));
+        }
+        expectOperator(')', 'a closing parenthesis');
+        return names;
+    };
+
+    /** Refuses a kind of join that is not built, such as ASOF JOIN, when it starts here. */
+    const refuseUnbuiltJoin = () => {
+        const token = peek();
+        if (token.kind === TOKEN_KINDS.WORD && UNBUILT_JOIN_WORDS.has(token.upper) && isWord(peekAt(1), 'JOIN')) {
+            throw unbuilt(`join tables with ${token.upper} JOIN`, token);
+        }
+    };
+
+    /**
+     * Reads the name that a statement gives a part of FROM.
+     * @param {string} expected What the name is for, for an error message.
+     * @returns {Identifier|null}
+     */
+    const parseRelationAlias = (expected) => {
+        if (acceptWord('AS')) {
+            return parseIdentifier(expected);
+        }
+        refuseUnbuiltJoin();
+        return isNameToken(peek()) ? parseIdentifier(expected) : null;
+    };
+
+    /** @returns {import('./syntax.js').FromItem} A table, a subquery, or a join in parentheses. */
+    const parseRelation = () => {
         const start = peek();
-        if (isOperator(start, '(')) {
-            throw unbuilt('use a subquery in FROM', start);
+        if (isWord(start, 'LATERAL')) {
+            throw unbuilt('use LATERAL', start);
+        }
+        if (acceptOperator('(')) {
+            descend(start);
+            /** @type {import('./syntax.js').FromItem} */
+            let item;
+            if (isWord(peek(), 'SELECT') || isWord(peek(), 'WITH')) {
+                const query = parseQuery();
+                expectOperator(')', 'a closing parenthesis');
+                const alias = parseRelationAlias('a name for the subquery');
+                item = { kind: 'subquery', query, alias, columns: alias === null ? null : parseColumnNames(), position: positionOf(start) };
+            } else {
+                item = parseJoins();
+                expectOperator(')', 'a closing parenthesis');
+            }
+            depth -= 1;
+            return item;
         }
         if (start.kind === TOKEN_KINDS.PARAMETER) {
             throw unbuilt('read a table that is passed as a parameter', start);
@@ -675,14 +734,107 @@ export function parseStatement(sql) {
         if (isOperator(peek(), '(')) {
             throw unbuilt('call a table function', start);
         }
-        /** @type {Identifier|null} */
-        let alias = null;
-        if (acceptWord('AS')) {
-            alias = parseIdentifier('a name for the table');
-        } else if (isNameToken(peek())) {
-            alias = parseIdentifier('a name for the table');
+        const alias = parseRelationAlias('a name for the table');
+        if (alias !== null && isOperator(peek(), '(')) {
+            throw unbuilt('give the columns of a table other names in FROM', peek());
         }
-        return { path, alias, position: positionOf(start) };
+        return { kind: 'table', path, alias, position: positionOf(start) };
+    };
+
+    /**
+     * Reads a part of FROM with every join that follows it. Joins group from the left.
+     * @returns {import('./syntax.js').FromItem}
+     */
+    const parseJoins = () => {
+        let left = parseRelation();
+        let links = 0;
+        for (;;) {
+            const start = peek();
+            if (isWord(start, 'NATURAL')) {
+                throw unbuilt('join tables with NATURAL JOIN', start);
+            }
+            if ((isWord(start, 'CROSS') || isWord(start, 'OUTER')) && isWord(peekAt(1), 'APPLY')) {
+                throw unbuilt(`use ${start.upper} APPLY`, start);
+            }
+            refuseUnbuiltJoin();
+            const type = start.kind === TOKEN_KINDS.WORD ? JOIN_TYPES.get(start.upper) : undefined;
+            if (type === undefined) {
+                break;
+            }
+            // Each join wraps the ones before it, so a chain of joins counts toward the depth like a chain of operators.
+            descend(start);
+            links += 1;
+            index += 1;
+            if (start.upper !== 'JOIN') {
+                if (type !== 'INNER' && type !== 'CROSS') {
+                    acceptWord('OUTER');
+                }
+                refuseUnbuiltJoin();
+                expectWord('JOIN');
+            }
+            const right = parseRelation();
+            /** @type {Expression|null} */
+            let on = null;
+            /** @type {Array<Identifier>|null} */
+            let using = null;
+            if (type !== 'CROSS') {
+                if (acceptWord('ON')) {
+                    on = parseExpression();
+                } else if (acceptWord('USING')) {
+                    using = parseColumnNames();
+                    if (using === null) {
+                        throw unexpected(peek(), 'the names of columns in parentheses');
+                    }
+                } else {
+                    throw unexpected(peek(), 'the word ON or the word USING');
+                }
+            }
+            left = { kind: 'join', type, left, right, on, using, position: positionOf(start) };
+        }
+        depth -= links;
+        return left;
+    };
+
+    /** @returns {import('./syntax.js').FromItem} */
+    const parseFrom = () => {
+        let left = parseJoins();
+        let links = 0;
+        while (isOperator(peek(), ',')) {
+            const comma = advance();
+            descend(comma);
+            links += 1;
+            left = { kind: 'join', type: 'CROSS', left, right: parseJoins(), on: null, using: null, position: positionOf(comma) };
+        }
+        depth -= links;
+        return left;
+    };
+
+    /**
+     * Reads the definitions after WITH.
+     * @returns {Array<import('./syntax.js').CommonTable>}
+     */
+    const parseCommonTables = () => {
+        if (isWord(peek(), 'RECURSIVE')) {
+            throw unbuilt('use WITH RECURSIVE', peek());
+        }
+        /** @type {Array<import('./syntax.js').CommonTable>} */
+        const definitions = [];
+        do {
+            const start = peek();
+            const name = parseIdentifier('a name for the query');
+            const columns = parseColumnNames();
+            expectWord('AS');
+            if (isWord(peek(), 'MATERIALIZED') || isWord(peek(), 'NOT')) {
+                throw unbuilt('choose with MATERIALIZED how WITH is computed', peek());
+            }
+            descend(start);
+            expectOperator('(', 'an opening parenthesis');
+            const query = parseQuery();
+            expectOperator(')', 'a closing parenthesis');
+            depth -= 1;
+            definitions.push({ name, columns, query, position: positionOf(start) });
+        } while (acceptOperator(','));
+        return definitions;
     };
 
     /** @returns {import('./syntax.js').OrderItem} */
@@ -727,17 +879,24 @@ export function parseStatement(sql) {
     };
 
     /**
-     * Reads a SELECT that is the whole statement or the last part of one.
+     * Reads a whole query: a SELECT with any WITH clause before it.
      * @returns {import('./syntax.js').SelectStatement}
      */
-    const parseWholeSelect = () => {
-        const statement = parseSelect();
+    const parseQuery = () => {
+        const definitions = acceptWord('WITH') ? parseCommonTables() : [];
+        const statement = { ...parseSelect(), with: definitions };
         const after = peek();
         if (after.kind === TOKEN_KINDS.WORD && SET_OPERATION_WORDS.has(after.upper)) {
             throw unbuilt('combine statements with UNION, INTERSECT, or EXCEPT', after);
         }
         return statement;
     };
+
+    /**
+     * @param {Token} token
+     * @returns {boolean} True for the first word of a query.
+     */
+    const startsQuery = (token) => isWord(token, 'SELECT') || isWord(token, 'WITH');
 
     /** @returns {import('./syntax.js').ShowStatement} */
     const parseShow = () => {
@@ -757,15 +916,15 @@ export function parseStatement(sql) {
     /** @returns {import('./syntax.js').DescribeStatement} */
     const parseDescribe = () => {
         const describeToken = advance();
-        if (isWord(peek(), 'SELECT')) {
-            return { kind: 'describe', target: parseWholeSelect(), position: positionOf(describeToken) };
+        if (startsQuery(peek())) {
+            return { kind: 'describe', target: parseQuery(), position: positionOf(describeToken) };
         }
         const start = peek();
         const path = [parseIdentifier('a table name or a SELECT statement')];
         while (acceptOperator('.')) {
             path.push(parseIdentifier('a table name after the period'));
         }
-        return { kind: 'describe', target: { path, alias: null, position: positionOf(start) }, position: positionOf(describeToken) };
+        return { kind: 'describe', target: { kind: 'table', path, alias: null, position: positionOf(start) }, position: positionOf(describeToken) };
     };
 
     /** @returns {import('./syntax.js').ExplainStatement} */
@@ -774,10 +933,10 @@ export function parseStatement(sql) {
         if (isWord(peek(), 'ANALYZE')) {
             throw unbuilt('measure a statement with EXPLAIN ANALYZE', peek());
         }
-        if (!isWord(peek(), 'SELECT')) {
+        if (!startsQuery(peek())) {
             throw unexpected(peek(), 'a SELECT statement');
         }
-        return { kind: 'explain', statement: parseWholeSelect(), position: positionOf(explainToken) };
+        return { kind: 'explain', statement: parseQuery(), position: positionOf(explainToken) };
     };
 
     /** @returns {import('./syntax.js').SelectStatement} */
@@ -795,17 +954,7 @@ export function parseStatement(sql) {
             items.push(parseSelectItem());
         }
 
-        /** @type {import('./syntax.js').TableReference|null} */
-        let from = null;
-        if (acceptWord('FROM')) {
-            from = parseTableReference();
-            if (isOperator(peek(), ',')) {
-                throw unbuilt('read more than one table in FROM', peek());
-            }
-            if (peek().kind === TOKEN_KINDS.WORD && JOIN_WORDS.has(peek().upper)) {
-                throw unbuilt('join tables', peek());
-            }
-        }
+        const from = acceptWord('FROM') ? parseFrom() : null;
         const where = acceptWord('WHERE') ? parseExpression() : null;
 
         /** @type {Array<Expression>} */
@@ -859,7 +1008,7 @@ export function parseStatement(sql) {
         if (isWord(peek(), 'FETCH')) {
             throw unbuilt('limit rows with FETCH FIRST', peek());
         }
-        return { kind: 'select', items, from, where, groupBy, having, orderBy, limit, offset, position: positionOf(selectToken) };
+        return { kind: 'select', with: [], items, from, where, groupBy, having, orderBy, limit, offset, position: positionOf(selectToken) };
     };
 
     /* ### Statement ### */
@@ -870,8 +1019,8 @@ export function parseStatement(sql) {
     }
     /** @type {import('./syntax.js').Statement} */
     let statement;
-    if (isWord(first, 'SELECT')) {
-        statement = parseWholeSelect();
+    if (startsQuery(first)) {
+        statement = parseQuery();
     } else if (isWord(first, 'SHOW')) {
         statement = parseShow();
     } else if (isWord(first, 'DESCRIBE') || isWord(first, 'DESC')) {

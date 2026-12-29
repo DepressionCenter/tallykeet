@@ -1,0 +1,570 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright \u00a9 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Inputs and expected results for statements that read more than one relation: joins, subqueries in FROM, and WITH. All data is synthetic.",
+  "feature": "Joins with ON and USING, subqueries in FROM, and WITH",
+  "specification": "docs/decisions/0015-relations-in-from.md",
+  "expectedValuesFrom": {
+    "reference": "PostgreSQL",
+    "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+    "call": "Each statement ran through psql in a database with the locale C, and json_build_array wrote each row.",
+    "date": "2026-12-29",
+    "preparedBy": "The foundation author ran the reference before writing the code. No expected value was typed or changed by hand."
+  },
+  "tables": {
+    "people": {
+      "columns": ["id", "name", "site_id"],
+      "rows": [
+        [1, "Ada", 10],
+        [2, "Ben", 10],
+        [3, "Cleo", 20],
+        [4, "Dan", null],
+        [5, "Eve", 99],
+        [6, null, 20]
+      ]
+    },
+    "visits": {
+      "columns": ["visit_id", "person_id", "site_id", "day", "score"],
+      "rows": [
+        [101, 1, 10, "2026-12-01", 4.5],
+        [102, 1, 20, "2026-12-08", null],
+        [103, 2, 10, "2026-12-01", 7.25],
+        [104, 3, 20, "2026-12-15", 0.5],
+        [105, null, 10, "2026-12-15", 9.5],
+        [106, 7, 10, "2026-12-20", 1.5],
+        [107, 3, null, "2026-12-22", 2.5],
+        [108, 1, 10, "2026-12-22", 6]
+      ]
+    },
+    "sites": {
+      "columns": ["site_id", "city"],
+      "rows": [
+        [10, "Ann Arbor"],
+        [20, "Flint"],
+        [30, "Dearborn"],
+        [null, "unknown"]
+      ]
+    },
+    "nobody": {
+      "columns": ["id", "note"],
+      "rows": [
+        [1, "x"]
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "inner",
+      "title": "An inner join leaves out NULL keys and rows without a partner.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, p.name AS name, v.visit_id AS visit FROM people AS p JOIN visits AS v ON p.id = v.person_id ORDER BY id, visit",
+      "columns": ["id", "name", "visit"],
+      "expected": [
+        [1, "Ada", 101],
+        [1, "Ada", 102],
+        [1, "Ada", 108],
+        [2, "Ben", 103],
+        [3, "Cleo", 104],
+        [3, "Cleo", 107]
+      ]
+    },
+    {
+      "id": "left",
+      "title": "A left join keeps each row of the left table.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit, v.score AS score FROM people p LEFT JOIN visits v ON v.person_id = p.id ORDER BY id, visit",
+      "columns": ["id", "visit", "score"],
+      "expected": [
+        [1, 101, 4.5],
+        [1, 102, null],
+        [1, 108, 6],
+        [2, 103, 7.25],
+        [3, 104, 0.5],
+        [3, 107, 2.5],
+        [4, null, null],
+        [5, null, null],
+        [6, null, null]
+      ]
+    },
+    {
+      "id": "right",
+      "title": "A right join keeps each row of the right table.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p RIGHT OUTER JOIN visits v ON p.id = v.person_id ORDER BY visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, 101],
+        [1, 102],
+        [2, 103],
+        [3, 104],
+        [null, 105],
+        [null, 106],
+        [3, 107],
+        [1, 108]
+      ]
+    },
+    {
+      "id": "full",
+      "title": "A full join keeps the rows of both tables.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p FULL JOIN visits v ON p.id = v.person_id ORDER BY id, visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, 101],
+        [1, 102],
+        [1, 108],
+        [2, 103],
+        [3, 104],
+        [3, 107],
+        [4, null],
+        [5, null],
+        [6, null],
+        [null, 105],
+        [null, 106]
+      ]
+    },
+    {
+      "id": "cross",
+      "title": "A cross join pairs each row with each row.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, s.city AS city FROM people p CROSS JOIN sites s ORDER BY id, city",
+      "columns": ["id", "city"],
+      "expected": [
+        [1, "Ann Arbor"],
+        [1, "Dearborn"],
+        [1, "Flint"],
+        [1, "unknown"],
+        [2, "Ann Arbor"],
+        [2, "Dearborn"],
+        [2, "Flint"],
+        [2, "unknown"],
+        [3, "Ann Arbor"],
+        [3, "Dearborn"],
+        [3, "Flint"],
+        [3, "unknown"],
+        [4, "Ann Arbor"],
+        [4, "Dearborn"],
+        [4, "Flint"],
+        [4, "unknown"],
+        [5, "Ann Arbor"],
+        [5, "Dearborn"],
+        [5, "Flint"],
+        [5, "unknown"],
+        [6, "Ann Arbor"],
+        [6, "Dearborn"],
+        [6, "Flint"],
+        [6, "unknown"]
+      ]
+    },
+    {
+      "id": "comma",
+      "title": "Two tables with a comma and the condition in WHERE.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, s.city AS city FROM people p, sites s WHERE p.site_id = s.site_id ORDER BY id",
+      "columns": ["id", "city"],
+      "expected": [
+        [1, "Ann Arbor"],
+        [2, "Ann Arbor"],
+        [3, "Flint"],
+        [6, "Flint"]
+      ]
+    },
+    {
+      "id": "two-keys",
+      "title": "A join over two columns.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p JOIN visits v ON p.id = v.person_id AND p.site_id = v.site_id ORDER BY id, visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, 101],
+        [1, 108],
+        [2, 103],
+        [3, 104]
+      ]
+    },
+    {
+      "id": "key-and-condition",
+      "title": "A left join with an equality and another condition keeps the rows that fail the condition.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p LEFT JOIN visits v ON p.id = v.person_id AND v.score > 5 ORDER BY id, visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, 108],
+        [2, 103],
+        [3, null],
+        [4, null],
+        [5, null],
+        [6, null]
+      ]
+    },
+    {
+      "id": "condition-on-left",
+      "title": "A left join whose condition reads the left table only.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p LEFT JOIN visits v ON p.id = v.person_id AND p.id > 1 ORDER BY id, visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, null],
+        [2, 103],
+        [3, 104],
+        [3, 107],
+        [4, null],
+        [5, null],
+        [6, null]
+      ]
+    },
+    {
+      "id": "condition-in-where",
+      "title": "The same condition in WHERE drops the rows without a partner.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p LEFT JOIN visits v ON p.id = v.person_id WHERE v.score > 5 ORDER BY id, visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, 108],
+        [2, 103]
+      ]
+    },
+    {
+      "id": "without-equality",
+      "title": "A join with a comparison and no equality.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, s.site_id AS site FROM people p LEFT JOIN sites s ON p.site_id < s.site_id ORDER BY id, site",
+      "columns": ["id", "site"],
+      "expected": [
+        [1, 20],
+        [1, 30],
+        [2, 20],
+        [2, 30],
+        [3, 30],
+        [4, null],
+        [5, null],
+        [6, 30]
+      ]
+    },
+    {
+      "id": "full-with-condition",
+      "title": "A full join with an equality and another condition.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p FULL JOIN visits v ON p.id = v.person_id AND v.score < 5 ORDER BY id, visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, 101],
+        [2, null],
+        [3, 104],
+        [3, 107],
+        [4, null],
+        [5, null],
+        [6, null],
+        [null, 102],
+        [null, 103],
+        [null, 105],
+        [null, 106],
+        [null, 108]
+      ]
+    },
+    {
+      "id": "expression-keys",
+      "title": "Keys that are expressions, of two number types.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p JOIN visits v ON p.id + 1 = v.score * 2 - 6 ORDER BY id, visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [2, 101],
+        [5, 108]
+      ]
+    },
+    {
+      "id": "anti",
+      "title": "The rows of the left table without a partner.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id FROM people p LEFT JOIN visits v ON p.id = v.person_id WHERE v.visit_id IS NULL ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [4],
+        [5],
+        [6]
+      ]
+    },
+    {
+      "id": "three-tables",
+      "title": "Two joins in a row.",
+      "profile": "native",
+      "sql": "SELECT p.name AS name, v.visit_id AS visit, s.city AS city FROM people p JOIN visits v ON p.id = v.person_id LEFT JOIN sites s ON s.site_id = v.site_id ORDER BY visit",
+      "columns": ["name", "visit", "city"],
+      "expected": [
+        ["Ada", 101, "Ann Arbor"],
+        ["Ada", 102, "Flint"],
+        ["Ben", 103, "Ann Arbor"],
+        ["Cleo", 104, "Flint"],
+        ["Cleo", 107, null],
+        ["Ada", 108, "Ann Arbor"]
+      ]
+    },
+    {
+      "id": "nested",
+      "title": "A join in parentheses on the right side.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit, s.city AS city FROM people p LEFT JOIN (visits v JOIN sites s ON v.site_id = s.site_id) ON p.id = v.person_id ORDER BY id, visit",
+      "columns": ["id", "visit", "city"],
+      "expected": [
+        [1, 101, "Ann Arbor"],
+        [1, 102, "Flint"],
+        [1, 108, "Ann Arbor"],
+        [2, 103, "Ann Arbor"],
+        [3, 104, "Flint"],
+        [4, null, null],
+        [5, null, null],
+        [6, null, null]
+      ]
+    },
+    {
+      "id": "self",
+      "title": "A table joined with itself.",
+      "profile": "native",
+      "sql": "SELECT a.id AS a, b.id AS b FROM people a JOIN people b ON a.site_id = b.site_id AND a.id < b.id ORDER BY a, b",
+      "columns": ["a", "b"],
+      "expected": [
+        [1, 2],
+        [3, 6]
+      ]
+    },
+    {
+      "id": "using-inner",
+      "title": "USING gives one column.",
+      "profile": "native",
+      "sql": "SELECT site_id, p.id AS id, s.city AS city FROM people p JOIN sites s USING (site_id) ORDER BY id",
+      "columns": ["site_id", "id", "city"],
+      "expected": [
+        [10, 1, "Ann Arbor"],
+        [10, 2, "Ann Arbor"],
+        [20, 3, "Flint"],
+        [20, 6, "Flint"]
+      ]
+    },
+    {
+      "id": "using-left",
+      "title": "USING in a left join takes the value of the left table.",
+      "profile": "native",
+      "sql": "SELECT site_id, p.id AS id, s.city AS city FROM people p LEFT JOIN sites s USING (site_id) ORDER BY id",
+      "columns": ["site_id", "id", "city"],
+      "expected": [
+        [10, 1, "Ann Arbor"],
+        [10, 2, "Ann Arbor"],
+        [20, 3, "Flint"],
+        [null, 4, null],
+        [99, 5, null],
+        [20, 6, "Flint"]
+      ]
+    },
+    {
+      "id": "using-right",
+      "title": "USING in a right join takes the value of the right table.",
+      "profile": "native",
+      "sql": "SELECT site_id, p.id AS id, s.city AS city FROM people p RIGHT JOIN sites s USING (site_id) ORDER BY city, id",
+      "columns": ["site_id", "id", "city"],
+      "expected": [
+        [10, 1, "Ann Arbor"],
+        [10, 2, "Ann Arbor"],
+        [30, null, "Dearborn"],
+        [20, 3, "Flint"],
+        [20, 6, "Flint"],
+        [null, null, "unknown"]
+      ]
+    },
+    {
+      "id": "using-full",
+      "title": "USING in a full join takes the value that exists.",
+      "profile": "native",
+      "sql": "SELECT site_id, p.id AS id, s.city AS city FROM people p FULL JOIN sites s USING (site_id) ORDER BY site_id, id, city",
+      "columns": ["site_id", "id", "city"],
+      "expected": [
+        [10, 1, "Ann Arbor"],
+        [10, 2, "Ann Arbor"],
+        [20, 3, "Flint"],
+        [20, 6, "Flint"],
+        [30, null, "Dearborn"],
+        [99, 5, null],
+        [null, 4, null],
+        [null, null, "unknown"]
+      ]
+    },
+    {
+      "id": "using-star",
+      "title": "An asterisk puts the columns of USING first and once.",
+      "profile": "native",
+      "sql": "SELECT * FROM people JOIN sites USING (site_id) ORDER BY id",
+      "columns": ["site_id", "id", "name", "city"],
+      "expected": [
+        [10, 1, "Ada", "Ann Arbor"],
+        [10, 2, "Ben", "Ann Arbor"],
+        [20, 3, "Cleo", "Flint"],
+        [20, 6, null, "Flint"]
+      ]
+    },
+    {
+      "id": "using-twice",
+      "title": "A column of USING in a second join.",
+      "profile": "native",
+      "sql": "SELECT site_id, a.id AS a, b.id AS b, s.city AS city FROM people a FULL JOIN people b USING (site_id) JOIN sites s USING (site_id) ORDER BY a, b",
+      "columns": ["site_id", "a", "b", "city"],
+      "expected": [
+        [10, 1, 1, "Ann Arbor"],
+        [10, 1, 2, "Ann Arbor"],
+        [10, 2, 1, "Ann Arbor"],
+        [10, 2, 2, "Ann Arbor"],
+        [20, 3, 3, "Flint"],
+        [20, 3, 6, "Flint"],
+        [20, 6, 3, "Flint"],
+        [20, 6, 6, "Flint"]
+      ]
+    },
+    {
+      "id": "grouped",
+      "title": "Aggregates over a left join.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, COUNT(*) AS pairs, COUNT(v.visit_id) AS visits, SUM(v.score) AS total, AVG(v.score) AS mean FROM people p LEFT JOIN visits v ON p.id = v.person_id GROUP BY p.id ORDER BY id",
+      "columns": ["id", "pairs", "visits", "total", "mean"],
+      "expected": [
+        [1, 3, 3, 10.5, 5.25],
+        [2, 1, 1, 7.25, 7.25],
+        [3, 2, 2, 3, 1.5],
+        [4, 1, 0, null, null],
+        [5, 1, 0, null, null],
+        [6, 1, 0, null, null]
+      ]
+    },
+    {
+      "id": "no-right-rows",
+      "title": "Joins with a table without rows.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, e.note AS note FROM people p LEFT JOIN (SELECT id AS id, note AS note FROM nobody WHERE id > 1) AS e ON p.id = e.id ORDER BY id",
+      "columns": ["id", "note"],
+      "expected": [
+        [1, null],
+        [2, null],
+        [3, null],
+        [4, null],
+        [5, null],
+        [6, null]
+      ]
+    },
+    {
+      "id": "no-left-rows",
+      "title": "A full join whose left side has no rows.",
+      "profile": "native",
+      "sql": "SELECT e.id AS e, s.city AS city FROM (SELECT id AS id, note AS note FROM nobody WHERE id > 1) AS e FULL JOIN sites s ON e.id = s.site_id ORDER BY city",
+      "columns": ["e", "city"],
+      "expected": [
+        [null, "Ann Arbor"],
+        [null, "Dearborn"],
+        [null, "Flint"],
+        [null, "unknown"]
+      ]
+    },
+    {
+      "id": "subquery",
+      "title": "A subquery in FROM.",
+      "profile": "native",
+      "sql": "SELECT q.person AS person, q.n AS n FROM (SELECT person_id AS person, COUNT(*) AS n FROM visits GROUP BY person_id) AS q WHERE q.n > 1 ORDER BY person",
+      "columns": ["person", "n"],
+      "expected": [
+        [1, 3],
+        [3, 2]
+      ]
+    },
+    {
+      "id": "subquery-limit",
+      "title": "A subquery with ORDER BY and LIMIT.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS n, SUM(score) AS total FROM (SELECT score AS score FROM visits ORDER BY score DESC NULLS LAST LIMIT 3) AS top",
+      "columns": ["n", "total"],
+      "expected": [
+        [3, 22.75]
+      ]
+    },
+    {
+      "id": "subquery-join",
+      "title": "A table joined with an aggregate of another table.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, t.total AS total FROM people p LEFT JOIN (SELECT person_id AS person_id, SUM(score) AS total FROM visits GROUP BY person_id) AS t ON t.person_id = p.id ORDER BY id",
+      "columns": ["id", "total"],
+      "expected": [
+        [1, 10.5],
+        [2, 7.25],
+        [3, 3],
+        [4, null],
+        [5, null],
+        [6, null]
+      ]
+    },
+    {
+      "id": "subquery-names",
+      "title": "Names for the columns of a subquery.",
+      "profile": "native",
+      "sql": "SELECT q.a AS a, q.b AS b FROM (SELECT id, name FROM people) AS q (a, b) ORDER BY a",
+      "columns": ["a", "b"],
+      "expected": [
+        [1, "Ada"],
+        [2, "Ben"],
+        [3, "Cleo"],
+        [4, "Dan"],
+        [5, "Eve"],
+        [6, null]
+      ]
+    },
+    {
+      "id": "with",
+      "title": "A name from WITH that is used twice.",
+      "profile": "native",
+      "sql": "WITH t AS (SELECT person_id AS person_id, COUNT(*) AS n FROM visits GROUP BY person_id) SELECT a.person_id AS a, b.person_id AS b FROM t AS a JOIN t AS b ON a.n = b.n ORDER BY a, b",
+      "columns": ["a", "b"],
+      "expected": [
+        [1, 1],
+        [2, 2],
+        [2, 7],
+        [2, null],
+        [3, 3],
+        [7, 2],
+        [7, 7],
+        [7, null],
+        [null, 2],
+        [null, 7],
+        [null, null]
+      ]
+    },
+    {
+      "id": "with-chain",
+      "title": "A name from WITH that reads an earlier one.",
+      "profile": "native",
+      "sql": "WITH scored AS (SELECT person_id, score FROM visits WHERE score IS NOT NULL), best (person, top) AS (SELECT person_id, MAX(score) FROM scored GROUP BY person_id) SELECT p.name AS name, best.top AS top FROM best JOIN people p ON p.id = best.person ORDER BY top",
+      "columns": ["name", "top"],
+      "expected": [
+        ["Cleo", 2.5],
+        ["Ada", 6],
+        ["Ben", 7.25]
+      ]
+    },
+    {
+      "id": "with-shadows",
+      "title": "A name from WITH hides a table.",
+      "profile": "native",
+      "sql": "WITH people AS (SELECT site_id AS id FROM sites) SELECT id FROM people ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [10],
+        [20],
+        [30],
+        [null]
+      ]
+    },
+    {
+      "id": "with-inside",
+      "title": "WITH inside a subquery.",
+      "profile": "native",
+      "sql": "SELECT q.n AS n FROM (WITH v AS (SELECT visit_id FROM visits WHERE score > 2) SELECT COUNT(*) AS n FROM v) AS q",
+      "columns": ["n"],
+      "expected": [
+        [5]
+      ]
+    }
+  ]
+}

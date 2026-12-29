@@ -2,7 +2,7 @@
 // tests/harness/reference/slow-interpreter.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: The slow reference interpreter. It runs a bound SELECT statement one row at a time, with no plan and no batches, so that tests can compare its result with the result of the engine's executor.
 // Notes: See README file for documentation and full license information.
 //
@@ -41,6 +41,9 @@
 // - CASE computes a branch only for a row that reaches it, and COALESCE computes an
 //   argument only for a row in which every earlier argument is NULL. IFEMPTY, IFBLANK,
 //   COALESCE_EMPTY, and COALESCE_BLANK do the same for empty and blank values.
+// - A join computes both sides of every key once for each row of the side, and the rest of its
+//   condition only for a pair of rows whose keys are all equal. Decision record 0015 rules that.
+// - A subquery computes each of its columns, also one that the statement around it does not use.
 // - A statement with LIMIT 0 computes nothing for any row, so no row can fail and no
 //   diagnostic counts a row.
 //
@@ -503,20 +506,73 @@ function tableRows(relation, records) {
 }
 
 /**
- * Runs one bound statement.
- * @param {BoundSelect} statement
- * @param {ReadonlyArray<Record<string, unknown>>} records The rows of the table of the statement. Empty for a statement without FROM.
- * @returns {SlowResult}
+ * Computes the rows of a part of FROM. Every row has one place for each column of the whole FROM
+ * clause, and the places of the other parts hold NULL.
+ * @param {import('../../../src/plan/bound.js').BoundRelation} relation
+ * @param {number} width How many columns the whole FROM clause has.
+ * @param {ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>} recordsOf The rows of each table, by table name.
+ * @param {{zeroDivisors: number}} notes
+ * @returns {Array<Array<Value>>}
  */
-function runBound(statement, records) {
-    const notes = { zeroDivisors: 0 };
-    const columns = statement.outputs.map((output) => ({ name: output.name, type: output.type.name }));
-    const found = statement.diagnostics.map((diagnostic) => ({ code: diagnostic.code, count: diagnostic.count }));
+function relationRows(relation, width, recordsOf, notes) {
+    const empty = () => /** @type {Array<Value>} */ (new Array(width).fill(null));
+    if (relation.kind !== 'join') {
+        const rows = relation.kind === 'table'
+            ? tableRows(relation.entry, /** @type {ReadonlyArray<Record<string, unknown>>} */ (recordsOf.get(relation.entry.name)))
+            : statementRows(relation.statement, recordsOf, notes);
+        return rows.map((values) => {
+            const row = empty();
+            values.forEach((value, index) => {
+                row[relation.offset + index] = value;
+            });
+            return row;
+        });
+    }
+    const { type, keys, rest } = relation;
+    const rightSide = relationRows(relation.right, width, recordsOf, notes).map((row) => ({ row, keys: keys.map((key) => evaluate(key.right, row, notes)), paired: false }));
+    const leftSide = relationRows(relation.left, width, recordsOf, notes).map((row) => ({ row, keys: keys.map((key) => evaluate(key.left, row, notes)) }));
+    /** @type {Array<Array<Value>>} */
+    const joined = [];
+    for (const left of leftSide) {
+        let paired = false;
+        for (const right of rightSide) {
+            // NULL equals nothing, so a NULL key has no partner.
+            const equal = left.keys.every((key, index) => {
+                const other = right.keys[index];
+                return key !== null && other !== null && order(key, other) === 0;
+            });
+            if (equal) {
+                const row = left.row.map((value, index) => (index >= relation.right.offset && index < relation.right.offset + relation.right.width ? right.row[index] : value));
+                if (rest === null || evaluate(rest, row, notes) === true) {
+                    joined.push(row);
+                    paired = true;
+                    right.paired = true;
+                }
+            }
+        }
+        if (!paired && (type === 'LEFT' || type === 'FULL')) {
+            joined.push(left.row);
+        }
+    }
+    if (type === 'RIGHT' || type === 'FULL') {
+        joined.push(...rightSide.filter((right) => !right.paired).map((right) => right.row));
+    }
+    return joined;
+}
+
+/**
+ * Computes the rows of a SELECT that is a whole statement or a subquery.
+ * @param {BoundSelect} statement
+ * @param {ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>} recordsOf The rows of each table, by table name.
+ * @param {{zeroDivisors: number}} notes
+ * @returns {Array<Array<Value>>}
+ */
+function statementRows(statement, recordsOf, notes) {
     if (statement.limit === 0) {
-        return { columns, rows: [], diagnostics: found, ordered: statement.order.length > 0 };
+        return [];
     }
     // A statement without FROM reads one row that has no column.
-    let rows = statement.relation === null ? [[]] : tableRows(statement.relation, records);
+    let rows = statement.from === null ? [[]] : relationRows(statement.from, statement.from.width, recordsOf, notes);
     const where = statement.where;
     if (where !== null) {
         rows = rows.filter((row) => evaluate(where, row, notes) === true);
@@ -555,11 +611,28 @@ function runBound(statement, records) {
             return 0;
         });
     }
-    const kept = results.slice(statement.offset, statement.limit === null ? undefined : statement.offset + statement.limit);
+    return results.slice(statement.offset, statement.limit === null ? undefined : statement.offset + statement.limit).map((result) => result.values);
+}
+
+/**
+ * Runs one bound statement.
+ * @param {BoundSelect} statement
+ * @param {ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>} recordsOf The rows of each table, by table name.
+ * @returns {SlowResult}
+ */
+function runBound(statement, recordsOf) {
+    const notes = { zeroDivisors: 0 };
+    const rows = statementRows(statement, recordsOf, notes);
+    const diagnostics = statement.diagnostics.map((diagnostic) => ({ code: diagnostic.code, count: diagnostic.count }));
     if (notes.zeroDivisors > 0) {
-        found.push({ code: DIAGNOSTIC_CODES.DIVISION_BY_ZERO, count: notes.zeroDivisors });
+        diagnostics.push({ code: DIAGNOSTIC_CODES.DIVISION_BY_ZERO, count: notes.zeroDivisors });
     }
-    return { columns, rows: kept.map((result) => result.values.map((value, index) => hostValue(value, statement.outputs[index].type))), diagnostics: found, ordered: statement.order.length > 0 };
+    return {
+        columns: statement.outputs.map((output) => ({ name: output.name, type: output.type.name })),
+        rows: rows.map((values) => values.map((value, index) => hostValue(value, statement.outputs[index].type))),
+        diagnostics,
+        ordered: statement.order.length > 0
+    };
 }
 
 /**
@@ -601,7 +674,7 @@ export function runSlowly(sql, tables, params, options = {}) {
         weekStart: options.weekStart ?? 0,
         now: () => started
     });
-    return runBound(statement, statement.relation === null ? [] : /** @type {ReadonlyArray<Record<string, unknown>>} */ (recordsOf.get(statement.relation.name)));
+    return runBound(statement, recordsOf);
 }
 
 /**

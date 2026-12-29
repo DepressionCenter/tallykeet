@@ -2,7 +2,7 @@
 // src/sql/syntax.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Describes the syntax tree that the parser returns for a statement.
 // Notes: See README file for documentation and full license information.
 //
@@ -201,10 +201,46 @@
  */
 
 /**
- * A table in FROM.
+ * A table in FROM. The name can also be one that WITH defines.
  * @typedef {object} TableReference
+ * @property {'table'} kind
  * @property {Array<Identifier>} path The table name, with a schema name before it when one was written.
  * @property {Identifier|null} alias The name the statement gives the table, or null.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A SELECT in parentheses that stands in FROM.
+ * @typedef {object} SubqueryReference
+ * @property {'subquery'} kind
+ * @property {SelectStatement} query
+ * @property {Identifier|null} alias The name the statement gives the subquery, or null.
+ * @property {Array<Identifier>|null} columns The names after the alias, as in q (a, b), or null.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * Two parts of FROM joined into one. A comma between two parts is a CROSS join.
+ * @typedef {object} JoinReference
+ * @property {'join'} kind
+ * @property {import('../plan/bound.js').JoinType} type
+ * @property {FromItem} left
+ * @property {FromItem} right
+ * @property {Expression|null} on The condition after ON, or null.
+ * @property {Array<Identifier>|null} using The columns after USING, or null.
+ * @property {SourcePosition} position Position of the first word of the join.
+ */
+
+/**
+ * @typedef {TableReference|SubqueryReference|JoinReference} FromItem
+ */
+
+/**
+ * One definition of a WITH clause.
+ * @typedef {object} CommonTable
+ * @property {Identifier} name
+ * @property {Array<Identifier>|null} columns The names after the name, as in t (a, b), or null.
+ * @property {SelectStatement} query
  * @property {SourcePosition} position
  */
 
@@ -221,8 +257,9 @@
  * A SELECT statement.
  * @typedef {object} SelectStatement
  * @property {'select'} kind
+ * @property {Array<CommonTable>} with The definitions of the WITH clause. Empty when there is none.
  * @property {Array<SelectItem>} items The SELECT list. Never empty.
- * @property {TableReference|null} from The table, or null for a SELECT without FROM.
+ * @property {FromItem|null} from The tables, subqueries, and joins, or null for a SELECT without FROM.
  * @property {Expression|null} where
  * @property {Array<Expression>} groupBy Empty when there is no GROUP BY.
  * @property {Expression|null} having
