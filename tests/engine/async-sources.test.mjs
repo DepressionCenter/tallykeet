@@ -467,6 +467,46 @@ test('a source is closed once when its table is removed, and a running statement
     assert.equal((await database.query('SELECT id FROM u')).rowCount, 6000);
 });
 
+test('a source stays open until a statement has ended, also when the statement has not read it yet', async () => {
+    const statements = [
+        'SELECT 1 AS n UNION ALL SELECT n FROM t', 'SELECT a.n FROM first AS a JOIN t ON a.n = t.n', 'SELECT CASE WHEN n = 1 THEN (SELECT MAX(n) FROM t) END AS n FROM first',
+        'CREATE TABLE copy AS SELECT n FROM first WHERE n IN (SELECT n FROM t)', 'SELECT n FROM v'
+    ];
+    for (const sql of statements) {
+        for (const remove of /** @type {Array<(database: Database) => unknown>} */ ([(database) => database.unregister('t'), (database) => database.close()])) {
+            const database = new Database();
+            const [first, second] = [1, 2].map(() => createAsyncSource([{ n: 1 }], { delayMs: 1 }));
+            // How many scans had ended when the source was closed.
+            let endedBefore = -1;
+            const { close } = second.source;
+            second.source.close = async () => {
+                endedBefore = second.log.ended;
+                return close?.();
+            };
+            await database.registerSource('first', first.source);
+            await database.registerSource('t', second.source);
+            database.querySync('CREATE VIEW v AS SELECT n FROM first WHERE EXISTS (SELECT 1 FROM t)');
+            const running = database.query(sql);
+            remove(database);
+            // A Database that is closed refuses the new table, after the rows were read.
+            const outcome = await running.then(() => 'result', (error) => error.code);
+            assert.equal(outcome, sql.startsWith('CREATE') && database.closed ? ERROR_CODES.INVALID_ARGUMENT.code : 'result', sql);
+            await settle();
+            assert.deepEqual([second.log.scans.length, second.log.closed, endedBefore], [1, 1, 1], sql);
+        }
+    }
+    // A statement that fails or that is cancelled gives its sources back too.
+    for (const [sql, options] of /** @type {Array<[string, import('../../src/database.js').QueryOptions]>} */ ([['SELECT n FROM t', { signal: AbortSignal.abort() }], ['SELECT n FROM t', { maxRows: 0 }]])) {
+        const database = new Database();
+        const { source, log } = createAsyncSource([{ n: 1 }]);
+        await database.registerSource('t', source);
+        await assert.rejects(database.query(sql, undefined, options), TallykeetError);
+        database.unregister('t');
+        await settle();
+        assert.equal(log.closed, 1);
+    }
+});
+
 test('the scan operator asks for one batch at a time and gives back all memory when it closes', async () => {
     const { source, log } = createAsyncSource([{ id: 1 }, { id: 2 }]);
     const lease = createLease(() => undefined);

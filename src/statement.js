@@ -50,6 +50,7 @@ import { CALL_WORDS, parseStatement } from './sql/parser.js';
  * @property {Array<string>} baseSources The names of the tables among them, sorted.
  * @property {import('./catalog/changes.js').PlannedChange|null} change What the statement changes in the session, or null for a statement that returns rows.
  * @property {Array<string>} asynchronous The names of the relations that the statement reads from an asynchronous source, sorted.
+ * @property {Array<import('./core/sources.js').CheckedSource>} sources The asynchronous sources that the statement reads.
  */
 
 // The names that the function registry does not hold and that a function of the host cannot have, because the parser or the binder gives each one its meaning.
@@ -161,11 +162,12 @@ function selectAll(relation) {
 }
 
 /**
- * The names of what a statement reads, each list sorted.
+ * What a statement reads. Each list of names is sorted.
  * @typedef {object} ReadNames
  * @property {Array<string>} relations The tables and views at every level.
  * @property {Array<string>} baseSources The tables among them.
  * @property {Array<string>} asynchronous The tables among them whose source answers asynchronously.
+ * @property {Array<import('./core/sources.js').CheckedSource>} sources The sources of those tables, in no fixed order.
  */
 
 /**
@@ -181,7 +183,8 @@ function relationsOf(bound) {
     return {
         relations: [...names, ...views].sort(byName),
         baseSources: names.sort(byName),
-        asynchronous: tables.filter(({ source }) => source !== undefined && 'asynchronous' in source).map(shownName).sort(byName)
+        asynchronous: tables.filter(({ source }) => source !== undefined && 'asynchronous' in source).map(shownName).sort(byName),
+        sources: tables.flatMap(({ source }) => (source !== undefined && 'asynchronous' in source ? [source] : []))
     };
 }
 
@@ -193,7 +196,7 @@ function relationsOf(bound) {
  * @returns {{bound: BoundQuery} & ReadNames} The statement, and the names of what it reads.
  */
 function bindStatement(statement, environment, rules) {
-    const listed = (/** @type {import('./core/catalog.js').RelationEntry} */ listing) => ({ bound: selectAll(listing), relations: [], baseSources: [], asynchronous: [] });
+    const listed = (/** @type {import('./core/catalog.js').RelationEntry} */ listing) => ({ bound: selectAll(listing), relations: [], baseSources: [], asynchronous: [], sources: [] });
     switch (statement.kind) {
         case 'select':
         case 'setOperation': {
@@ -239,13 +242,13 @@ export function prepareStatement(sql, params, environment, rules) {
             columns: [],
             diagnostics: change.query === null ? [] : change.query.diagnostics,
             tree: { step: change.step, detail: `"${change.name}"`, inputs: plan === null ? [] : [plan.tree] },
-            ...(change.query === null ? { relations: [], baseSources: [], asynchronous: [] } : relationsOf(change.query)),
+            ...(change.query === null ? { relations: [], baseSources: [], asynchronous: [], sources: [] } : relationsOf(change.query)),
             // The query of a view is not run when the view is created, so its sources are not read.
-            ...(change.columns === null ? { asynchronous: [] } : {}),
+            ...(change.columns === null ? { asynchronous: [], sources: [] } : {}),
             change
         };
     }
-    const { bound, relations, baseSources, asynchronous } = bindStatement(statement, bindEnvironment, rules);
+    const { bound, relations, baseSources, asynchronous, sources } = bindStatement(statement, bindEnvironment, rules);
     const { root, tree } = planStatement(optimizeQuery(bound, rules));
     const columns = bound.outputs.map((output, index) => ({
         position: index + 1,
@@ -254,5 +257,5 @@ export function prepareStatement(sql, params, environment, rules) {
         nullable: output.nullable,
         lineage: output.lineage
     }));
-    return { root, columns, diagnostics: bound.diagnostics, tree, relations, baseSources, asynchronous, change: null };
+    return { root, columns, diagnostics: bound.diagnostics, tree, relations, baseSources, asynchronous, sources, change: null };
 }

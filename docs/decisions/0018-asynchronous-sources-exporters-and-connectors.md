@@ -38,7 +38,7 @@ Takes effect when the maintainer merges the pull request that adds this record. 
 6. `registerSource(name, source)` adds a table whose rows come from the functions `describe` and `scan` of the source. The engine calls `describe` once and keeps the columns. It calls `scan` for each use of the table in a statement, so a table that a statement uses twice is read twice.
 7. A source that says it can be read only once is refused with `TK9002`. A second statement would find no rows, and keeping the rows for it is not built.
 8. The engine checks every batch against the columns and copies it, with the code that checks an import. A change that the source makes to its arrays later cannot reach a result.
-9. The engine closes a source once, when its table is removed or replaced or the session closes. A statement that still reads the source finishes first. A source is also closed when its registration fails after the engine asked for its columns, because it may have opened a connection for that.
+9. The engine closes a source once, when its table is removed or replaced or the session closes. A statement that has started finishes first, also when it has not read the source yet. A source is also closed when its registration fails after the engine asked for its columns, because it may have opened a connection for that.
 
 #### Exporters
 

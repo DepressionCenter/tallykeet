@@ -135,6 +135,14 @@ test('hostile column names, columns without a value, and a result without rows c
     assert.equal(await (await database.query('SELECT "none" FROM t LIMIT 1')).export('jsonl'), '{"none":null}\n');
 });
 
+test('rows without columns are empty objects', async () => {
+    const database = new Database();
+    database.register('t', [{}, {}]);
+    const { text, back } = await roundTrip(database, 'SELECT * FROM t');
+    assert.equal(text, '{}\n{}\n');
+    assert.deepEqual(back, [{}, {}]);
+});
+
 test('a number that JSON does not have is refused, and the message names the column', async () => {
     for (const x of [NaN, Infinity, -Infinity]) {
         const database = new Database();

@@ -533,7 +533,7 @@ export class Database {
         const profile = this.#profileOf(options);
         try {
             const statement = this.#prepare(sql, params, options, profile);
-            await runPlanAsync(asAsyncOperator(statement.prepared.root), statement.run.context, (batch) => statement.collector.add(batch));
+            await this.#runAsync(statement);
             return statement.collector.finish([...statement.prepared.diagnostics, ...statement.run.diagnostics]);
         } catch (error) {
             throw withProfile(error, profile);
@@ -883,6 +883,22 @@ export class Database {
             ? createResultCollector(prepared.columns, run.context, maxRows, exportRows)
             : createChangeCollector(prepared.change, run.context, () => this.#checkOpen(), exportRows);
         return { prepared, run, collector };
+    }
+
+    /**
+     * Runs a prepared statement with pauses. A source stays open until the statement has ended, also when its table is removed before the
+     * statement reads it.
+     * @param {{prepared: import('./statement.js').PreparedStatement, run: ReturnType<typeof createExecutionContext>, collector: {add: (batch: import('./core/columns.js').Batch) => void}}} statement
+     * @returns {Promise<void>}
+     */
+    async #runAsync({ prepared, run, collector }) {
+        // Nothing pauses between the lookup of the sources and this line, so no source can be closed in between.
+        const releases = prepared.sources.map((source) => source.hold());
+        try {
+            await runPlanAsync(asAsyncOperator(prepared.root), run.context, (batch) => collector.add(batch));
+        } finally {
+            releases.forEach((release) => release());
+        }
     }
 
     /**

@@ -33,11 +33,11 @@ import { notImplemented } from '../core/errors.js';
 const platform = /** @type {import('../core/platform.js').PlatformGlobals} */ (/** @type {unknown} */ (globalThis));
 
 /**
- * Counts the scans that use something, so that it is closed only after the last one has ended.
+ * Counts the scans and the statements that use something, so that it is closed only after the last one has ended.
  * @typedef {object} Lease
- * @property {() => void} take Counts one scan.
- * @property {() => void} give Ends one scan.
- * @property {() => void} retire Says that no new scan will start. The function that closes runs now, or after the last scan has ended.
+ * @property {() => void} take Counts one use.
+ * @property {() => void} give Ends one use.
+ * @property {() => void} retire Says that no new use will start. The function that closes runs now, or after the last use has ended.
  */
 
 /**
@@ -131,6 +131,16 @@ export async function createCheckedSource(source, boundary, lease) {
                         rows?.end();
                         lease.give();
                     }
+                }
+            };
+        },
+        hold() {
+            let held = true;
+            lease.take();
+            return () => {
+                if (held) {
+                    held = false;
+                    lease.give();
                 }
             };
         },

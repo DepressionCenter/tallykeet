@@ -105,12 +105,13 @@ export const jsonLinesExporter = {
             throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'A column of the result has an empty name, and the importer for JSON Lines refuses such a column.', { suggestion: 'Give the column a name with AS.' });
         }
         const writers = schema.map(writerOf);
-        const keys = schema.map((column, index) => `${index === 0 ? '{' : ','}${textAsJson(column.name)}:`);
+        const keys = schema.map((column, index) => `${index === 0 ? '' : ','}${textAsJson(column.name)}:`);
         /** @type {Array<string>} */
         const parts = [];
         for await (const batch of result.batches) {
             let part = '';
             for (let row = 0; row < batch.length; row += 1) {
+                part += '{';
                 batch.columns.forEach((column, index) => {
                     part += keys[index] + (isValid(column.validity, row) ? writers[index](valueAt(column, row)) : 'null');
                 });

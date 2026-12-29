@@ -104,6 +104,7 @@ export const FILTER_OPERATORS = Object.freeze({
  * @property {true} asynchronous Tells this kind of source from a Source.
  * @property {() => SourceDescription} describe Returns what the source said when it was registered. It does not ask the source again.
  * @property {(request: CheckedScanRequest) => CheckedScan} scan Prepares a scan. The source is not called before the first call of next.
+ * @property {() => (() => void)} hold Keeps the source open for a statement, also while no scan of it runs. It returns the function that ends this. Calling that one twice is harmless.
  * @property {() => void} retire Says that no new scan will start. A source of the host is closed as soon as no scan uses it.
  */
 
