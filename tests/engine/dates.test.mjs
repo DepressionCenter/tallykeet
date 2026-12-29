@@ -316,13 +316,15 @@ test('a time zone turns instants into local times as the platform does, and back
 });
 
 test('the text of an instant names the same instant when it is read again', () => {
-    for (const timeZone of [DETROIT, 'Europe/Amsterdam', 'Africa/Monrovia', 'Asia/Kathmandu', 'UTC']) {
+    for (const timeZone of [DETROIT, 'Europe/Amsterdam', 'Africa/Monrovia', 'Asia/Kathmandu', 'Pacific/Kiritimati', 'UTC']) {
         const database = new Database({ timeZone });
-        for (const at of ['0001-01-02T12:00:00Z', '1800-01-01T12:00:00Z', '1925-06-01T00:00:00.5Z', '1971-06-01T00:00:00Z', '2026-03-08T07:00:00Z', '2026-11-01T05:30:00Z', '2026-11-01T06:30:00Z', '9999-12-30T00:00:00Z'].map((text) => new Date(text))) {
+        for (const at of ['0001-01-01T00:00:00Z', '9999-12-31T23:59:59Z', '0001-01-02T12:00:00Z', '1800-01-01T12:00:00Z', '1925-06-01T00:00:00.5Z', '1971-06-01T00:00:00Z', '2026-03-08T07:00:00Z', '2026-11-01T05:30:00Z', '2026-11-01T06:30:00Z', '9999-12-30T00:00:00Z'].map((text) => new Date(text))) {
             assert.deepEqual(database.querySync('SELECT ?::TEXT::TIMESTAMPTZ AS at', [at]).toRows(), [{ at }], `${timeZone} ${at.toISOString()}`);
         }
     }
     assert.equal(valueOf("TIMESTAMPTZ '1800-01-01 12:00:00Z'::TEXT", { timeZone: DETROIT }), '1800-01-01 06:27:49-05:32:11');
+    // The local date of this instant lies in the year 0, which no text can name.
+    assert.equal(valueOf("TIMESTAMPTZ '0001-01-01 00:00:00Z'::TEXT", { timeZone: DETROIT }), '0001-01-01 00:00:00+00:00');
 });
 
 test('a day has 23 or 25 hours when the clocks change, and a skipped day is stepped over', () => {

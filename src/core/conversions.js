@@ -24,7 +24,7 @@
 // for a text that does not name a value of the type. CAST turns that answer into an error,
 // and TRY_CAST turns it into NULL. Decision 0013 has the rules.
 
-import { joinDateAndTime, MICROS_PER_DAY, millisecondsOf, readDate, readDateAndTime, readTime, staysExact, writeDate, writeOffset, writeTime, writeTimestamp } from './calendar.js';
+import { END_DAY, FIRST_DAY, joinDateAndTime, MICROS_PER_DAY, millisecondsOf, readDate, readDateAndTime, readTime, staysExact, writeDate, writeOffset, writeTime, writeTimestamp } from './calendar.js';
 import { ERROR_CODES, TallykeetError } from './errors.js';
 import { SQL_TYPES } from './types.js';
 
@@ -108,7 +108,12 @@ export function converterBetween(from, to, zone) {
         case `${TIMESTAMP} to ${TEXT}`:
             return writeTimestamp;
         case `${TIMESTAMP_WITH_TIME_ZONE} to ${TEXT}`:
-            return (instant) => `${writeTimestamp(zone.toLocal(instant))}${writeOffset(zone.offsetAt(instant))}`;
+            return (instant) => {
+                const local = zone.toLocal(instant);
+                // At the ends of the calendar, the local date can lie outside the years that a text can name. UTC then has a date inside them.
+                return dayOf(local) >= FIRST_DAY && dayOf(local) < END_DAY
+                    ? `${writeTimestamp(local)}${writeOffset(zone.offsetAt(instant))}` : `${writeTimestamp(instant)}${writeOffset(0)}`;
+            };
         default:
             return null;
     }
