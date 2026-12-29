@@ -2,7 +2,7 @@
 // tests/scripts/forbidden-constructs.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Tests that the check for forbidden constructs finds each construct it exists for and accepts ordinary code.
 // Notes: See README file for documentation and full license information.
 //
@@ -86,6 +86,11 @@ test('a built file is checked for the page globals and not for imports', () => {
     assert.deepEqual(rulesFoundIn('var a=window["name"];', { bundle: true }), ['page-global']);
     assert.deepEqual(rulesFoundIn('var a=b.window.c,d="the XML document.";', { bundle: true }), []);
     assert.deepEqual(rulesFoundIn("import { x } from 'some-package'; eval('1');", { bundle: true }), ['eval']);
+    // The header of a built file is a block comment, and only its copyright line may hold the copyright sign.
+    const copyright = 'Copyright \u00A9 2026-2027 The Regents of the University of Michigan';
+    assert.deepEqual(rulesFoundIn(`/*!\n${copyright}\n*/`, { bundle: true }), []);
+    assert.deepEqual(rulesFoundIn(`/*!\n${copyright}\n*/`), ['non-ascii']);
+    assert.deepEqual(rulesFoundIn(`${copyright}\u2014`, { bundle: true }), ['non-ascii']);
 });
 
 test('a finding reports the line of the construct', () => {

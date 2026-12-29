@@ -30,22 +30,23 @@
 
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUILD_FOLDER, ENTRY_POINT, RELEASE_FOLDER, REPOSITORY_ROOT } from './lib/source-files.mjs';
+import { BUILD_FOLDER, ENTRY_POINT, HEADER_TEMPLATE, listSourceFiles, RELEASE_FOLDER, REPOSITORY_ROOT } from './lib/source-files.mjs';
 
 // Three whole numbers, and optionally a hyphen with a name such as beta.1 for a version before a release.
 const VERSION_PATTERN = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
 
 /**
- * Every built file. The size report uses the name of a minified file to find its target.
- * @type {ReadonlyArray<{name: string, file: string, format: 'esm'|'iife', minify: boolean}>}
+ * Every built file. The size report uses the name of a minified file to find its target. The date and
+ * the description go into the header of the file.
+ * @type {ReadonlyArray<{name: string, file: string, format: 'esm'|'iife', minify: boolean, created: string, description: string}>}
  */
 export const OUTPUT_FILES = Object.freeze([
-    { name: 'core, as a module, full', file: 'tallykeet.js', format: 'esm', minify: false },
-    { name: 'core, as a module', file: 'tallykeet.min.js', format: 'esm', minify: true },
-    { name: 'core, as a script, full', file: 'tallykeet.iife.js', format: 'iife', minify: false },
-    { name: 'core, as a script', file: 'tallykeet.iife.min.js', format: 'iife', minify: true }
+    { name: 'core, as a module, full', file: 'tallykeet.js', format: 'esm', minify: false, created: '2026-12-28', description: 'as a JavaScript module' },
+    { name: 'core, as a module', file: 'tallykeet.min.js', format: 'esm', minify: true, created: '2026-12-28', description: 'as a JavaScript module in minified form' },
+    { name: 'core, as a script, full', file: 'tallykeet.iife.js', format: 'iife', minify: false, created: '2026-12-28', description: 'as a script that sets the global name Tallykeet' },
+    { name: 'core, as a script', file: 'tallykeet.iife.min.js', format: 'iife', minify: true, created: '2026-12-28', description: 'as a script that sets the global name Tallykeet, in minified form' }
 ]);
 
 /**
@@ -69,14 +70,64 @@ export function readVersion() {
 }
 
 /**
+ * Reads the authors and the latest date of change from the headers of the engine's source files.
+ * @returns {{authors: Array<string>, lastModified: string}} Each author once, in the order of the files.
+ * @throws {Error} When a source file has no author or no date in its header.
+ */
+function readSourceHeaders() {
+    /** @type {Set<string>} */
+    const authors = new Set();
+    let lastModified = '';
+    for (const path of listSourceFiles()) {
+        const text = readFileSync(path, 'utf8');
+        const author = /^\/\/ Author\(s\): (.+)\.$/m.exec(text);
+        const modified = /^\/\/ Last Modified: (\d{4}-\d{2}-\d{2})$/m.exec(text);
+        if (author === null || modified === null) {
+            throw new Error(`The header of ${relative(REPOSITORY_ROOT, path)} has no author or no date of its last change. Write both as AGENTS.md section 3 shows.`);
+        }
+        author[1].split('; ').forEach((name) => authors.add(name));
+        lastModified = modified[1] > lastModified ? modified[1] : lastModified;
+    }
+    return { authors: [...authors], lastModified };
+}
+
+/**
+ * Writes the header of a built file: the standard header of the repository, filled in.
+ * The date of the last change is the latest one among the source files and never the date of the build, so
+ * that the same source always gives the same bytes. The release check depends on that.
+ * @param {typeof OUTPUT_FILES[number]} output
+ * @param {string} version The version that the file states.
+ * @returns {string} A comment that starts with "/*!", which tools that minify a file again keep.
+ * @throws {Error} When the header sample of the repository lacks a line that has to be filled in.
+ */
+export function headerOf(output, version) {
+    const { authors, lastModified } = readSourceHeaders();
+    // Git can write the sample with Windows line ends, and the built files have to be the same on every machine.
+    let header = readFileSync(HEADER_TEMPLATE, 'utf8').replaceAll('\r\n', '\n').trimEnd();
+    /** @type {ReadonlyArray<[RegExp, string]>} */
+    const lines = [
+        [/^< CLASS, MODULE OR FILE NAME >$/m, output.file],
+        [/^Author\(s\): .*$/m, `Author(s): ${authors.join('; ')}.`],
+        [/^Created: .*$/m, `Created: ${output.created}`],
+        [/^Last Modified: .*$/m, `Last Modified: ${lastModified}`],
+        [/^Summary: .*$/m, `Summary: Tallykeet ${version}, an SQL engine for data analysis, ${output.description}.`]
+    ];
+    for (const [pattern, line] of lines) {
+        if (!pattern.test(header)) {
+            throw new Error(`The header sample ${relative(REPOSITORY_ROOT, HEADER_TEMPLATE)} has no line for "${line.split(':')[0]}".`);
+        }
+        header = header.replace(pattern, () => line);
+    }
+    return `/*!\n${header}\n*/`;
+}
+
+/**
  * Builds every output file.
  * @param {{folder: string, version: string}} options The folder to write to, and the version that the built files state.
  * @returns {Promise<Array<BuiltFile>>} The files that were written.
  * @throws {Error} When the source cannot be bundled. esbuild's message names the file and line.
  */
 export async function buildAll({ folder, version }) {
-    // esbuild keeps a comment that starts with "/*!" in its output, which keeps the license notice with the built file.
-    const banner = `/*! Tallykeet ${version}. Copyright 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0. See https://www.apache.org/licenses/LICENSE-2.0 */`;
     /** @type {Array<BuiltFile>} */
     const files = [];
     for (const output of OUTPUT_FILES) {
@@ -92,8 +143,9 @@ export async function buildAll({ folder, version }) {
             target: 'es2022',
             // src/index.js reads this name, and the build puts the version in its place.
             define: { 'globalThis.TALLYKEET_BUILD_VERSION': JSON.stringify(version) },
+            // The headers of the single source files are left out, because the header of the built file stands for all of them.
             legalComments: 'none',
-            banner: { js: banner },
+            banner: { js: headerOf(output, version) },
             logLevel: 'warning',
             outfile: path
         });

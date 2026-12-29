@@ -26,6 +26,8 @@ import { fileURLToPath } from 'node:url';
 
 export const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const ENTRY_POINT = join(REPOSITORY_ROOT, 'src', 'index.js');
+// The sample of the file header that every source file starts with.
+export const HEADER_TEMPLATE = join(REPOSITORY_ROOT, 'src', 'code-sample-generic.txt');
 // The build of the current source. Git ignores this folder.
 export const BUILD_FOLDER = join(REPOSITORY_ROOT, 'build');
 // The built files of the version that package.json states. These files are committed.

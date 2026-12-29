@@ -137,6 +137,8 @@ An agent never marks a feature as supported, in the documentation or in a compat
 
 Use the header in section 3 of `AGENTS.md`. On the "Author(s)" line, write the name of the person who is responsible for the change, which is the maintainer unless the brief names someone else. Never write the name of a tool or a model there. Write the copyright years as `2026-2027`, as the existing files do.
 
+The build writes the same header into every built file, from `src/code-sample-generic.txt` and the headers of the source files. A wrong date or author in a source file therefore also reaches the built files.
+
 ### Roles and gates
 
 The specification assigns the work to roles. The file [agent-roles.json](../../agent-roles.json) maps each role to the people and models that may take it, so that this page stays the same when the models change. Take only a role that the file gives you.
