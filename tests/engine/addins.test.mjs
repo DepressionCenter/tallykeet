@@ -435,6 +435,16 @@ test('an importer that returns something other than its schema says is an error 
     await failure(() => database.querySync('SELECT 1 AS one FROM t'), ERROR_CODES.UNKNOWN_RELATION);
 });
 
+test('an import that fails in the middle ends the batches of the importer and then closes its source', async () => {
+    /** @type {Array<string>} */
+    const steps = [];
+    const batches = { [Symbol.asyncIterator]: () => ({ next: async () => { steps.push('next'); return { done: false, value: null }; }, return: async () => { steps.push('return'); throw new Error(SECRET); } }) };
+    const database = new Database();
+    database.use(addinWith('a', () => ({ describe: async () => ({ schema: [{ name: 'n', type: { name: 'INTEGER' }, nullable: false }] }), scan: async () => ({ batches }), close: async () => { steps.push('close'); } })));
+    await failure(() => database.import('t', '', { format: 'a' }), ERROR_CODES.SOURCE_FAILED, /does not have a row count/);
+    assert.deepEqual(steps, ['next', 'return', 'close']);
+});
+
 test('the engine keeps its own copy of imported columns, splits a large batch, and closes the source', async () => {
     const values = Int32Array.from({ length: 5000 }, (_, index) => index);
     const names = Array.from({ length: 5000 }, (_, index) => `n${index}`);

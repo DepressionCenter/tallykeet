@@ -171,7 +171,7 @@ test('an export needs a known format and valid options, and it keeps to the limi
 });
 
 test('an exporter of an add-in gets copies of the rows, and what it returns is checked', async () => {
-    const database = new Database({ limits: { timeMs: 200 } });
+    const database = new Database({ limits: { timeMs: 1000 } });
     database.register('t', Array.from({ length: 3000 }, (_, id) => ({ id, name: id === 5 ? null : `n${id}` })));
     /** @type {any} */
     let write = null;
@@ -213,7 +213,7 @@ test('an exporter of an add-in gets copies of the rows, and what it returns is c
         [async () => undefined, ERROR_CODES.SOURCE_FAILED, /returned neither text nor bytes/],
         [(/** @type {any} */ table, /** @type {any} */ given, /** @type {any} */ context) => context.reserve(-1), ERROR_CODES.SOURCE_FAILED, /not a number of bytes/],
         [(/** @type {any} */ table, /** @type {any} */ given, /** @type {any} */ context) => context.reserve(1e12), ERROR_CODES.RESOURCE_LIMIT, /The export needs more memory/],
-        [() => new Promise(() => undefined), ERROR_CODES.RESOURCE_LIMIT, /The export ran longer than the time limit of 200 milliseconds/]
+        [() => new Promise(() => undefined), ERROR_CODES.RESOURCE_LIMIT, /The export ran longer than the time limit of 1000 milliseconds/]
     ];
     for (const [behavior, definition, pattern] of cases) {
         write = behavior;

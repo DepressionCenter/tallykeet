@@ -203,8 +203,6 @@ export async function runPlanAsync(root, context, onBatch) {
                 const work = context.takeWait();
                 if (work !== null) {
                     await waitWithin(context, () => work, () => checkStatement(context));
-                    // The source can answer in the same moment in which the statement is cancelled, and the request to cancel comes first.
-                    checkStatement(context);
                 }
             }
             context.releaseTemporary();

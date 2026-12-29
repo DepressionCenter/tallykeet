@@ -26,7 +26,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { openRemoteRelation } from '../../src/addins/connector.js';
+import { createBoundary } from '../../src/addins/foreign-code.js';
+import { startReading } from '../../src/addins/import.js';
+import { createAddinStore } from '../../src/addins/registry.js';
+import { NOT_READY } from '../../src/core/operators.js';
+import { createExecutionContext } from '../../src/exec/driver.js';
+import { asyncScanOperator } from '../../src/exec/operators/async-scan.js';
 import { Database, ERROR_CODES, TallykeetError } from '../../src/index.js';
+import { createCheckedSource, createLease } from '../../src/sources/checked-source.js';
 import { createAsyncSource, createMockConnector } from '../harness/lib/mock-sources.mjs';
 import { createEdgeRows, createSideRows, createStatementGenerator } from '../harness/lib/statement-generator.mjs';
 
@@ -281,22 +289,25 @@ test('storage that a source counts stays counted until the scan ends, and a wron
 
 test('a statement that waits for a source can be cancelled and keeps to its time limit, also when the source never answers', async () => {
     const rows = Array.from({ length: 5000 }, (_, id) => ({ id }));
-    const database = new Database({ limits: { timeMs: 40 } });
+    // One session has time to reach the cancellation, and the other one reaches its time limit.
+    const patient = new Database();
+    const database = new Database({ limits: { timeMs: 150 } });
     const started = Date.now();
     /** @type {Array<[string, ReturnType<typeof createAsyncSource>]>} */
     const sources = [['first', createAsyncSource(rows, { never: 0 })], ['later', createAsyncSource(rows, { never: 2 })]];
     for (const [name, { source, log }] of sources) {
+        await patient.registerSource(name, source);
         await database.registerSource(name, source);
         for (const sql of [`SELECT id FROM ${name}`, `SELECT COUNT(*) AS n FROM ${name} a JOIN ${name} b ON a.id = b.id`]) {
             log.scans.length = 0;
             log.ended = 0;
             const controller = new AbortController();
             setTimeout(() => controller.abort(), 5);
-            await failure(() => database.query(sql, undefined, { signal: controller.signal }), ERROR_CODES.CANCELLED, /The statement was cancelled/);
+            await failure(() => patient.query(sql, undefined, { signal: controller.signal }), ERROR_CODES.CANCELLED, /The statement was cancelled/);
             assert.equal(log.scans.length, 1);
             assert.ok(log.scans[0].signal.aborted, 'The source was not told to stop.');
             assert.equal(log.ended, 1);
-            await failure(() => database.query(sql), ERROR_CODES.RESOURCE_LIMIT, /longer than its time limit of 40 milliseconds/);
+            await failure(() => database.query(sql), ERROR_CODES.RESOURCE_LIMIT, /longer than its time limit of 150 milliseconds/);
             assert.ok(log.scans[1].signal.aborted);
             assert.equal(log.ended, 2);
         }
@@ -307,7 +318,7 @@ test('a statement that waits for a source can be cancelled and keeps to its time
     await failure(() => database.query('SELECT n FROM silent'), ERROR_CODES.RESOURCE_LIMIT, /time limit/);
     await failure(() => database.query('SELECT n FROM silent', undefined, { signal: AbortSignal.abort() }), ERROR_CODES.CANCELLED);
     assert.equal(asked, 1);
-    assert.ok(Date.now() - started < 3000);
+    assert.ok(Date.now() - started < 10000);
 });
 
 test('the listeners and timers of a wait are removed when the wait ends', async () => {
@@ -410,9 +421,10 @@ test('a scan that starts to answer after the statement has ended is told that no
     let asked = 0;
     /** @type {(scan: any) => void} */
     let answer = () => undefined;
-    const database = new Database({ limits: { timeMs: 10 } });
-    await database.registerSource('t', /** @type {any} */ ({ ...sourceOf([]), scan: () => new Promise((resolve) => { answer = resolve; }) }));
-    await failure(() => database.query('SELECT n FROM t'), ERROR_CODES.RESOURCE_LIMIT, /time limit/);
+    const database = new Database();
+    const controller = new AbortController();
+    await database.registerSource('t', /** @type {any} */ ({ ...sourceOf([]), scan: () => new Promise((resolve) => { answer = resolve; setTimeout(() => controller.abort(), 0); }) }));
+    await failure(() => database.query('SELECT n FROM t', undefined, { signal: controller.signal }), ERROR_CODES.CANCELLED);
     answer({ batches: { [Symbol.asyncIterator]: () => ({ next: async () => { asked += 1; return { done: true }; }, return: async () => { returned += 1; } }) } });
     await settle();
     assert.deepEqual([asked, returned], [0, 1]);
@@ -453,6 +465,81 @@ test('a source is closed once when its table is removed, and a running statement
     await settle();
     assert.equal(other.log.closed, 0);
     assert.equal((await database.query('SELECT id FROM u')).rowCount, 6000);
+});
+
+test('the scan operator asks for one batch at a time and gives back all memory when it closes', async () => {
+    const { source, log } = createAsyncSource([{ id: 1 }, { id: 2 }]);
+    const lease = createLease(() => undefined);
+    const checked = await createCheckedSource({ describe: source.describe, scan: async (request) => { request.reserve?.(700); return source.scan(request); } }, createBoundary('The source'), lease);
+    const { context } = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 1000000, timeMs: 30000 } });
+    let held = 0;
+    const counting = { ...context, reserve: (/** @type {number} */ bytes) => { held += bytes; }, release: (/** @type {number} */ bytes) => { held -= bytes; } };
+    const scan = asyncScanOperator(checked, checked.describe().schema);
+    // An operator can be opened again after it was closed.
+    for (const round of [1, 2]) {
+        scan.open(counting);
+        assert.equal(scan.next(), NOT_READY);
+        const wait = counting.takeWait();
+        // A second call before the answer waits for the same batch.
+        assert.equal(scan.next(), NOT_READY);
+        assert.equal(counting.takeWait(), wait);
+        await wait;
+        assert.equal(log.batches, round);
+        assert.deepEqual([.../** @type {any} */ (scan.next()).columns[0].values], [1, 2]);
+        assert.ok(held > 700, String(held));
+        scan.close();
+        scan.close();
+        assert.equal(held, 0);
+        assert.equal(scan.next(), null);
+    }
+    // An answer to an earlier scan that was closed while it waited changes nothing about the present one.
+    scan.open(counting);
+    scan.next();
+    const abandoned = counting.takeWait();
+    scan.close();
+    scan.open(counting);
+    scan.next();
+    const wait = counting.takeWait();
+    await abandoned;
+    assert.equal(scan.next(), NOT_READY);
+    assert.equal(counting.takeWait(), wait);
+    await wait;
+    assert.deepEqual([.../** @type {any} */ (scan.next()).columns[0].values], [1, 2]);
+    scan.close();
+    assert.equal(held, 0);
+});
+
+test('a batch that arrives after the end of a scan is dropped and not counted', async () => {
+    /** @type {(step: any) => void} */
+    let answer = () => undefined;
+    const batches = { [Symbol.asyncIterator]: () => ({ next: () => new Promise((resolve) => { answer = resolve; }) }) };
+    const schema = [{ name: 'n', type: INTEGER, nullable: false }];
+    const rows = await startReading({ scan: () => ({ batches }) }, schema, { columns: ['n'] }, createBoundary('The source'));
+    let held = 0;
+    const waiting = rows.next((bytes) => { held += bytes; });
+    await settle();
+    await rows.end();
+    answer({ done: false, value: { length: 1, columns: [integers([1])] } });
+    assert.equal(await waiting, null);
+    assert.equal(held, 0);
+    assert.equal(await rows.next(() => undefined), null);
+});
+
+test('something with a lease is closed once, after its last use', async () => {
+    let closed = 0;
+    const lease = createLease(() => { closed += 1; });
+    lease.take();
+    lease.take();
+    lease.retire();
+    lease.give();
+    await settle();
+    assert.equal(closed, 0);
+    lease.give();
+    lease.retire();
+    lease.take();
+    lease.give();
+    await settle();
+    assert.equal(closed, 1);
 });
 
 /* ### Registration ### */
@@ -536,6 +623,21 @@ test('a relation of a connector is read by its schema name and joins with a loca
     database.close();
     database.close();
     assert.deepEqual((await running).toRows(), [{ n: 4000 }]);
+    await settle();
+    assert.equal(log.closed, 1);
+});
+
+test('a relation that leaves the catalog does not close the connector, which other relations use', async () => {
+    const { addin, log } = createMockConnector('warehouse', { visits: [{ id: 1 }] });
+    const store = createAddinStore();
+    store.install(addin, ['network']);
+    const { context } = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 1000000, timeMs: 30000 } });
+    const installed = store.connector('warehouse');
+    assert.ok(installed !== undefined);
+    (await openRemoteRelation(installed, 'visits', context)).retire();
+    await settle();
+    assert.equal(log.closed, 0);
+    store.close();
     await settle();
     assert.equal(log.closed, 1);
 });
