@@ -207,6 +207,12 @@ test('YESTERDAY and TOMORROW are the neighbors of the local day', () => {
     const options = { timeZone: DETROIT, clock: { now: () => Date.UTC(2026, 11, 28, 3) } };
     assert.equal(valueOf("CAST(YESTERDAY() AS TEXT) || ' ' || CAST(TODAY() AS TEXT) || ' ' || CAST(TOMORROW() AS TEXT)", options), '2026-12-26 2026-12-27 2026-12-28');
     assert.equal(valueOf("TODAY() - INTERVAL '1' YEAR", options), '2025-12-27');
+    // The calendar has no day after 9999-12-31, and none before 0001-01-01.
+    for (const [expression, now, settings] of /** @type {Array<[string, string, object]>} */ ([
+        ['TOMORROW()', '9999-12-31T12:00:00Z', {}], ['YESTERDAY()', '0001-01-01T12:00:00Z', {}], ['EOMONTH(NOW())', '9999-12-31T23:00:00Z', { timeZone: 'Pacific/Auckland' }]])) {
+        assert.throws(() => valueOf(expression, { ...settings, clock: { now: () => Date.parse(now) } }),
+            (error) => error instanceof TallykeetError && error.code === ERROR_CODES.NUMERIC_OVERFLOW.code, expression);
+    }
 });
 
 test('NULL in any place gives NULL', () => {

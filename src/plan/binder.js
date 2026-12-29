@@ -33,7 +33,7 @@ import { MISSING_LEVELS } from '../core/missing-values.js';
 import { matchKey, suggestNames } from '../core/names.js';
 import { BIGINT, BOOLEAN, commonType, DATE, DOUBLE, INTEGER, isNullType, isNumeric, isTemporal, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, TIMESTAMP_WITH_TIME_ZONE, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
-import { addFunction, boundaryFunction, dayFunction, daysBetween, elapsedFunction, intervalFunction, truncateFunction } from '../functions/date-arithmetic.js';
+import { addFunction, boundaryFunction, checkDays, dayFunction, daysBetween, elapsedFunction, intervalFunction, truncateFunction } from '../functions/date-arithmetic.js';
 import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
 
 /** @typedef {import('../core/types.js').SqlType} SqlType */
@@ -515,8 +515,11 @@ export function bindSelect(statement, environment) {
      */
     const clockValue = ({ type, days }) => {
         const instant = environment.now();
-        const value = type.name === SQL_TYPES.DATE ? Math.floor(environment.timeZone.toLocal(instant) / MICROS_PER_DAY) + days : instant;
-        return { kind: 'constant', value, type };
+        if (type.name !== SQL_TYPES.DATE) {
+            return { kind: 'constant', value: instant, type };
+        }
+        const today = Math.floor(environment.timeZone.toLocal(instant) / MICROS_PER_DAY);
+        return { kind: 'constant', value: days === 0 ? today : checkDays(today + days), type };
     };
 
     /* ### Date arithmetic ### */

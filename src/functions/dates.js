@@ -26,6 +26,7 @@
 
 import { dateOf, daysInMonth, MICROS_PER_DAY, MICROS_PER_SECOND } from '../core/calendar.js';
 import { SQL_TYPES } from '../core/types.js';
+import { checkDays } from './date-arithmetic.js';
 import { scalarFunction } from './text.js';
 
 /** @typedef {import('../core/functions.js').FunctionEntry} FunctionEntry */
@@ -75,7 +76,7 @@ function localTimeFunction(name, returns, implementation) {
  */
 function endOfMonth(days) {
     const { year, month, day } = dateOf(days);
-    return days - day + daysInMonth(year, month);
+    return checkDays(days - day + daysInMonth(year, month));
 }
 
 /** @type {ReadonlyArray<FunctionEntry>} */
@@ -86,7 +87,7 @@ export const dateFunctions = Object.freeze([
     ...datePart('DAY', (date) => date.day),
     ...timePart('HOUR', (seconds) => Math.floor(seconds / 3600)),
     ...timePart('MINUTE', (seconds) => Math.floor(seconds / 60) % 60),
-    // The fraction of the second is left out, as DuckDB does.
+    // The fraction of the second is left out, as DATEPART of SQL Server does.
     ...timePart('SECOND', (seconds) => seconds % 60),
     { ...scalarFunction('EOMONTH', [SQL_TYPES.DATE], SQL_TYPES.DATE, endOfMonth), aliases: ['LAST_DAY'] },
     { ...localTimeFunction('EOMONTH', SQL_TYPES.DATE, (micros) => endOfMonth(Math.floor(micros / MICROS_PER_DAY))), aliases: ['LAST_DAY'] }

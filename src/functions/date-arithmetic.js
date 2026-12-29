@@ -55,7 +55,7 @@ function outOfRange() {
  * @returns {number} The same number.
  * @throws {TallykeetError} With the code NUMERIC_OVERFLOW for a day outside the calendar.
  */
-function checkDays(days) {
+export function checkDays(days) {
     // The comparison is false for a number that is not finite.
     if (!(days >= FIRST_DAY && days < END_DAY)) {
         throw outOfRange();
