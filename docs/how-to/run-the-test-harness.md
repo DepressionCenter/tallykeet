@@ -104,7 +104,7 @@ The folder `tests/fixtures` holds one fixture file for each statistical or mathe
 
 ### Check the known answers
 
-The expected rows of the probes came from DuckDB, a database that is not part of this package. New probes can take their rows from any database that suits the question, as [section 22 of the specification](../spec/22-testing-and-conformance.md) describes. No database runs in `npm run check` or on GitHub.
+The expected rows of the probes came from DuckDB, a database that is not part of this package. New probes can take their rows from any database that suits the question, as [section 22 of the specification](../spec/22-testing-and-conformance.md) describes. No database runs in `npm run check` or in the job that checks a pull request.
 
 To compare the rows with DuckDB again, install it for this one use and run the check:
 

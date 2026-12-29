@@ -198,12 +198,12 @@ Under the native profile, a query that uses one of these constructs gets a porta
 
 Every profile has a catalog with one entry per feature: profile, version, feature, status, the rule applied, the fixtures that test it, the reference version, and the date last verified. The statuses are verified, partial, extension, unsupported, and unverified. The human-readable tables and the JSON file are generated from the same source. Minnow's published feature matrix is the model.
 
-- PostgreSQL profile: the answers come from PostgreSQL, or from PGlite, which is real PostgreSQL and runs inside Node.js.
+- PostgreSQL profile: the answers come from PostgreSQL in a container, or from PGlite, which is real PostgreSQL and runs inside Node.js.
 - SQL Server profile: the answers come from SQL Server in a container.
 - Oracle profile: the answers come from Oracle Database Free in a container.
 - Native profile: the answers come from the databases that suit each feature and follow the same rule, and from hand calculations elsewhere.
 
-Each reference runs on a development machine, and the tests use its saved answers. Section 22.1 has the rules. No database engine runs in continuous integration.
+The containers are optional. They run during development, or in a separate workflow in continuous integration that a person starts by hand. The ordinary tests use the saved answers. Section 22.1 has the rules.
 
 Where no reference instance is available, the behavior is marked unverified and the gap is published. The licenses and practical limits of the SQL Server and Oracle containers need to be confirmed in Phase 0.
 

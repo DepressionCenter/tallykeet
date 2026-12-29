@@ -58,7 +58,7 @@ Each row gives the assumption this draft works under, so that work can start wit
 | 8 | JavaScript with JSDoc, or TypeScript? | JavaScript with JSDoc | Phase 0 |
 | 9 | In which order should the language bridges come after 1.0? | Lua, then R, then Python | After 1.0 |
 | 10 | Can DataLaVista start a worker inside its SharePoint pages? | Expected yes for a worker file stored in the same site, and no for a `blob:` address, from the documented policy. Not tested in a tenant. Section 16.1 lists the test, and the same-thread path is built first. | Phase 0 |
-| 11 | Who runs the SQL Server and Oracle reference databases for the tests, and under which licenses? | Containers on a development machine, with the licenses still to be confirmed. The maintainer decided on 2026-12-28 that no database engine runs in continuous integration. | Phase 0 |
+| 11 | Who runs the SQL Server and Oracle reference databases for the tests, and under which licenses? | Containers on a development machine, or in an optional workflow in continuous integration, with the licenses still to be confirmed | Phase 0 |
 | 12 | Should a report-level option keep AlaSQL's matching of numbers to text in joins? | Yes, for migrated reports only | Phase 5 |
 | 13 | Is microsecond precision for timestamps enough? | Yes | Phase 0 |
 | 14 | Which pass thresholds apply to each corpus and profile? | Set in Phase 0 from the first measurements | Phase 0 |
