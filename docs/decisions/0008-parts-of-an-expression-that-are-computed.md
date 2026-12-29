@@ -17,7 +17,7 @@ This record fixes which parts of an expression the engine computes for a row. Th
 
 ### Status
 
-Proposed. The maintainer asked for rules 1 and 2 on 2026-12-28. Rules 3 to 9 describe what the engine did before this record, and nobody has discussed them yet. Merging the pull request that adds this record accepts all of them.
+Accepted on 2026-12-28 by the maintainer, who had asked for rules 1 and 2. Rules 3 to 9 describe what the engine did before this record.
 
 ### Context
 
