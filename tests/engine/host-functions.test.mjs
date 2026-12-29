@@ -92,6 +92,26 @@ test('a function that changes its answer can decide whether a row needs a subque
     failure(() => database.querySync('SELECT CASE WHEN FLIP(id) THEN (SELECT id FROM t) ELSE 0 END AS v FROM t'), ERROR_CODES.CARDINALITY_VIOLATION);
 });
 
+test('a function that can change is called once for each row, also when another item needs a subquery', () => {
+    const database = createDatabase();
+    /** @type {Array<number>} */
+    let calls = [];
+    database.registerFunction('DRAW', { args: ['INTEGER'], returns: 'INTEGER' }, (/** @type {number} */ id) => {
+        calls.push(id);
+        return calls.length;
+    });
+    const ids = [1, 2, 3];
+    for (const sql of [
+        'SELECT DRAW(id) AS a, (SELECT 42) AS b FROM t', 'SELECT (SELECT 42) AS b, DRAW(id) AS a FROM t', 'SELECT DRAW(id) AS a, (SELECT 42) AS b, id IN (SELECT 1) AS c FROM t',
+        'SELECT DRAW(id) + (SELECT 0) AS a, CASE WHEN id = 3 THEN (SELECT 42) END AS b FROM t', 'SELECT SUM(DRAW(id)) AS a, SUM(id + (SELECT 1)) AS b FROM t',
+        'SELECT LAG(DRAW(id)) OVER (ORDER BY id) AS a, LAG(id + (SELECT 1)) OVER (ORDER BY id) AS b FROM t'
+    ]) {
+        calls = [];
+        database.querySync(sql);
+        assert.deepEqual(calls, ids, sql);
+    }
+});
+
 test('a sort key that is written like a SELECT item sorts by the value that the result shows', () => {
     const database = createDatabase();
     let calls = 0;

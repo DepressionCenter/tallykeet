@@ -432,13 +432,15 @@ function tableImplementation(name, signature, code, hostCode) {
         let ended = false;
         try {
             for (;;) {
-                // An iterator that throws an error has ended, and nobody has to close it.
+                // An iterator that throws an error in next has ended, and nobody has to close it.
                 ended = true;
                 const step = hostCode.call(name, () => {
                     const { done, value } = iterator.next();
                     if (done === true) {
                         return null;
                     }
+                    // From here on the iterator waits, so an error while the row is read has to close it.
+                    ended = false;
                     const keys = isPlainObject(value) ? Object.keys(value) : null;
                     const given = keys === null ? [] : keys.map((key) => /** @type {Record<string, unknown>} */ (value)[key]);
                     const read = keys === null ? [] : keys.map((key, index) => {
@@ -450,7 +452,6 @@ function tableImplementation(name, signature, code, hostCode) {
                 if (step === null) {
                     return;
                 }
-                ended = false;
                 if (step.keys === null) {
                     throw failed(name, 'returned a row that is not a plain object.', 'Give one object for each row, with one key for each column.');
                 }
