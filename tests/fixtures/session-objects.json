@@ -1,0 +1,739 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright \u00a9 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Inputs and expected results for statements that create, replace, and drop tables and views. The cases run in their order in one session, because each statement changes what the next one reads. \"storedRows\" is the number of rows that the reference stored. \"referenceState\" is the SQLSTATE of the error of the reference. The error codes stand for these states: 42P07 is TK6003, 42809 is TK6004, 2BP01 is TK6006, 42P01 is TK2001, 42703 is TK2002, and 22003 is TK4003. \"referenceSql\" is what the reference ran where it has no statement of the same form. All data is synthetic.",
+  "feature": "CREATE TABLE AS, CREATE VIEW, DROP TABLE, and DROP VIEW",
+  "specification": "docs/spec/08-sql-language-scope.md, section 8.2",
+  "expectedValuesFrom": {
+    "reference": "PostgreSQL",
+    "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+    "call": "Each statement ran through psql in a database with the locale C, and json_build_array wrote each row. The number of stored rows is the one in the command tag.",
+    "date": "2026-12-29",
+    "preparedBy": "The foundation author ran the reference before writing the code, except for the cases create-parentheses, read-combined, create-types, read-types, compute-types, view-window, read-view-window, view-in-subquery, view-union, and read-view-union, which joined later. No expected value was typed or changed by hand."
+  },
+  "tables": {
+    "visits": {
+      "columns": ["id", "person", "day", "score"],
+      "rows": [
+        [1, "Ada", 1, 4.5],
+        [2, "Ada", 2, null],
+        [3, "Ben", 1, 7.25],
+        [4, null, 3, 0.5],
+        [5, "Cleo", 2, { "number": "NaN" }],
+        [6, "Ben", 4, -1.5],
+        [7, "", 4, 2.5]
+      ]
+    },
+    "people": {
+      "columns": ["name", "site"],
+      "rows": [
+        ["Ada", "north"],
+        ["Ben", null],
+        ["Dan", "south"]
+      ]
+    },
+    "odd": {
+      "columns": ["__proto__", "constructor", "to string"],
+      "rows": [
+        [1, "a", 10],
+        [null, "", 20],
+        [3, null, null]
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "create-table",
+      "title": "A table keeps the rows of a query.",
+      "profile": "native",
+      "sql": "CREATE TABLE scored AS SELECT id, person, score * 2 AS twice FROM visits WHERE day < 4",
+      "columns": [],
+      "expected": [],
+      "storedRows": 5
+    },
+    {
+      "id": "read-table",
+      "title": "The next statement reads the table, with NULL and NaN.",
+      "profile": "native",
+      "sql": "SELECT id, person, twice FROM scored ORDER BY id",
+      "columns": ["id", "person", "twice"],
+      "expected": [
+        [1, "Ada", 9],
+        [2, "Ada", null],
+        [3, "Ben", 14.5],
+        [4, null, 1],
+        [5, "Cleo", { "number": "NaN" }]
+      ]
+    },
+    {
+      "id": "read-table-other-case",
+      "title": "An unquoted name matches without regard to letter case.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS n, COUNT(Twice) AS known FROM SCORED",
+      "columns": ["n", "known"],
+      "expected": [
+        [5, 4]
+      ]
+    },
+    {
+      "id": "create-taken",
+      "title": "A name that is taken is refused.",
+      "profile": "native",
+      "sql": "CREATE TABLE scored AS SELECT 1 AS one",
+      "referenceState": "42P07",
+      "expectedError": "TK6003"
+    },
+    {
+      "id": "create-taken-other-case",
+      "title": "A name that differs in letter case only is taken too.",
+      "profile": "native",
+      "sql": "CREATE TABLE Scored AS SELECT 1 AS one",
+      "referenceState": "42P07",
+      "expectedError": "TK6003"
+    },
+    {
+      "id": "read-after-refusal",
+      "title": "The refused statement changed nothing.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS n, MAX(id) AS top FROM scored",
+      "columns": ["n", "top"],
+      "expected": [
+        [5, 5]
+      ]
+    },
+    {
+      "id": "create-empty",
+      "title": "A query without rows gives a table with columns and no rows.",
+      "profile": "native",
+      "sql": "CREATE TABLE nobody AS SELECT id, person FROM visits WHERE id > 100",
+      "columns": [],
+      "expected": [],
+      "storedRows": 0
+    },
+    {
+      "id": "read-empty",
+      "title": "A table without rows keeps its columns.",
+      "profile": "native",
+      "sql": "SELECT * FROM nobody",
+      "columns": ["id", "person"],
+      "expected": []
+    },
+    {
+      "id": "count-empty",
+      "title": "An aggregate over a table without rows gives one row.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS n, MAX(person) AS top FROM nobody",
+      "columns": ["n", "top"],
+      "expected": [
+        [0, null]
+      ]
+    },
+    {
+      "id": "create-grouped",
+      "title": "A table can hold the result of WITH, a join, and GROUP BY.",
+      "profile": "native",
+      "sql": "CREATE TABLE per_site AS WITH counted AS (SELECT person, COUNT(*) AS visits, SUM(day) AS days FROM visits GROUP BY person) SELECT p.name, p.site, c.visits, c.days FROM people AS p LEFT JOIN counted AS c ON c.person = p.name",
+      "columns": [],
+      "expected": [],
+      "storedRows": 3
+    },
+    {
+      "id": "read-grouped",
+      "title": "The stored result has one row for each person.",
+      "profile": "native",
+      "sql": "SELECT * FROM per_site ORDER BY name",
+      "columns": ["name", "site", "visits", "days"],
+      "expected": [
+        ["Ada", "north", 2, 3],
+        ["Ben", null, 2, 5],
+        ["Dan", "south", null, null]
+      ]
+    },
+    {
+      "id": "create-overflow",
+      "title": "A query that fails creates no table.",
+      "profile": "native",
+      "sql": "CREATE TABLE failed AS SELECT 2147483647 + id AS big FROM visits",
+      "referenceState": "22003",
+      "expectedError": "TK4003"
+    },
+    {
+      "id": "read-overflow",
+      "title": "The table of the failed statement does not exist.",
+      "profile": "native",
+      "sql": "SELECT big FROM failed",
+      "referenceState": "42P01",
+      "expectedError": "TK2001"
+    },
+    {
+      "id": "create-odd",
+      "title": "The names of the prototype of an object are names of tables and columns.",
+      "profile": "native",
+      "sql": "CREATE TABLE \"__proto__\" AS SELECT \"__proto__\", \"constructor\", \"to string\" AS \"a \"\"quoted\"\" name\" FROM odd",
+      "columns": [],
+      "expected": [],
+      "storedRows": 3
+    },
+    {
+      "id": "read-odd",
+      "title": "The table with such a name gives its rows.",
+      "profile": "native",
+      "sql": "SELECT \"__proto__\" AS p, \"constructor\" AS c, \"a \"\"quoted\"\" name\" AS q FROM \"__proto__\" ORDER BY p",
+      "columns": ["p", "c", "q"],
+      "expected": [
+        [1, "a", 10],
+        [3, null, null],
+        [null, "", 20]
+      ]
+    },
+    {
+      "id": "view-odd",
+      "title": "A view can have such a name.",
+      "profile": "native",
+      "sql": "CREATE VIEW \"constructor\" AS SELECT \"__proto__\" AS \"toString\" FROM \"__proto__\" WHERE \"constructor\" IS NOT NULL",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "read-view-odd",
+      "title": "The view with such a name gives its rows.",
+      "profile": "native",
+      "sql": "SELECT \"toString\" AS t FROM \"constructor\" ORDER BY t",
+      "columns": ["t"],
+      "expected": [
+        [1],
+        [null]
+      ]
+    },
+    {
+      "id": "drop-odd-used",
+      "title": "A table with such a name is protected by the view that reads it.",
+      "profile": "native",
+      "sql": "DROP TABLE \"__proto__\"",
+      "referenceState": "2BP01",
+      "expectedError": "TK6006"
+    },
+    {
+      "id": "drop-view-odd",
+      "title": "The view is dropped.",
+      "profile": "native",
+      "sql": "DROP VIEW \"constructor\"",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "drop-odd",
+      "title": "The table is dropped once no view reads it.",
+      "profile": "native",
+      "sql": "DROP TABLE \"__proto__\"",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "create-view",
+      "title": "A view is defined by a query.",
+      "profile": "native",
+      "sql": "CREATE VIEW early AS SELECT id, person, day, twice FROM scored JOIN (SELECT id AS key, day FROM visits) AS v ON v.key = scored.id WHERE day <= 2",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "read-view",
+      "title": "A view gives the rows of its query.",
+      "profile": "native",
+      "sql": "SELECT * FROM early ORDER BY id",
+      "columns": ["id", "person", "day", "twice"],
+      "expected": [
+        [1, "Ada", 1, 9],
+        [2, "Ada", 2, null],
+        [3, "Ben", 1, 14.5],
+        [5, "Cleo", 2, { "number": "NaN" }]
+      ]
+    },
+    {
+      "id": "view-join",
+      "title": "A view is joined with a table and with itself.",
+      "profile": "native",
+      "sql": "SELECT a.id AS a, b.id AS b, p.site AS site FROM early AS a JOIN early AS b ON a.day = b.day AND a.id < b.id LEFT JOIN people AS p ON p.name = a.person ORDER BY a, b",
+      "columns": ["a", "b", "site"],
+      "expected": [
+        [1, 3, "north"],
+        [2, 5, "north"]
+      ]
+    },
+    {
+      "id": "view-name",
+      "title": "A column of a view is named with the name of the view.",
+      "profile": "native",
+      "sql": "SELECT early.person, COUNT(*) AS n FROM early GROUP BY early.person ORDER BY early.person",
+      "columns": ["person", "n"],
+      "expected": [
+        ["Ada", 2],
+        ["Ben", 1],
+        ["Cleo", 1]
+      ]
+    },
+    {
+      "id": "create-view-of-view",
+      "title": "A view can read another view.",
+      "profile": "native",
+      "sql": "CREATE VIEW days AS SELECT day, COUNT(*) AS n, COUNT(person) AS known FROM early GROUP BY day",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "read-view-of-view",
+      "title": "A view over a view gives rows.",
+      "profile": "native",
+      "sql": "SELECT day, n, known FROM days WHERE n > 1 ORDER BY day",
+      "columns": ["day", "n", "known"],
+      "expected": [
+        [1, 2, 2],
+        [2, 2, 2]
+      ]
+    },
+    {
+      "id": "view-taken",
+      "title": "A view cannot take the name of a table.",
+      "profile": "native",
+      "sql": "CREATE VIEW scored AS SELECT 1 AS one",
+      "referenceState": "42P07",
+      "expectedError": "TK6003"
+    },
+    {
+      "id": "table-taken",
+      "title": "A table cannot take the name of a view.",
+      "profile": "native",
+      "sql": "CREATE TABLE early AS SELECT 1 AS one",
+      "referenceState": "42P07",
+      "expectedError": "TK6003"
+    },
+    {
+      "id": "view-replaces-table",
+      "title": "CREATE OR REPLACE VIEW does not replace a table.",
+      "profile": "native",
+      "sql": "CREATE OR REPLACE VIEW scored AS SELECT 1 AS one",
+      "referenceState": "42809",
+      "expectedError": "TK6004"
+    },
+    {
+      "id": "view-missing-table",
+      "title": "A view over a table that does not exist is refused.",
+      "profile": "native",
+      "sql": "CREATE VIEW broken AS SELECT a FROM missing",
+      "referenceState": "42P01",
+      "expectedError": "TK2001"
+    },
+    {
+      "id": "view-missing-column",
+      "title": "A view over a column that does not exist is refused.",
+      "profile": "native",
+      "sql": "CREATE VIEW broken AS SELECT missing FROM scored",
+      "referenceState": "42703",
+      "expectedError": "TK2002"
+    },
+    {
+      "id": "read-refused-view",
+      "title": "A refused view does not exist.",
+      "profile": "native",
+      "sql": "SELECT 1 AS one FROM broken",
+      "referenceState": "42P01",
+      "expectedError": "TK2001"
+    },
+    {
+      "id": "drop-table-used",
+      "title": "A table that a view reads is not dropped.",
+      "profile": "native",
+      "sql": "DROP TABLE scored",
+      "referenceState": "2BP01",
+      "expectedError": "TK6006"
+    },
+    {
+      "id": "drop-table-used-restrict",
+      "title": "RESTRICT says the same as the default.",
+      "profile": "native",
+      "sql": "DROP TABLE IF EXISTS scored RESTRICT",
+      "referenceState": "2BP01",
+      "expectedError": "TK6006"
+    },
+    {
+      "id": "drop-view-used",
+      "title": "A view that another view reads is not dropped.",
+      "profile": "native",
+      "sql": "DROP VIEW early",
+      "referenceState": "2BP01",
+      "expectedError": "TK6006"
+    },
+    {
+      "id": "drop-kind-table",
+      "title": "DROP TABLE does not drop a view.",
+      "profile": "native",
+      "sql": "DROP TABLE days",
+      "referenceState": "42809",
+      "expectedError": "TK6004"
+    },
+    {
+      "id": "drop-kind-view",
+      "title": "DROP VIEW does not drop a table.",
+      "profile": "native",
+      "sql": "DROP VIEW nobody",
+      "referenceState": "42809",
+      "expectedError": "TK6004"
+    },
+    {
+      "id": "drop-kind-if-exists",
+      "title": "IF EXISTS does not hide an object of another kind.",
+      "profile": "native",
+      "sql": "DROP TABLE IF EXISTS days",
+      "referenceState": "42809",
+      "expectedError": "TK6004"
+    },
+    {
+      "id": "replace-table",
+      "title": "Replacing a table gives its views the new rows. The new rows can come from the table itself.",
+      "profile": "native",
+      "sql": "CREATE OR REPLACE TABLE scored AS SELECT id, person, twice + 1 AS twice FROM scored WHERE id > 1",
+      "referenceSql": "BEGIN; CREATE TEMP TABLE staged AS SELECT id, person, twice + 1 AS twice FROM scored WHERE id > 1; TRUNCATE scored; INSERT INTO scored SELECT * FROM staged; DROP TABLE staged; COMMIT",
+      "columns": [],
+      "expected": [],
+      "storedRows": 4
+    },
+    {
+      "id": "read-replaced",
+      "title": "The table has the new rows.",
+      "profile": "native",
+      "sql": "SELECT * FROM scored ORDER BY id",
+      "columns": ["id", "person", "twice"],
+      "expected": [
+        [2, "Ada", null],
+        [3, "Ben", 15.5],
+        [4, null, 2],
+        [5, "Cleo", { "number": "NaN" }]
+      ]
+    },
+    {
+      "id": "read-view-after-replace",
+      "title": "The view reads the new rows.",
+      "profile": "native",
+      "sql": "SELECT * FROM early ORDER BY id",
+      "columns": ["id", "person", "day", "twice"],
+      "expected": [
+        [2, "Ada", 2, null],
+        [3, "Ben", 1, 15.5],
+        [5, "Cleo", 2, { "number": "NaN" }]
+      ]
+    },
+    {
+      "id": "replace-fails",
+      "title": "A replacement that fails is refused.",
+      "profile": "native",
+      "sql": "CREATE OR REPLACE TABLE scored AS SELECT id, person, 2147483647 + id AS twice FROM scored",
+      "referenceSql": "BEGIN; CREATE TEMP TABLE staged AS SELECT id, person, 2147483647 + id AS twice FROM scored; COMMIT",
+      "referenceState": "22003",
+      "expectedError": "TK4003"
+    },
+    {
+      "id": "read-after-failed-replace",
+      "title": "The table keeps its rows after a replacement that failed.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS n, MIN(id) AS low, MAX(twice) AS top FROM scored",
+      "columns": ["n", "low", "top"],
+      "expected": [
+        [4, 2, { "number": "NaN" }]
+      ]
+    },
+    {
+      "id": "replace-view",
+      "title": "CREATE OR REPLACE VIEW gives a view another query.",
+      "profile": "native",
+      "sql": "CREATE OR REPLACE VIEW early AS SELECT id, person, 0 + id AS day, twice FROM scored WHERE id < 4",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "read-replaced-view",
+      "title": "The view has the rows of the new query.",
+      "profile": "native",
+      "sql": "SELECT * FROM early ORDER BY id",
+      "columns": ["id", "person", "day", "twice"],
+      "expected": [
+        [2, "Ada", 2, null],
+        [3, "Ben", 3, 15.5]
+      ]
+    },
+    {
+      "id": "read-view-over-replaced",
+      "title": "A view over the view reads the new query.",
+      "profile": "native",
+      "sql": "SELECT * FROM days ORDER BY day",
+      "columns": ["day", "n", "known"],
+      "expected": [
+        [2, 1, 1],
+        [3, 1, 1]
+      ]
+    },
+    {
+      "id": "view-with",
+      "title": "A name of WITH inside a view hides a table of the same name.",
+      "profile": "native",
+      "sql": "CREATE VIEW hidden AS WITH people AS (SELECT id AS name FROM visits WHERE id < 3) SELECT name FROM people",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "read-view-with",
+      "title": "The view reads its own query and not the table.",
+      "profile": "native",
+      "sql": "SELECT v.name AS a, p.name AS b FROM hidden AS v CROSS JOIN people AS p WHERE p.site IS NULL ORDER BY a",
+      "columns": ["a", "b"],
+      "expected": [
+        [1, "Ben"],
+        [2, "Ben"]
+      ]
+    },
+    {
+      "id": "outer-with",
+      "title": "A name of WITH outside a view does not reach into the view.",
+      "profile": "native",
+      "sql": "WITH scored AS (SELECT 100 AS id) SELECT e.id AS a, s.id AS b FROM early AS e CROSS JOIN scored AS s ORDER BY a",
+      "columns": ["a", "b"],
+      "expected": [
+        [2, 100],
+        [3, 100]
+      ]
+    },
+    {
+      "id": "outer-with-hides-view",
+      "title": "A name of WITH hides a view of the same name.",
+      "profile": "native",
+      "sql": "WITH early AS (SELECT 100 AS id) SELECT id FROM early",
+      "columns": ["id"],
+      "expected": [
+        [100]
+      ]
+    },
+    {
+      "id": "table-from-view",
+      "title": "A table made from a view keeps the rows of that moment.",
+      "profile": "native",
+      "sql": "CREATE TABLE kept AS SELECT * FROM days",
+      "columns": [],
+      "expected": [],
+      "storedRows": 2
+    },
+    {
+      "id": "drop-days",
+      "title": "The view is dropped although a table was made from it.",
+      "profile": "native",
+      "sql": "DROP VIEW IF EXISTS days",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "read-kept",
+      "title": "The table still has its rows.",
+      "profile": "native",
+      "sql": "SELECT * FROM kept ORDER BY day",
+      "columns": ["day", "n", "known"],
+      "expected": [
+        [2, 1, 1],
+        [3, 1, 1]
+      ]
+    },
+    {
+      "id": "drop-early",
+      "title": "A view that nothing reads any more is dropped.",
+      "profile": "native",
+      "sql": "DROP VIEW early RESTRICT",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "drop-scored",
+      "title": "A table that nothing reads any more is dropped.",
+      "profile": "native",
+      "sql": "DROP TABLE scored",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "read-dropped",
+      "title": "A dropped table is gone.",
+      "profile": "native",
+      "sql": "SELECT id FROM scored",
+      "referenceState": "42P01",
+      "expectedError": "TK2001"
+    },
+    {
+      "id": "drop-missing-table",
+      "title": "A table that does not exist cannot be dropped.",
+      "profile": "native",
+      "sql": "DROP TABLE scored",
+      "referenceState": "42P01",
+      "expectedError": "TK2001"
+    },
+    {
+      "id": "drop-missing-view",
+      "title": "A view that does not exist cannot be dropped.",
+      "profile": "native",
+      "sql": "DROP VIEW early",
+      "referenceState": "42P01",
+      "expectedError": "TK2001"
+    },
+    {
+      "id": "drop-missing-if-exists",
+      "title": "IF EXISTS accepts a table that does not exist.",
+      "profile": "native",
+      "sql": "DROP TABLE IF EXISTS scored",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "drop-missing-view-if-exists",
+      "title": "IF EXISTS accepts a view that does not exist.",
+      "profile": "native",
+      "sql": "DROP VIEW IF EXISTS early",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "create-again",
+      "title": "The name of a dropped table can be used again.",
+      "profile": "native",
+      "sql": "CREATE TABLE scored AS SELECT 1 AS one",
+      "columns": [],
+      "expected": [],
+      "storedRows": 1
+    },
+    {
+      "id": "read-again",
+      "title": "The new table has its own columns.",
+      "profile": "native",
+      "sql": "SELECT * FROM scored",
+      "columns": ["one"],
+      "expected": [
+        [1]
+      ]
+    },
+    {
+      "id": "create-parentheses",
+      "title": "A query in parentheses, combined with another one, gives the rows of a table.",
+      "profile": "native",
+      "sql": "CREATE TABLE names AS (SELECT person AS name FROM visits) UNION SELECT name FROM people",
+      "columns": [],
+      "expected": [],
+      "storedRows": 6
+    },
+    {
+      "id": "read-combined",
+      "title": "The stored table has each name once.",
+      "profile": "native",
+      "sql": "SELECT name FROM names ORDER BY name",
+      "columns": ["name"],
+      "expected": [
+        [""],
+        ["Ada"],
+        ["Ben"],
+        ["Cleo"],
+        ["Dan"],
+        [null]
+      ]
+    },
+    {
+      "id": "create-types",
+      "title": "A table keeps a DECIMAL, an interval, and a column that is NULL in some rows.",
+      "profile": "native",
+      "sql": "CREATE TABLE stays AS SELECT id, CAST(id AS DECIMAL(9, 2)) + 0.25 AS price, CASE WHEN id < 4 THEN INTERVAL '1 month -2 days 3 hours' WHEN id < 6 THEN INTERVAL '90' MINUTE END AS length FROM visits",
+      "columns": [],
+      "expected": [],
+      "storedRows": 7
+    },
+    {
+      "id": "read-types",
+      "title": "The stored values come back as they were.",
+      "profile": "native",
+      "sql": "SELECT id, price, length FROM stays ORDER BY id",
+      "columns": ["id","price","length"],
+      "expected": [
+        [1,"1.25","P1M-2DT3H"],
+        [2,"2.25","P1M-2DT3H"],
+        [3,"3.25","P1M-2DT3H"],
+        [4,"4.25","PT1H30M"],
+        [5,"5.25","PT1H30M"],
+        [6,"6.25",null],
+        [7,"7.25",null]
+      ]
+    },
+    {
+      "id": "compute-types",
+      "title": "The stored values can be compared and computed with.",
+      "profile": "native",
+      "sql": "SELECT id, price - 1.5 AS less FROM stays WHERE length > INTERVAL '2' HOUR ORDER BY id",
+      "columns": ["id","less"],
+      "expected": [
+        [1,"-0.25"],
+        [2,"0.75"],
+        [3,"1.75"]
+      ]
+    },
+    {
+      "id": "view-window",
+      "title": "A view holds a window function and a subquery.",
+      "profile": "native",
+      "sql": "CREATE VIEW places AS SELECT id, person, ROW_NUMBER() OVER (PARTITION BY person ORDER BY id) AS place FROM visits WHERE person IN (SELECT name FROM people WHERE name IS NOT NULL)",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "read-view-window",
+      "title": "The view gives the numbers.",
+      "profile": "native",
+      "sql": "SELECT id, person, place FROM places ORDER BY id",
+      "columns": ["id","person","place"],
+      "expected": [
+        [1,"Ada",1],
+        [2,"Ada",2],
+        [3,"Ben",1],
+        [6,"Ben",2]
+      ]
+    },
+    {
+      "id": "view-in-subquery",
+      "title": "A view is read by a subquery in an expression.",
+      "profile": "native",
+      "sql": "SELECT id, id IN (SELECT id FROM places WHERE place = 1) AS first, (SELECT MAX(place) FROM places) AS most FROM visits ORDER BY id",
+      "columns": ["id","first","most"],
+      "expected": [
+        [1,true,2],
+        [2,false,2],
+        [3,true,2],
+        [4,false,2],
+        [5,false,2],
+        [6,false,2],
+        [7,false,2]
+      ]
+    },
+    {
+      "id": "view-union",
+      "title": "A view combines another view and a table.",
+      "profile": "native",
+      "sql": "CREATE VIEW everyone AS SELECT DISTINCT person FROM places UNION ALL SELECT name FROM names WHERE EXISTS (SELECT 1 FROM stays)",
+      "columns": [],
+      "expected": []
+    },
+    {
+      "id": "read-view-union",
+      "title": "The view keeps the repeated names of UNION ALL.",
+      "profile": "native",
+      "sql": "SELECT person, COUNT(*) AS n FROM everyone GROUP BY person ORDER BY person",
+      "columns": ["person","n"],
+      "expected": [
+        ["",1],
+        ["Ada",2],
+        ["Ben",2],
+        ["Cleo",1],
+        ["Dan",1],
+        [null,1]
+      ]
+    }
+  ]
+}

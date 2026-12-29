@@ -39,6 +39,7 @@ import { childrenOf, mapChildren } from './bound.js';
  * @property {string} name
  * @property {BoundExpression} expression What the name stands for, over the rows of the whole FROM clause.
  * @property {ScopeRelation|null} relation The table or subquery that has the column, or null for a column of USING.
+ * @property {boolean} [gone] True for a column that a view was defined with and that its table no longer has. Using it is an error.
  */
 
 /**
@@ -143,6 +144,20 @@ export function findQualifier(scope, qualifier) {
 }
 
 /**
+ * Refuses a column that is gone. It stays in the scope of a view under its name, so that the name never starts to mean something else.
+ * @param {ScopeColumn|undefined} column
+ * @returns {ScopeColumn|undefined} The same column.
+ * @throws {TallykeetError} With the code UNKNOWN_COLUMN.
+ */
+export function requirePresent(column) {
+    if (column !== undefined && column.gone === true) {
+        throw new TallykeetError(ERROR_CODES.UNKNOWN_COLUMN, `The ${column.relation === null ? 'statement' : column.relation.label} no longer has the column "${column.name}".`,
+            { suggestion: 'Give the table its column back, or define the view again with CREATE OR REPLACE VIEW.' });
+    }
+    return column;
+}
+
+/**
  * Finds a column by its name.
  * @param {Scope} scope
  * @param {Identifier|null} qualifier The name in front of the column, or null.
@@ -153,9 +168,9 @@ export function findQualifier(scope, qualifier) {
 export function findColumn(scope, qualifier, identifier) {
     const key = matchKey(identifier.name);
     if (qualifier === null) {
-        return chooseColumn(scope.byName.get(key) ?? [], identifier);
+        return requirePresent(chooseColumn(scope.byName.get(key) ?? [], identifier));
     }
-    return chooseColumn(findQualifier(scope, qualifier).columns.filter((column) => matchKey(column.name) === key), identifier);
+    return requirePresent(chooseColumn(findQualifier(scope, qualifier).columns.filter((column) => matchKey(column.name) === key), identifier));
 }
 
 /**

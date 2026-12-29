@@ -2,7 +2,7 @@
 // tests/harness/lib/compare-outcomes.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Runs a statement on the engine and on the slow interpreter, and lists every difference between the two outcomes.
 // Notes: See README file for documentation and full license information.
 //
@@ -129,7 +129,8 @@ export async function runOnEngineAsync(database, sql) {
  * @param {Record<string, Array<Record<string, unknown>>>} tables
  * @param {string} sql
  * @param {Array<unknown>} [params] The values of the parameters of the statement.
- * @param {{timeZone?: string, clock?: {now: () => number}}} [options] The options of the Database that ran the statement.
+ * @param {{timeZone?: string, clock?: {now: () => number}, before?: Array<string>}} [options] The options of the Database that ran the statement,
+ *     and the statements that changed its session before.
  * @returns {Outcome}
  */
 export function runOnInterpreter(tables, sql, params, options) {

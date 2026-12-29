@@ -25,6 +25,7 @@ import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { UNIT_FUNCTIONS, unitNamed } from '../core/date-units.js';
 import { SQL_TYPES } from '../core/types.js';
 import { describeToken, tokenize, TOKEN_KINDS } from './lexer.js';
+import { createChangeParser } from './change-statements.js';
 import { parseWindow } from './window-syntax.js';
 
 /** @typedef {import('./lexer.js').Token} Token */
@@ -43,7 +44,7 @@ const RESERVED_WORDS = new Set(['ALL', 'AND', 'AS', 'ASC', 'BETWEEN', 'BY', 'CAS
     'INTO', 'IS', 'JOIN', 'LATERAL', 'LEFT', 'LIKE', 'LIMIT', 'MINUS', 'NATURAL', 'NOT', 'NULL', 'OFFSET', 'ON', 'OR',
     'ORDER', 'OUTER', 'QUALIFY', 'RIGHT', 'SELECT', 'THEN', 'TRUE', 'UNION', 'USING', 'WHEN', 'WHERE', 'WINDOW', 'WITH']);
 
-// First words of statements that are planned and not built. The text completes the
+// First words of statements that are not built. The text completes the
 // sentence "Tallykeet cannot ... yet".
 const UNBUILT_STATEMENTS = new Map([
     ['VALUES', 'run a VALUES statement'],
@@ -52,11 +53,14 @@ const UNBUILT_STATEMENTS = new Map([
     ['UPDATE', 'update rows with SQL'],
     ['DELETE', 'delete rows with SQL'],
     ['TRUNCATE', 'empty a table with SQL'],
-    ['CREATE', 'create tables, views, or functions with SQL'],
-    ['DROP', 'drop tables, views, or functions with SQL'],
     ['ALTER', 'change a table with SQL'],
     ['REFRESH', 'refresh a materialized view'],
     ['COMMENT', 'store a comment with SQL'],
+    ['BEGIN', 'group statements in a transaction'],
+    ['START', 'group statements in a transaction'],
+    ['COMMIT', 'group statements in a transaction'],
+    ['ROLLBACK', 'group statements in a transaction'],
+    ['SAVEPOINT', 'group statements in a transaction'],
     ['CALL', 'call a saved query'],
     ['PROFILE', 'profile a table'],
     ['SUMMARIZE', 'summarize a table'],
@@ -119,7 +123,7 @@ export const MAX_EXPRESSION_DEPTH = 200;
  *
  * The parser accepts a SELECT with WITH, joins and subqueries in FROM, WHERE, GROUP BY, HAVING, ORDER BY,
  * LIMIT, and OFFSET, queries combined with UNION, INTERSECT, and EXCEPT, subqueries in expressions, and the statements SHOW,
- * DESCRIBE, and EXPLAIN. Any other part of SQL ends with an error, and nothing is skipped silently: a planned part that
+ * DESCRIBE, EXPLAIN, CREATE TABLE AS, CREATE VIEW, DROP TABLE, and DROP VIEW. Any other part of SQL ends with an error, and nothing is skipped silently: a planned part that
  * is not built gives the code NOT_IMPLEMENTED, and text that is not SQL gives the code PARSE_ERROR.
  * @param {string} sql One statement. A semicolon at the end is allowed.
  * @returns {import('./syntax.js').ParsedStatement} The syntax tree, with source positions, and the parameters of the statement.
@@ -130,6 +134,7 @@ export function parseStatement(sql) {
     const tokens = tokenize(sql);
     let index = 0;
     let depth = 0;
+    let deepest = 0;
     /** @type {import('./syntax.js').ParameterList} */
     const parameters = { style: 'none', keys: [] };
     /** @type {Set<number|string>} */
@@ -215,6 +220,7 @@ export function parseStatement(sql) {
      */
     const descend = (token) => {
         depth += 1;
+        deepest = Math.max(deepest, depth);
         if (depth > MAX_EXPRESSION_DEPTH) {
             throw new TallykeetError(ERROR_CODES.PARSE_ERROR,
                 `The statement nests or chains more than ${MAX_EXPRESSION_DEPTH} parts at line ${token.line}, column ${token.column}.`,
@@ -1172,6 +1178,23 @@ export function parseStatement(sql) {
 
     /* ### Statement ### */
 
+    /**
+     * Refuses a statement whose first word is planned and not built.
+     * @param {Token} token The first token of the statement.
+     */
+    const refuseUnbuiltStatement = (token) => {
+        const operation = token.kind === TOKEN_KINDS.WORD ? UNBUILT_STATEMENTS.get(token.upper) : undefined;
+        if (operation !== undefined) {
+            throw unbuilt(operation, token);
+        }
+    };
+
+    const changes = createChangeParser({
+        tokens, peek, peekAt, advance, isWord, isOperator, acceptWord, acceptOperator, expectWord, positionOf, unexpected, unbuilt,
+        parseIdentifier, parseQuery, startsQuery: () => startsQuery(index), refuseUnbuiltStatement,
+        textFrom: (start) => sql.slice(start.offset, tokens[index - 1].end)
+    });
+
     const first = peek();
     if (first.kind === TOKEN_KINDS.END) {
         throw new TallykeetError(ERROR_CODES.PARSE_ERROR, 'The statement is empty.', { position: positionOf(first), suggestion: 'Write a statement, such as SELECT 1 AS one.' });
@@ -1186,11 +1209,12 @@ export function parseStatement(sql) {
         statement = parseDescribe();
     } else if (isWord(first, 'EXPLAIN')) {
         statement = parseExplain();
+    } else if (isWord(first, 'CREATE')) {
+        statement = changes.parseCreate();
+    } else if (isWord(first, 'DROP')) {
+        statement = changes.parseDrop();
     } else {
-        const operation = first.kind === TOKEN_KINDS.WORD ? UNBUILT_STATEMENTS.get(first.upper) : undefined;
-        if (operation !== undefined) {
-            throw unbuilt(operation, first);
-        }
+        refuseUnbuiltStatement(first);
         throw unexpected(first, 'the word SELECT at the start of the statement');
     }
     let sawSemicolon = false;
@@ -1206,5 +1230,5 @@ export function parseStatement(sql) {
         }
         throw unexpected(last, 'the end of the statement');
     }
-    return { statement, parameters };
+    return { statement, parameters, nesting: deepest };
 }

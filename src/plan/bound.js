@@ -327,6 +327,7 @@ import { SQL_TYPES } from '../core/types.js';
  * @typedef {object} BoundSubqueryFields
  * @property {'subquery'} kind
  * @property {string} name The name that the statement gives it, or an empty text.
+ * @property {string} [view] The name of the view, when the subquery is the query of a view.
  * @property {BoundQuery} statement
  */
 
@@ -406,9 +407,10 @@ import { SQL_TYPES } from '../core/types.js';
 /**
  * Lists the tables whose rows a statement reads.
  * @param {BoundQuery} statement
- * @returns {Set<string>} The names, also of the tables that only a subquery reads.
+ * @param {Set<string>} [views] Receives the names of the views that the statement reads, at every level.
+ * @returns {Set<string>} The names, also of the tables that only a subquery or a view reads.
  */
-export function tablesRead(statement) {
+export function tablesRead(statement, views) {
     /** @type {Set<string>} */
     const names = new Set();
     /** @param {BoundRelation} relation */
@@ -419,6 +421,9 @@ export function tablesRead(statement) {
             visit(relation.left);
             visit(relation.right);
         } else {
+            if (relation.view !== undefined && views !== undefined) {
+                views.add(relation.view);
+            }
             visitQuery(relation.statement);
         }
     };

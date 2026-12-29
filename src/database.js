@@ -2,7 +2,7 @@
 // src/database.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Defines the Database class, which is the interface an application uses to register data and run SQL.
 // Notes: See README file for documentation and full license information.
 //
@@ -31,6 +31,7 @@ import { matchKey } from './core/names.js';
 import { createTimeZone } from './core/time-zones.js';
 import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from './exec/driver.js';
 import { createResultCollector } from './exec/result.js';
+import { createChangeCollector } from './exec/stored-rows.js';
 import { BUILT_IN_FUNCTIONS } from './functions/builtins.js';
 import { createFunctionRegistry } from './functions/registry.js';
 import { createColumnBatchSource } from './sources/column-batches.js';
@@ -116,11 +117,13 @@ const DAYS_IN_MONTH = Object.freeze([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
  */
 
 /**
- * The result of one statement. The schema is present even when there are no rows.
+ * The result of one statement. The schema is present even when there are no rows. A statement that changes the session, such as
+ * CREATE TABLE, gives a result without columns and rows, and its property change says what it did.
  * @typedef {object} QueryResult
  * @property {Array<ResultColumn>} columns The columns in order.
  * @property {number} rowCount Number of rows.
  * @property {Array<import('./core/diagnostics.js').Diagnostic>} diagnostics Notes about the result.
+ * @property {import('./catalog/changes.js').StatementChange|null} change What the statement changed in the session, or null for a statement that returns rows.
  * @property {() => Array<Record<string, unknown>>} toRows Returns the rows as objects keyed by column label. NULL is always null.
  *     A TIMESTAMP WITH TIME ZONE is a JavaScript Date, and a DATE, a TIME, or a TIMESTAMP is text such as "2026-12-31 14:30:00".
  * @property {() => Record<string, unknown>} toColumns Returns the columns as arrays keyed by column label. A column of numbers
@@ -279,10 +282,11 @@ function withProfile(error, profile) {
  * reads only the data that the host registers. Every method that takes SQL text binds
  * values as parameters and never joins them into the text.
  *
- * A Database registers arrays of plain objects as tables, imports text or bytes through
- * an importer, and runs a SELECT over one table, SHOW, DESCRIBE, and EXPLAIN. The methods
- * lineage, registerFunction, registerAggregate, and registerTableFunction have no behavior
- * yet, and each throws a TallykeetError with the code NOT_IMPLEMENTED.
+ * A Database registers arrays of plain objects as tables, and it imports text or bytes through
+ * an importer. It runs a SELECT over tables and views, SHOW, DESCRIBE, and EXPLAIN, and the
+ * statements that create and drop tables and views. The methods lineage, registerFunction,
+ * registerAggregate, and registerTableFunction have no behavior yet, and each throws a
+ * TallykeetError with the code NOT_IMPLEMENTED.
  */
 export class Database {
     /** @type {Readonly<ResolvedOptions>} */
@@ -366,10 +370,7 @@ export class Database {
         if (options !== undefined && options !== null && (options.schema !== undefined || options.copy !== undefined)) {
             throw notImplemented('apply a declared schema or copy registered data');
         }
-        if (this.#catalog.get(name) !== undefined) {
-            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `A table named "${name}" already exists.`,
-                { suggestion: 'Call replace to give the table new data, or call unregister first.' });
-        }
+        this.#checkNameIsFree(name, 'Call replace to give the table new data, or call unregister first.');
         return this.#store(name, data, 1);
     }
 
@@ -388,14 +389,15 @@ export class Database {
     }
 
     /**
-     * Removes a registered table.
+     * Removes a table, also one that a view reads. The view then cannot be read until a table with the name exists again.
      * @param {string} name The table name.
      * @returns {boolean} False when there was no such table.
-     * @throws {TallykeetError} With the code INVALID_ARGUMENT when the Database is closed.
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT when the Database is closed or the name belongs to a view.
      */
     unregister(name) {
         this.#checkOpen();
         this.#checkTableName(name);
+        this.#checkIsNoView(this.#catalog.get(name));
         this.#registeredData.delete(matchKey(name));
         return this.#catalog.remove(name);
     }
@@ -467,12 +469,12 @@ export class Database {
      * @param {{profile?: string, params?: Array<unknown>|Record<string, unknown>}} [options] The profile to read the statement
      *     under, and the values of its parameters. The type of a value decides the types of the columns that use it.
      * @returns {{columns: Array<ResultColumn>, relations: Array<string>, baseSources: Array<string>}} The description. The base
-     *     sources are the relations that hold the rows. They equal the relations until the engine has views.
+     *     sources are the tables among the relations, also those that only a view reads. A statement that changes the session has no columns.
      * @throws {TallykeetError} For everything that would also stop the statement before it reads data.
      */
     describe(sql, options) {
-        const { columns, relations } = this.#inspect(sql, options);
-        return { columns, relations, baseSources: [...relations] };
+        const { columns, relations, baseSources } = this.#inspect(sql, options);
+        return { columns, relations, baseSources };
     }
 
     /**
@@ -580,19 +582,14 @@ export class Database {
         if (importerOptions === null || typeof importerOptions !== 'object' || Array.isArray(importerOptions)) {
             throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The option options of an import must be an object with the options of the importer.');
         }
-        const taken = () => {
-            if (this.#catalog.get(name) !== undefined) {
-                throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `A table named "${name}" already exists.`,
-                    { suggestion: 'Call unregister first, or import under another name.' });
-            }
-        };
-        taken();
+        const checkName = () => this.#checkNameIsFree(name, 'Call unregister first, or import under another name.');
+        checkName();
         const { context } = createExecutionContext({ signal: settings.signal, clock: this.#clock, limits: this.#options.limits });
         // An importer gets its own copy of the options, so that it cannot change the object of the host.
         const table = await runImporter(installed, input, { ...importerOptions }, context);
         // The import paused, so the name is checked again before the table is added.
         this.#checkOpen();
-        taken();
+        checkName();
         this.#catalog.put({
             schema: DEFAULT_SCHEMA,
             name,
@@ -637,7 +634,32 @@ export class Database {
             throw new TallykeetError(ERROR_CODES.UNKNOWN_RELATION, `There is no table named "${name}".`,
                 { suggestion: 'Call register to add the table first.' });
         }
+        this.#checkIsNoView(existing);
         return existing;
+    }
+
+    /**
+     * @param {string} name The name of a new table.
+     * @param {string} suggestion What the caller can do when a table has the name.
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT when the name is taken.
+     */
+    #checkNameIsFree(name, suggestion) {
+        const existing = this.#catalog.get(name);
+        this.#checkIsNoView(existing);
+        if (existing !== undefined) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `A table named "${name}" already exists.`, { suggestion });
+        }
+    }
+
+    /**
+     * @param {import('./core/catalog.js').RelationEntry|undefined} entry What the catalog holds under the name that the caller gave.
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT for a view, because a method that takes the name of a table never changes one.
+     */
+    #checkIsNoView(entry) {
+        if (entry !== undefined && entry.kind === RELATION_KINDS.VIEW) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `The name "${entry.name}" belongs to a view.`,
+                { suggestion: 'Use another name, or remove the view with the statement DROP VIEW.' });
+        }
     }
 
     /**
@@ -697,8 +719,11 @@ export class Database {
             clock: this.#clock,
             limits: this.#options.limits
         });
-        const prepared = prepareStatement(sql, params, this.#environment());
-        return { prepared, run, collector: createResultCollector(prepared.columns, run.context, maxRows) };
+        const prepared = prepareStatement(sql, params, this.#environment(profile));
+        const collector = prepared.change === null
+            ? createResultCollector(prepared.columns, run.context, maxRows)
+            : createChangeCollector(prepared.change, run.context, () => this.#checkOpen());
+        return { prepared, run, collector };
     }
 
     /**
@@ -713,17 +738,19 @@ export class Database {
         try {
             this.#checkOpen();
             this.#checkProfile(profile);
-            return prepareStatement(sql, options !== undefined && options !== null ? options.params : undefined, this.#environment());
+            return prepareStatement(sql, options !== undefined && options !== null ? options.params : undefined, this.#environment(profile));
         } catch (error) {
             throw withProfile(error, profile);
         }
     }
 
     /**
+     * @param {string} profile The profile that the statement runs under.
      * @returns {import('./plan/binder.js').BindEnvironment} What the binder reads besides the statement.
      */
-    #environment() {
+    #environment(profile) {
         return {
+            profile,
             catalog: this.#catalog,
             functions: this.#functions,
             timeZone: this.#timeZone,

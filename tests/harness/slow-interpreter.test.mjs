@@ -222,6 +222,50 @@ test('the engine and the slow interpreter agree on windows over several batches 
     assert.equal(comparison.results, 4);
 });
 
+test('a view and a stored table give the rows of their query, for 600 generated queries', async () => {
+    let results = 0;
+    for (const seed of [61, 62, 63]) {
+        const tables = { m: createEdgeRows(seed, 40), s: createSideRows(seed, 14) };
+        const database = databaseOf(tables, { timeZone: 'America/Detroit' });
+        const settings = { timeZone: 'America/Detroit' };
+        for (const [index, query] of take(200, createStatementGenerator(seed, { joins: seed === 62, queries: seed === 63, windows: seed === 63 })).entries()) {
+            const run = (/** @type {string} */ sql) => (index % 5 === 0 ? runOnEngineAsync(database, sql) : Promise.resolve(runOnEngine(database, sql)));
+            // By its definition, a view stands for its query in parentheses.
+            const expectedView = runOnInterpreter(tables, `SELECT * FROM (${query}) AS o`, undefined, settings);
+            const created = await run(`CREATE OR REPLACE VIEW v AS ${query}`);
+            const read = created.error === null ? await run('SELECT * FROM v') : created;
+            assert.deepEqual(differencesBetween(read, expectedView), [], `CREATE VIEW v AS ${query}`);
+            // The statement that stores the rows reports what the query reports, and a later statement reads the rows as they are.
+            const expected = runOnInterpreter(tables, query, undefined, settings);
+            const stored = await run(`CREATE OR REPLACE TABLE o AS ${query}`);
+            assert.deepEqual([stored.error, stored.diagnostics], [expected.error, expected.diagnostics], `CREATE TABLE o AS ${query}`);
+            if (expected.error === null) {
+                results += 1;
+                assert.deepEqual(differencesBetween(await run('SELECT * FROM o'), { ...expected, diagnostics: {} }), [], `CREATE TABLE o AS ${query}`);
+            }
+        }
+    }
+    assert.ok(results >= 400, `Only ${results} of the 600 queries gave a result.`);
+});
+
+test('the engine and the slow interpreter agree on 600 generated statements over a view and over a stored table', async () => {
+    const tables = { m: createEdgeRows(63, 40) };
+    const before = ['CREATE VIEW some AS SELECT * FROM m WHERE id > 3', 'CREATE TABLE stored AS SELECT * FROM some WHERE n IS NOT NULL', 'CREATE VIEW both AS SELECT * FROM some WHERE id < 30'];
+    const database = databaseOf(tables);
+    before.forEach((sql) => database.querySync(sql));
+    for (const [source, query] of [['both AS m', '(SELECT * FROM m WHERE id > 3 AND id < 30) AS m'], ['stored AS m', '(SELECT * FROM m WHERE id > 3 AND n IS NOT NULL) AS m']]) {
+        const differing = [];
+        for (const sql of take(300, createStatementGenerator(64, { source }))) {
+            const actual = runOnEngine(database, sql);
+            differing.push(...[
+                ...differencesBetween(actual, runOnInterpreter(tables, sql, undefined, { before })),
+                ...differencesBetween(actual, runOnInterpreter(tables, sql.replace(source, query)))
+            ].map((difference) => `${sql}\n    ${difference}`));
+        }
+        assertNoDifference(differing, `over ${source}`);
+    }
+});
+
 test('the engine and the slow interpreter agree in a time zone whose clocks change', async () => {
     for (const [seed, timeZone] of /** @type {Array<[number, string]>} */ ([[31, 'America/Detroit'], [32, 'Australia/Lord_Howe'], [33, 'Asia/Kolkata']])) {
         const comparison = await compareAll({ m: createEdgeRows(seed, 40) }, take(200, createStatementGenerator(seed)), { timeZone });

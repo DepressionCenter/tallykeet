@@ -29,7 +29,7 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | `src/exec/operators` | One file for each plan operator |
 | `src/functions` | The function registry and the built-in functions, one family for each file |
 | `src/addins` | The store of installed add-ins, the checked import, and the importers that ship with the engine |
-| `src/catalog` | The catalog of one session, which lives in memory |
+| `src/catalog` | The catalog of one session, which lives in memory, and the changes that a statement makes to it |
 | `src/sources` | The source that reads an array of objects as a table, and the source for a table that the engine holds as batches of columns |
 | `tests/engine` | Tests of the files under `src`. |
 | `tests/fixtures` | Fixture files, each with inputs and the results that a reference gave. A test runs every file. |
@@ -97,6 +97,19 @@ A subquery in an expression is a bound query in the list `subqueries` of the `SE
 
 The operator in `src/exec/operators/window.js` keeps its input and moves only row numbers, so the rows leave in the order in which they came. It knows no function by name. The registry says how each one computes its result, and `src/exec/window-functions.js` runs that definition. `ROW_NUMBER`, `LAG`, and `SUM` exist, with the frame that a window has by default. [Decision 0020](decisions/0020-window-functions.md) has the rules, and the [design note on frames](design/window-frames.md) describes the planned frames.
 
+### Statements that change the session
+
+`CREATE TABLE AS`, `CREATE VIEW`, `DROP TABLE`, and `DROP VIEW` return no rows. They pass through the same stages and the same drivers as a query, and these files do the rest of the work.
+
+| File | Work |
+|---|---|
+| `src/sql/change-statements.js` | Reads the statements, with the functions of the parser |
+| `src/catalog/changes.js` | Checks a statement against the catalog and plans the change. The function `apply` checks once more and then changes the catalog with one call. |
+| `src/exec/stored-rows.js` | Takes the place of the result. It copies the rows of the query into batches of the engine's own, and it applies the change after the last row. |
+| `src/plan/views.js` | Binds the text of a view when a statement reads the view |
+
+A bound view is a subquery that also has the name of the view, so the planner and the executor need no code for views apart from the name in a plan. The catalog entry of a view holds its text and the columns that each relation in it had when the view was created. `noteRead` gives the text these columns. A column that is gone stays in the scope with a mark, and using it is an error. [Decision 0021](decisions/0021-tables-and-views-of-the-session.md) has the rules.
+
 ### Data in the executor
 
 - A column vector holds the values of one column for a run of rows, in a typed array or an array of text. A validity bitmap marks each NULL. Decision 0001 fixes the storage of each type.
@@ -162,6 +175,7 @@ Each of these files is written as the example for more of its kind.
 | A diagnostic that counts rows | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |
 | A diagnostic that needs no data | The note about an experimental function at the end of `bindSelect` in `src/plan/binder.js` | A code in `src/core/diagnostics.js` |
 | A statement that lists something | `listTables` in `src/statement.js` | The parser, and `bindStatement` in the same file |
+| A statement that changes the session | `planDrop` in `src/catalog/changes.js`, and `parseDrop` in `src/sql/change-statements.js` | The syntax tree in `src/sql/syntax.js`, and `applyChange` in the slow interpreter |
 | A lineage record | The function `lineageOf` in `src/plan/binder.js` | None |
 | A rule of the optimizer | `keysFromWhere` in `src/plan/optimizer.js`, with its guard | The list `REWRITE_RULES` in the same file, and statements that the rule changes and leaves alone in `tests/engine/optimizer.test.mjs` |
 | A set operation | `UNION` in `src/plan/set-operations.js` | `planSetOperation` in the planner, `checkSetOperator`, the slow interpreter, and the statement generator |
@@ -211,6 +225,7 @@ You now know where each kind of file belongs, which stages a statement passes th
 - [Usage](usage.md)
 - [Project preferences](../skills/project-preferences/SKILL.md)
 - [Decision records](decisions/README.md)
+- [Decision 0021: Tables and views that SQL creates](decisions/0021-tables-and-views-of-the-session.md)
 - [Decision 0010: Versions, built files, and releases](decisions/0010-versions-and-built-files.md)
 - [Decision 0019: Set operations, DISTINCT, and subqueries in expressions](decisions/0019-set-operations-and-subqueries.md)
 - [Design note: Correlated subqueries](design/correlated-subqueries.md)

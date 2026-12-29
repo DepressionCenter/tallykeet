@@ -38,9 +38,10 @@ import { addFunction, boundaryFunction, checkDays, dayFunction, daysBetween, ela
 import { adviceForText, checkRelationCount, convertTo as convertExpression, outputFinder, parameterValue, readTexts as readTextExpressions, refuseBareParameter, requireAggregateTypes, rowCountOf } from './binding-rules.js';
 import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
 import { edgesTo, throughSubquery, usedAs } from './lineage-sources.js';
-import { createScope, findColumn, findQualifier, joinScopes, relationScope, scopeOfName, splitCondition, withNullableColumns } from './scopes.js';
+import { createScope, findColumn, findQualifier, joinScopes, relationScope, requirePresent, scopeOfName, splitCondition, withNullableColumns } from './scopes.js';
 import { checkSetOperator, combineQueries } from './set-operations.js';
 import { createSubqueryList, sourcesOfSubquery } from './subquery-expressions.js';
+import { bindView, noteRead } from './views.js';
 import { createWindowBinder } from './windows.js';
 
 /** @typedef {import('../core/types.js').SqlType} SqlType */
@@ -59,6 +60,7 @@ import { createWindowBinder } from './windows.js';
  * @property {import('../core/time-zones.js').TimeZone} timeZone The time zone of the session.
  * @property {number} weekStart The first day of a week, from 0 for Sunday to 6 for Saturday.
  * @property {() => number} now Returns the instant at which the statement started, in microseconds. Every call returns the same instant.
+ * @property {string} [profile] The dialect profile of the statement. A view records it.
  * @property {boolean} [allowExperimental] False when the host refuses functions whose method no statistician has reviewed. Defaults to true.
  */
 
@@ -77,6 +79,9 @@ import { createWindowBinder } from './windows.js';
  * @typedef {object} StatementNotes
  * @property {number} aliasUses How often a SELECT alias is used in a place that other databases refuse.
  * @property {Set<string>} experimentalFunctions The names of the experimental functions, each listed once, however often the function is called.
+ * @property {Map<string, import('../core/catalog.js').RelationRead>} reads The relations that the text names, by their keys. What a view reads is not here.
+ * @property {ReadonlyMap<string, import('../core/catalog.js').RelationRead>|null} recorded For the query of a view: the relations it named when it was created.
+ * @property {import('./views.js').ViewsOfStatement} views The views that the statement reads.
  */
 
 /**
@@ -102,6 +107,12 @@ import { createWindowBinder } from './windows.js';
  * @property {import('./scopes.js').OuterNames|null} outer The names of the queries around a subquery in an expression, or null.
  * @property {number} nesting How many expressions enclose the query. They count toward MAX_BOUND_DEPTH together with those inside it.
  */
+
+/**
+ * The place of a query that stands in no other one.
+ * @type {QueryPlace}
+ */
+const OUTERMOST = { repeatedLabels: false, outer: null, nesting: 0 };
 
 export { MAX_RELATIONS } from './binding-rules.js';
 
@@ -206,7 +217,7 @@ export function findRelation(reference, catalog) {
                 'Register the table with the register method before you query it.'
         });
     }
-    if (found.kind !== RELATION_KINDS.TABLE) {
+    if (found.kind !== RELATION_KINDS.TABLE && found.kind !== RELATION_KINDS.VIEW) {
         throw notImplemented(`read a ${found.kind}`, { position });
     }
     return found;
@@ -220,7 +231,8 @@ export function findRelation(reference, catalog) {
  * meaning of a statement that is valid without it. See section 9.4 of the specification.
  * @param {import('../sql/syntax.js').QueryExpression} statement The syntax tree.
  * @param {BindEnvironment} environment The catalog and the functions.
- * @returns {import('./bound.js').BoundQuery} The bound statement. Binding reads no data.
+ * @returns {import('./bound.js').BoundQuery & {reads: Array<import('../core/catalog.js').RelationRead>}} The bound statement, and the
+ *     relations that its text names. Binding reads no data.
  * @throws {TallykeetError} With a code for an unknown or ambiguous name, a type mismatch, a
  *     grouping error, a part of SQL that is not built, expressions that grow past
  *     MAX_ALIAS_EXPANSION or nest deeper than MAX_BOUND_DEPTH through reused aliases, or a
@@ -228,9 +240,8 @@ export function findRelation(reference, catalog) {
  *     No message holds a data value.
  */
 export function bindSelect(statement, environment) {
-    /** @type {StatementNotes} */
-    const notes = { aliasUses: 0, experimentalFunctions: new Set() };
-    const bound = bindQuery(statement, environment, new Map(), notes, { repeatedLabels: false, outer: null, nesting: 0 });
+    const notes = createNotes();
+    const bound = bindQuery(statement, environment, new Map(), notes, OUTERMOST);
     /** @type {Array<import('../core/diagnostics.js').Diagnostic>} */
     const diagnostics = [];
     if (notes.aliasUses > 0) {
@@ -250,7 +261,35 @@ export function bindSelect(statement, environment) {
             message: `The statement uses the function ${name}, which is experimental. No statistician has reviewed its method, and it has not been validated for research conclusions or clinical decisions. Read its method sheet before you rely on the result.`
         });
     }
-    return { ...bound, diagnostics };
+    return { ...bound, diagnostics, reads: [...notes.reads.values()] };
+}
+
+/**
+ * @returns {StatementNotes} The notes of a statement that nothing was read of yet.
+ */
+function createNotes() {
+    return { aliasUses: 0, experimentalFunctions: new Set(), reads: new Map(), recorded: null, views: { open: new Set(), nesting: 0, bound: new Map() } };
+}
+
+/**
+ * Creates the function that binds the query of a view. Such a query sees no name of the statement around the view.
+ * @param {number} nesting How deep the expressions around the view nest.
+ * @returns {import('./views.js').ViewQueryBinder}
+ */
+function viewBinder(nesting) {
+    return (statement, environment, notes) => bindQuery(statement, environment, new Map(), notes, { ...OUTERMOST, nesting });
+}
+
+/**
+ * Finds the columns that a relation has now. The query of a view is bound again for that.
+ * @param {import('../core/catalog.js').RelationEntry} entry A table or a view.
+ * @param {BindEnvironment} environment
+ * @param {SourcePosition} [position] Where the statement names the relation.
+ * @returns {Array<{name: string, type: SqlType, nullable: boolean}>}
+ * @throws {TallykeetError} When the entry is a view that cannot be read.
+ */
+export function columnsNow(entry, environment, position) {
+    return entry.kind === RELATION_KINDS.VIEW ? bindView(entry, environment, createNotes(), position, viewBinder(0)).outputs : entry.columns;
 }
 
 /**
@@ -1006,7 +1045,7 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         nesting += 1;
         if (nesting > MAX_BOUND_DEPTH) {
             throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT,
-                `An expression nests more than ${MAX_BOUND_DEPTH} parts once its SELECT aliases are replaced by the expressions they name.`,
+                `An expression nests more than ${MAX_BOUND_DEPTH} parts once each SELECT alias is replaced by the expression that it names, and each view by its query.`,
                 { position: node.position, suggestion: 'Use a shorter chain of aliases. An alias that names another alias is as deep as both of their expressions together.' });
         }
         const bound = bindPart(node, context);
@@ -1133,21 +1172,24 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
      * @param {import('./bound.js').BoundQuery} inner
      * @param {Identifier|null} alias
      * @param {SourcePosition} position
+     * @param {boolean} [isView] True when the subquery is the query of the view with this name.
      * @returns {{relation: import('./bound.js').BoundRelation, scope: import('./scopes.js').Scope}}
      */
-    const bindSubquery = (name, inner, alias, position) => {
+    const bindSubquery = (name, inner, alias, position, isView = false) => {
         const offset = fromColumns.length;
         const shown = alias === null ? name : alias.name;
+        // Lineage names a view by its name in the catalog, because its alias means nothing outside the statement.
+        const passed = isView ? name : shown;
         countRelations(1 + inner.relationCount, position);
         inner.outputs.forEach((output) => {
-            fromColumns.push({ name: output.name, sources: output.lineage.map((edge) => throughSubquery(edge, shown)) });
+            fromColumns.push({ name: output.name, sources: output.lineage.map((edge) => throughSubquery(edge, passed)) });
         });
         inner.rowLineage.forEach((edge) => {
-            innerRowSources.push(throughSubquery(edge, shown));
+            innerRowSources.push(throughSubquery(edge, passed));
         });
         return {
-            relation: { kind: 'subquery', name: shown, statement: inner, offset, width: inner.outputs.length },
-            scope: relationScope({ key: matchKey(shown), label: name === '' ? 'subquery' : `query "${name}"`, alias: alias === null ? null : alias.name }, inner.outputs, offset)
+            relation: { kind: 'subquery', name: shown, ...(isView ? { view: name } : {}), statement: inner, offset, width: inner.outputs.length },
+            scope: relationScope({ key: matchKey(shown), label: name === '' ? 'subquery' : `${isView ? 'view' : 'query'} "${name}"`, alias: alias === null ? null : alias.name }, inner.outputs, offset)
         };
     };
 
@@ -1221,6 +1263,10 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
                 return bindSubquery(common.name, common.statement, node.alias, node.position);
             }
             const entry = findRelation(node, environment.catalog);
+            if (entry.kind === RELATION_KINDS.VIEW) {
+                const view = bindSubquery(entry.name, bindView(entry, environment, notes, node.position, viewBinder(place.nesting)), node.alias, node.position, true);
+                return { ...view, scope: noteRead(view.scope, entry, notes) };
+            }
             countRelations(1, node.position);
             entry.columns.forEach((column) => {
                 fromColumns.push({ name: column.name, sources: [{ relation: entry.name, column: column.name, role: LINEAGE_ROLES.VALUE, kind: LINEAGE_KINDS.COPY, hop: 1, via: [] }] });
@@ -1228,7 +1274,7 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
             const alias = node.alias === null ? null : node.alias.name;
             return {
                 relation: { kind: 'table', entry, offset, width: entry.columns.length },
-                scope: relationScope({ key: matchKey(alias ?? entry.name), label: `table "${entry.name}"`, alias }, entry.columns, offset)
+                scope: noteRead(relationScope({ key: matchKey(alias ?? entry.name), label: `table "${entry.name}"`, alias }, entry.columns, offset), entry, notes)
             };
         }
         if (node.kind === 'subquery') {
@@ -1308,6 +1354,7 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
             }
             const named = node.qualifier.length === 1 ? findQualifier(scopeOfName(scope, place.outer, node.qualifier[0], null), node.qualifier[0]).columns : scope.columns;
             named.forEach((column) => {
+                requirePresent(column);
                 items.push({ name: column.name, labelIsName: true, fromStar: true, expression: column.expression, position: node.position });
             });
             return;

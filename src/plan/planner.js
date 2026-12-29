@@ -48,7 +48,7 @@ import { planWindows } from './window-planner.js';
  * One step of a plan, for a person or a program that wants to see how a statement runs. It
  * holds names and counts. It never holds a value of the statement or of its parameters.
  * @typedef {object} PlanNode
- * @property {'Scan'|'One row'|'Subquery'|'Run once'|'Join'|'Filter'|'Aggregate'|'Window'|'Project'|'Union all'|'Distinct'|'Sort'|'Limit'} step The kind of step. These names stay the same.
+ * @property {'Scan'|'One row'|'Subquery'|'Run once'|'Join'|'Filter'|'Aggregate'|'Window'|'Project'|'Union all'|'Distinct'|'Sort'|'Limit'|'Create table'|'Create view'|'Drop table'|'Drop view'} step The kind of step. These names stay the same.
  * @property {string} detail What the step works on, as text for a person. It can change between versions.
  * @property {Array<PlanNode>} inputs The steps whose rows this step reads.
  */
@@ -121,7 +121,7 @@ function planRelation(relation, used, plans) {
         const inner = planQuery(relation.statement, plans);
         return {
             root: inner.root,
-            tree: { step: 'Subquery', detail: relation.name === '' ? 'without a name' : `"${relation.name}"`, inputs: [inner.tree] },
+            tree: { step: 'Subquery', detail: relation.view !== undefined ? `view "${relation.view}"` : relation.name === '' ? 'without a name' : `"${relation.name}"`, inputs: [inner.tree] },
             positions: new Map(inner.schema.map((_, position) => [offset + position, position]))
         };
     }
