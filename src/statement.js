@@ -2,8 +2,8 @@
 // src/statement.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
-// Summary: Takes one SQL statement through the parser, the binder, and the planner.
+// Last Modified: 2026-12-28
+// Summary: Turns the text of one statement into a plan that is ready to run.
 // Notes: See README file for documentation and full license information.
 //
 // Copyright © 2026-2027 The Regents of the University of Michigan
@@ -20,11 +20,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
 import { ERROR_CODES, TallykeetError } from './core/errors.js';
-import { bindSelect } from './plan/binder.js';
+import { matchKey } from './core/names.js';
+import { BIGINT, BOOLEAN, INTEGER, TEXT } from './core/type-rules.js';
+import { FUNCTION_KINDS } from './core/functions.js';
+import { BINDER_FUNCTIONS, bindSelect, findRelation } from './plan/binder.js';
+import { bindParameters } from './plan/parameters.js';
 import { planSelect } from './plan/planner.js';
+import { createListing } from './sources/listing.js';
 import { parseStatement } from './sql/parser.js';
+
+/** @typedef {import('./plan/bound.js').BoundSelect} BoundSelect */
+/** @typedef {import('./plan/binder.js').BindEnvironment} BindEnvironment */
 
 /**
  * A statement that is ready to run.
@@ -32,22 +39,155 @@ import { parseStatement } from './sql/parser.js';
  * @property {import('./core/operators.js').Operator} root The top operator of the plan.
  * @property {Array<import('./database.js').ResultColumn>} columns The columns of the result, with their lineage.
  * @property {Array<import('./core/diagnostics.js').Diagnostic>} diagnostics Notes that were found without reading data.
+ * @property {import('./plan/planner.js').PlanNode} tree A description of the plan.
+ * @property {Array<string>} relations The names of the relations whose rows the statement reads, sorted.
  */
 
 /**
- * Parses, binds, and plans one statement. It reads no data.
- * @param {unknown} sql One SQL statement.
- * @param {import('./plan/binder.js').BindEnvironment} environment The catalog and the functions of the session.
- * @returns {PreparedStatement}
- * @throws {TallykeetError} For text that is not a statement, for an unknown name, for a type
- *     mismatch, and for a part of SQL that the engine cannot run yet.
+ * Writes a plan as text, one line for each step. A step stands above the step whose rows it reads.
+ * @param {import('./plan/planner.js').PlanNode} tree
+ * @returns {Array<string>} The lines, each indented by two spaces for each step above it.
  */
-export function prepareStatement(sql, environment) {
+export function planLines(tree) {
+    /** @type {Array<string>} */
+    const lines = [];
+    const visit = (/** @type {import('./plan/planner.js').PlanNode} */ node, /** @type {number} */ depth) => {
+        lines.push(`${'  '.repeat(depth)}${node.step}: ${node.detail}`);
+        node.inputs.forEach((input) => visit(input, depth + 1));
+    };
+    visit(tree, 0);
+    return lines;
+}
+
+/**
+ * @param {string} left
+ * @param {string} right
+ * @returns {number} Negative when the left name comes first. Letter case decides only between names that differ in nothing else.
+ */
+function byName(left, right) {
+    const a = `${matchKey(left)}\u0000${left}`;
+    const b = `${matchKey(right)}\u0000${right}`;
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Lists the tables of the session. Grain: one row for each table that is not hidden, in the order of the names.
+ * @param {BindEnvironment} environment
+ * @returns {import('./core/catalog.js').RelationEntry}
+ */
+function listTables(environment) {
+    const rows = environment.catalog.list().sort((left, right) => byName(left.name, right.name)).map((entry) => {
+        // A source that answers later cannot say here how many rows it has.
+        const description = entry.source === undefined ? undefined : entry.source.describe();
+        const estimate = description !== undefined && 'schema' in description ? description.estimatedRows : undefined;
+        return [entry.name, entry.kind, entry.columns.length, estimate ?? null, entry.revision];
+    });
+    return createListing('SHOW TABLES', [
+        { name: 'name', type: TEXT, nullable: false },
+        { name: 'kind', type: TEXT, nullable: false },
+        { name: 'column_count', type: INTEGER, nullable: false },
+        { name: 'estimated_rows', type: BIGINT, nullable: true },
+        { name: 'revision', type: INTEGER, nullable: false }
+    ], rows);
+}
+
+/**
+ * Lists the functions of the session. Grain: one row for each form of a function, in the order of the names.
+ * @param {BindEnvironment} environment
+ * @returns {import('./core/catalog.js').RelationEntry}
+ */
+function listFunctions(environment) {
+    const rows = [
+        ...environment.functions.entries().map((entry) =>
+            [entry.name, entry.kind, entry.signature.args.join(', '), entry.signature.returns ?? null, entry.aliases.length === 0 ? null : entry.aliases.join(', '), entry.status ?? null]),
+        ...BINDER_FUNCTIONS.map((entry) => [entry.name, FUNCTION_KINDS.SCALAR, entry.args, entry.returns, null, null])
+    ].sort((left, right) => byName(String(left[0]), String(right[0])));
+    return createListing('SHOW FUNCTIONS', [
+        { name: 'name', type: TEXT, nullable: false },
+        { name: 'kind', type: TEXT, nullable: false },
+        { name: 'arguments', type: TEXT, nullable: false },
+        { name: 'returns', type: TEXT, nullable: true },
+        { name: 'aliases', type: TEXT, nullable: true },
+        { name: 'review_status', type: TEXT, nullable: true }
+    ], rows);
+}
+
+/**
+ * Lists columns. Grain: one row for each column, in the order of the table or the result.
+ * @param {ReadonlyArray<{name: string, type: import('./core/types.js').SqlType, nullable: boolean}>} columns
+ * @returns {import('./core/catalog.js').RelationEntry}
+ */
+function listColumns(columns) {
+    return createListing('DESCRIBE', [
+        { name: 'position', type: INTEGER, nullable: false },
+        { name: 'name', type: TEXT, nullable: false },
+        { name: 'type', type: TEXT, nullable: false },
+        { name: 'nullable', type: BOOLEAN, nullable: false }
+    ], columns.map((column, index) => [index + 1, column.name, column.type.name, column.nullable]));
+}
+
+/**
+ * Writes the statement that returns every row of a listing.
+ * @param {import('./core/catalog.js').RelationEntry} relation
+ * @returns {BoundSelect}
+ */
+function selectAll(relation) {
+    return {
+        relation,
+        where: null,
+        aggregate: null,
+        having: null,
+        outputs: relation.columns.map(({ name, type, nullable }, index) => ({ name, type, nullable, expression: { kind: 'column', index, type, nullable }, lineage: [] })),
+        order: [],
+        limit: null,
+        offset: 0,
+        diagnostics: []
+    };
+}
+
+/**
+ * Binds a statement of any kind. A statement that lists something becomes a SELECT over a small table that holds the list.
+ * @param {import('./sql/syntax.js').Statement} statement
+ * @param {BindEnvironment} environment
+ * @returns {{bound: BoundSelect, relations: Array<string>}} The statement, and the names of the relations whose rows it reads.
+ */
+function bindStatement(statement, environment) {
+    /** @type {(listing: import('./core/catalog.js').RelationEntry) => {bound: BoundSelect, relations: Array<string>}} */
+    const listed = (listing) => ({ bound: selectAll(listing), relations: [] });
+    switch (statement.kind) {
+        case 'select': {
+            const bound = bindSelect(statement, environment);
+            return { bound, relations: bound.relation === null ? [] : [bound.relation.name] };
+        }
+        case 'show':
+            return listed(statement.subject === 'tables' ? listTables(environment) : listFunctions(environment));
+        case 'describe':
+            return listed(listColumns('kind' in statement.target
+                ? bindSelect(statement.target, environment).outputs
+                : findRelation(statement.target, environment.catalog).columns));
+        default: {
+            const lines = planLines(planSelect(bindSelect(statement.statement, environment)).tree);
+            return listed(createListing('EXPLAIN', [{ name: 'plan', type: TEXT, nullable: false }], lines.map((line) => [line])));
+        }
+    }
+}
+
+/**
+ * Parses, binds, and plans one statement. It reads no rows of a table.
+ * @param {unknown} sql One SQL statement.
+ * @param {unknown} params The values of the parameters of the statement.
+ * @param {BindEnvironment} environment The catalog and the functions of the session.
+ * @returns {PreparedStatement}
+ * @throws {TallykeetError} For text that is not a statement, for values that do not fit the parameters, for an
+ *     unknown name, for a type mismatch, and for a part of SQL that the engine cannot run yet.
+ */
+export function prepareStatement(sql, params, environment) {
     if (typeof sql !== 'string') {
         throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'A statement must be text, such as "SELECT 1 AS one".');
     }
-    const bound = bindSelect(parseStatement(sql), environment);
-    const plan = planSelect(bound);
+    const { statement, parameters } = parseStatement(sql);
+    const { bound, relations } = bindStatement(statement, { ...environment, parameters: bindParameters(parameters, params) });
+    const { root, tree } = planSelect(bound);
     const columns = bound.outputs.map((output, index) => ({
         position: index + 1,
         name: output.name,
@@ -55,5 +195,5 @@ export function prepareStatement(sql, environment) {
         nullable: output.nullable,
         lineage: output.lineage
     }));
-    return { root: plan.root, columns, diagnostics: bound.diagnostics };
+    return { root, columns, diagnostics: bound.diagnostics, tree, relations };
 }

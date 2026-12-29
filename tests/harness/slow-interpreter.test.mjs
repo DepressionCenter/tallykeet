@@ -26,7 +26,7 @@ import { test } from 'node:test';
 import { ERROR_CODES, TallykeetError } from '../../src/index.js';
 import { databaseOf, differencesBetween, runOnEngine, runOnEngineAsync, runOnInterpreter, valuesAgree } from './lib/compare-outcomes.mjs';
 import { compareWithExpectedFailures, runProbes } from './lib/probe-runner.mjs';
-import { createEdgeRows, createRandom, createStatementGenerator } from './lib/statement-generator.mjs';
+import { createEdgeRows, createRandom, createStatementGenerator, withParameters } from './lib/statement-generator.mjs';
 import { probeSets } from './probe-sets.mjs';
 import { createSlowInterpreterEngine, runSlowly } from './reference/slow-interpreter.mjs';
 
@@ -170,6 +170,20 @@ test('the engine and the slow interpreter agree on 2,000 generated statements ov
         results += comparison.results;
     }
     assert.ok(results >= 1500, `Only ${results} of the 2,000 statements gave a result.`);
+});
+
+test('a statement gives the same outcome with its values as parameters and with its values written in the statement', () => {
+    const rows = createEdgeRows(21, 40);
+    const database = databaseOf({ m: rows });
+    let replaced = 0;
+    for (const sql of take(500, createStatementGenerator(21))) {
+        const { sql: parameterized, params } = withParameters(sql);
+        replaced += params.length > 0 ? 1 : 0;
+        const expected = runOnInterpreter({ m: rows }, sql);
+        assert.deepEqual(differencesBetween(runOnEngine(database, parameterized, params), expected), [], parameterized);
+        assert.deepEqual(differencesBetween(runOnInterpreter({ m: rows }, parameterized, params), expected), [], parameterized);
+    }
+    assert.ok(replaced >= 400, `Only ${replaced} of the 500 statements had a value to replace.`);
 });
 
 test('the engine and the slow interpreter agree on tables that end at a batch, just past a batch, and after several batches', async () => {

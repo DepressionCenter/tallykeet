@@ -2,7 +2,7 @@
 // src/plan/planner.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Turns a bound SELECT statement into a tree of operators that the executor runs.
 // Notes: See README file for documentation and full license information.
 //
@@ -35,14 +35,33 @@ import { childrenOf, isNullable, mapChildren } from './bound.js';
 /** @typedef {import('./bound.js').BoundExpression} BoundExpression */
 
 /**
+ * One step of a plan, for a person or a program that wants to see how a statement runs. It
+ * holds names and counts. It never holds a value of the statement or of its parameters.
+ * @typedef {object} PlanNode
+ * @property {'Scan'|'One row'|'Filter'|'Aggregate'|'Project'|'Sort'|'Limit'} step The kind of step. These names stay the same.
+ * @property {string} detail What the step works on, as text for a person. It can change between versions.
+ * @property {Array<PlanNode>} inputs The steps whose rows this step reads.
+ */
+
+/**
+ * Writes a number with its noun.
+ * @param {number} count
+ * @param {string} noun The noun for one.
+ * @returns {string} Such as "1 column" or "3 columns".
+ */
+function counted(count, noun) {
+    return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/**
  * Plans one bound SELECT statement.
  *
  * The plan is a chain, read from the source upward: scan, filter for WHERE, hash
  * aggregate, filter for HAVING, project, sort, and limit. A step that the statement does
  * not need is left out. The scan reads only the columns that the statement uses.
  * @param {import('./bound.js').BoundSelect} statement The bound statement.
- * @returns {{root: import('../core/operators.js').Operator, schema: Array<ColumnSchema>}} The top operator of
- *     the plan, and the columns of the result.
+ * @returns {{root: import('../core/operators.js').Operator, schema: Array<ColumnSchema>, tree: PlanNode}} The top operator of
+ *     the plan, the columns of the result, and a description of the plan.
  */
 export function planSelect(statement) {
     /* ### Choose the columns to read ### */
@@ -104,8 +123,14 @@ export function planSelect(statement) {
 
     /** @type {import('../core/operators.js').Operator} */
     let root;
+    /** @type {PlanNode} */
+    let tree;
+    const describeStep = (/** @type {PlanNode['step']} */ step, /** @type {string} */ detail) => {
+        tree = { step, detail, inputs: [tree] };
+    };
     if (statement.relation === null) {
         root = singleRowOperator();
+        tree = { step: 'One row', detail: 'no table', inputs: [] };
     } else {
         const relation = statement.relation;
         if (relation.source === undefined) {
@@ -117,9 +142,12 @@ export function planSelect(statement) {
             const definition = relation.columns[column];
             return { name: definition.name, type: definition.type, nullable: definition.nullable };
         }));
+        const names = readColumns.map((column) => `"${relation.columns[column].name}"`).join(', ');
+        tree = { step: 'Scan', detail: `"${relation.name}", ${names === '' ? 'no columns' : `${readColumns.length === 1 ? 'column' : 'columns'} ${names}`}`, inputs: [] };
     }
     if (statement.where !== null) {
         root = filterOperator(root, compileExpression(overScan(statement.where)));
+        describeStep('Filter', 'WHERE');
     }
 
     /* ### Group ### */
@@ -137,8 +165,11 @@ export function planSelect(statement) {
             args: call.args.map((arg) => compileExpression(overScan(arg)))
         }));
         root = aggregateOperator(root, keys.map(compileExpression), steps, groupedSchema);
+        const calls = statement.aggregate.calls.map((call) => call.entry.name).join(', ');
+        describeStep('Aggregate', `${counted(keys.length, 'key')}${calls === '' ? '' : `, ${calls}`}`);
         if (statement.having !== null) {
             root = filterOperator(root, compileExpression(statement.having));
+            describeStep('Filter', 'HAVING');
         }
     }
 
@@ -160,18 +191,22 @@ export function planSelect(statement) {
         return { column: projected.length - 1, descending: entry.descending, nullsFirst: entry.nullsFirst };
     });
     root = projectOperator(root, projected, projectedSchema);
+    describeStep('Project', counted(projected.length, 'column'));
 
     /* ### Order, limit, and drop the extra sort keys ### */
 
     if (sortKeys.length > 0) {
         root = sortOperator(root, sortKeys);
+        describeStep('Sort', counted(sortKeys.length, 'key'));
     }
     if (statement.limit !== null || statement.offset > 0) {
         root = limitOperator(root, statement.limit, statement.offset);
+        describeStep('Limit', statement.limit === null ? 'OFFSET' : statement.offset > 0 ? 'LIMIT and OFFSET' : 'LIMIT');
     }
     if (projected.length > schema.length) {
         const resultColumns = schema.map((column, index) => compileExpression({ kind: 'column', index, type: column.type, nullable: column.nullable }));
         root = projectOperator(root, resultColumns, schema);
+        describeStep('Project', counted(schema.length, 'column'));
     }
-    return { root, schema };
+    return { root, schema, tree };
 }

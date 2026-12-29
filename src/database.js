@@ -33,7 +33,7 @@ import { BUILT_IN_FUNCTIONS } from './functions/builtins.js';
 import { createFunctionRegistry } from './functions/registry.js';
 import { createColumnBatchSource } from './sources/column-batches.js';
 import { createObjectRowsSource } from './sources/object-rows.js';
-import { prepareStatement } from './statement.js';
+import { planLines, prepareStatement } from './statement.js';
 
 /* ### Defaults ### */
 
@@ -247,9 +247,9 @@ function withProfile(error, profile) {
  * values as parameters and never joins them into the text.
  *
  * A Database registers arrays of plain objects as tables, imports text or bytes through
- * an importer, and runs a SELECT over one table. The methods describe, explain, lineage,
- * registerFunction, registerAggregate, and registerTableFunction have no behavior yet,
- * and each throws a TallykeetError with the code NOT_IMPLEMENTED.
+ * an importer, and runs a SELECT over one table, SHOW, DESCRIBE, and EXPLAIN. The methods
+ * lineage, registerFunction, registerAggregate, and registerTableFunction have no behavior
+ * yet, and each throws a TallykeetError with the code NOT_IMPLEMENTED.
  */
 export class Database {
     /** @type {Readonly<ResolvedOptions>} */
@@ -386,8 +386,8 @@ export class Database {
      * Runs one statement and collects its result. The engine pauses at regular intervals,
      * so that other work can run and a request to cancel can arrive.
      * @param {string} sql One SQL statement.
-     * @param {Array<unknown>|Record<string, unknown>} [params] Values for the statement's parameters. Parameters are not built yet,
-     *     so passing any value is an error. A value can never stand for a name or for SQL syntax.
+     * @param {Array<unknown>|Record<string, unknown>} [params] Values for the statement's parameters: an array for ? and $1, and an
+     *     object for :name and @name. A value can never stand for a name or for SQL syntax.
      * @param {QueryOptions} [options] Profile, cancellation, and result limits for this statement.
      * @returns {Promise<QueryResult>} The result.
      * @throws {TallykeetError} For a statement that is wrong or not built, for cancellation, and for a limit that was passed.
@@ -407,7 +407,7 @@ export class Database {
      * Runs one statement on the calling thread, without pauses. It accepts only sources
      * that answer on the calling thread, and it refuses a plan that needs any other kind.
      * @param {string} sql One SQL statement.
-     * @param {Array<unknown>|Record<string, unknown>} [params] Values for the statement's parameters. Parameters are not built yet.
+     * @param {Array<unknown>|Record<string, unknown>} [params] Values for the statement's parameters, as for query.
      * @param {QueryOptions} [options] Profile, cancellation, and result limits for this statement.
      * @returns {QueryResult} The result.
      * @throws {TallykeetError} For a statement that is wrong or not built, for cancellation, and for a limit that was passed.
@@ -427,23 +427,29 @@ export class Database {
      * Reports the output columns of a statement, their types, and their lineage, and the
      * relations the statement reads. It runs nothing and reads no data.
      * @param {string} sql One SQL statement.
-     * @param {{profile?: string}} [options] The profile to read the statement under.
-     * @returns {{columns: Array<ResultColumn>, relations: Array<string>, baseSources: Array<string>}} The description.
-     * @throws {TallykeetError}
+     * @param {{profile?: string, params?: Array<unknown>|Record<string, unknown>}} [options] The profile to read the statement
+     *     under, and the values of its parameters. The type of a value decides the types of the columns that use it.
+     * @returns {{columns: Array<ResultColumn>, relations: Array<string>, baseSources: Array<string>}} The description. The base
+     *     sources are the relations that hold the rows. They equal the relations until the engine has views.
+     * @throws {TallykeetError} For everything that would also stop the statement before it reads data.
      */
     describe(sql, options) {
-        throw notImplemented('describe a statement');
+        const { columns, relations } = this.#inspect(sql, options);
+        return { columns, relations, baseSources: [...relations] };
     }
 
     /**
-     * Returns the plan of a statement as text and as a tree. It reads no data.
-     * @param {string} sql One SQL statement.
-     * @param {{profile?: string}} [options] The profile to read the statement under.
-     * @returns {{text: string, tree: unknown}} The plan.
-     * @throws {TallykeetError}
+     * Returns the plan of a statement as text and as a tree. It runs nothing and reads no data.
+     * The plan holds the names of tables, columns, and functions, and no value.
+     * @param {string} sql One SQL statement, without the word EXPLAIN.
+     * @param {{profile?: string, params?: Array<unknown>|Record<string, unknown>}} [options] The profile to read the statement
+     *     under, and the values of its parameters.
+     * @returns {{text: string, tree: import('./plan/planner.js').PlanNode}} The plan. In the text, a step stands above the step whose rows it reads.
+     * @throws {TallykeetError} For everything that would also stop the statement before it reads data.
      */
     explain(sql, options) {
-        throw notImplemented('explain a statement');
+        const { tree } = this.#inspect(sql, options);
+        return { text: planLines(tree).join('\n'), tree };
     }
 
     /**
@@ -643,20 +649,7 @@ export class Database {
      */
     #prepare(sql, params, options, profile) {
         this.#checkOpen();
-        if (profile !== DEFAULT_PROFILE) {
-            if (PLANNED_PROFILES.includes(profile)) {
-                throw notImplemented(`run a statement under the profile "${profile}"`, { suggestion: `Use the profile "${DEFAULT_PROFILE}".` });
-            }
-            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The option profile does not name a dialect profile.', { suggestion: `Use the profile "${DEFAULT_PROFILE}".` });
-        }
-        if (params !== undefined && params !== null) {
-            if (typeof params !== 'object') {
-                throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The parameters of a statement must be an array or an object.');
-            }
-            if ((Array.isArray(params) ? params.length : Object.keys(params).length) > 0) {
-                throw notImplemented('bind parameters');
-            }
-        }
+        this.#checkProfile(profile);
         const maxRows = options !== undefined && options !== null ? options.maxRows : undefined;
         if (maxRows !== undefined && (typeof maxRows !== 'number' || !Number.isInteger(maxRows) || maxRows < 0)) {
             throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The option maxRows must be a whole number that is not negative.');
@@ -667,8 +660,47 @@ export class Database {
             clock: this.#clock,
             limits: this.#options.limits
         });
-        const prepared = prepareStatement(sql, { catalog: this.#catalog, functions: this.#functions, allowExperimental: this.#options.allowExperimental });
+        const prepared = prepareStatement(sql, params, this.#environment());
         return { prepared, run, collector: createResultCollector(prepared.columns, run.context, maxRows) };
+    }
+
+    /**
+     * Prepares a statement to look at it and not to run it.
+     * @param {string} sql
+     * @param {{profile?: string, params?: Array<unknown>|Record<string, unknown>}|undefined} options
+     * @returns {import('./statement.js').PreparedStatement}
+     * @throws {TallykeetError}
+     */
+    #inspect(sql, options) {
+        const profile = this.#profileOf(options);
+        try {
+            this.#checkOpen();
+            this.#checkProfile(profile);
+            return prepareStatement(sql, options !== undefined && options !== null ? options.params : undefined, this.#environment());
+        } catch (error) {
+            throw withProfile(error, profile);
+        }
+    }
+
+    /**
+     * @returns {import('./plan/binder.js').BindEnvironment} What the binder reads besides the statement.
+     */
+    #environment() {
+        return { catalog: this.#catalog, functions: this.#functions, allowExperimental: this.#options.allowExperimental };
+    }
+
+    /**
+     * @param {string} profile The profile that a statement asks for.
+     * @throws {TallykeetError} With the code NOT_IMPLEMENTED for a planned profile, and INVALID_ARGUMENT for any other name.
+     */
+    #checkProfile(profile) {
+        if (profile === DEFAULT_PROFILE) {
+            return;
+        }
+        if (PLANNED_PROFILES.includes(profile)) {
+            throw notImplemented(`run a statement under the profile "${profile}"`, { suggestion: `Use the profile "${DEFAULT_PROFILE}".` });
+        }
+        throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The option profile does not name a dialect profile.', { suggestion: `Use the profile "${DEFAULT_PROFILE}".` });
     }
 
     /**

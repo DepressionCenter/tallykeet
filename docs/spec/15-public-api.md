@@ -70,8 +70,8 @@ await handle.close();
 
 // Inspection without running the query.
 db.parse(sql);       // syntax tree with source positions
-db.describe(sql);    // output columns, types, and lineage
-db.explain(sql);     // plan and slow-plan warnings
+db.describe(sql, { params });   // output columns, types, and lineage
+db.explain(sql, { params });    // plan and slow-plan warnings
 await db.profile('readings');
 db.lineage('daily_glucose', { depth: 'base' });   // section 13.5
 

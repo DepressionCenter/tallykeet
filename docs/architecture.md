@@ -61,6 +61,8 @@ A statement passes through five stages. Each stage has one entry function.
 | Planner | `src/plan/planner.js` | Builds a chain of operators and compiles each expression into a function that computes a whole batch. |
 | Executor | `src/exec` | Pulls batches of column vectors through the operators and collects the result. |
 
+`src/statement.js` takes a statement through these stages. It pairs the parameters with their values before the binder runs, in `src/plan/parameters.js`, and the binder treats each one as a constant. `SHOW`, `DESCRIBE`, and `EXPLAIN` become a small table that holds their rows, and the same executor reads it.
+
 The plan of a statement is a chain, read from the source upward: scan, filter for `WHERE`, hash aggregate, filter for `HAVING`, project, sort, and limit. The planner leaves out a step that the statement does not need. The scan reads only the columns that the statement uses.
 
 **Planned:** section 7 of the specification also designs a normalizer, an optimizer, joins, and window functions. None of them is built.
@@ -122,6 +124,7 @@ Each of these files is written as the example for more of its kind.
 | An operator that reads all of its input first | `src/exec/operators/aggregate.js` | The planner |
 | A diagnostic that counts rows | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |
 | A diagnostic that needs no data | The note about an experimental function at the end of `bindSelect` in `src/plan/binder.js` | A code in `src/core/diagnostics.js` |
+| A statement that lists something | `listTables` in `src/statement.js` | The parser, and `bindStatement` in the same file |
 | A lineage record | The function `lineageOf` in `src/plan/binder.js` | None |
 | An error | A call of `TallykeetError` with a code from `src/core/errors.js` | A new code for a new kind of error |
 | A function that skips an argument for some rows, or that replaces NULL | The map `MISSING_VALUE_FUNCTIONS` in `src/plan/binder.js`, which writes such a function with parts that exist | The parts themselves when a new one is needed, as in the next row |

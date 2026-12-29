@@ -2,7 +2,7 @@
 // src/sql/syntax.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Describes the syntax tree that the parser returns for a statement.
 // Notes: See README file for documentation and full license information.
 //
@@ -67,6 +67,21 @@
  * @typedef {object} NullLiteral
  * @property {'null'} kind
  * @property {SourcePosition} position
+ */
+
+/**
+ * A place in the statement for a value that the caller passes next to the statement.
+ * @typedef {object} ParameterReference
+ * @property {'parameter'} kind
+ * @property {number|string} key The position of the value, starting at 1, or the name of the value without its colon or at sign.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * The parameters of a statement. A statement uses one style only.
+ * @typedef {object} ParameterList
+ * @property {'none'|'question'|'number'|'name'} style No parameter, "?", "$1", or ":name" and "@name".
+ * @property {Array<number|string>} keys The key of each parameter, each once, in the order of first use.
  */
 
 /**
@@ -145,7 +160,7 @@
  */
 
 /**
- * @typedef {NumberLiteral|TextLiteral|BooleanLiteral|NullLiteral|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|FunctionCall} Expression
+ * @typedef {NumberLiteral|TextLiteral|BooleanLiteral|NullLiteral|ParameterReference|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|FunctionCall} Expression
  */
 
 /**
@@ -184,9 +199,44 @@
  * @property {Array<Expression>} groupBy Empty when there is no GROUP BY.
  * @property {Expression|null} having
  * @property {Array<OrderItem>} orderBy Empty when there is no ORDER BY.
- * @property {NumberLiteral|null} limit The number after LIMIT, or null.
- * @property {NumberLiteral|null} offset The number after OFFSET, or null.
+ * @property {NumberLiteral|ParameterReference|null} limit The number after LIMIT, or null.
+ * @property {NumberLiteral|ParameterReference|null} offset The number after OFFSET, or null.
  * @property {SourcePosition} position
+ */
+
+/**
+ * A statement that lists objects of the session.
+ * @typedef {object} ShowStatement
+ * @property {'show'} kind
+ * @property {'tables'|'functions'} subject What the statement lists.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A statement that lists the columns of a table or of the result of a SELECT.
+ * @typedef {object} DescribeStatement
+ * @property {'describe'} kind
+ * @property {TableReference|SelectStatement} target
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A statement that returns the plan of a SELECT and does not run it.
+ * @typedef {object} ExplainStatement
+ * @property {'explain'} kind
+ * @property {SelectStatement} statement
+ * @property {SourcePosition} position
+ */
+
+/**
+ * @typedef {SelectStatement|ShowStatement|DescribeStatement|ExplainStatement} Statement
+ */
+
+/**
+ * What the parser returns for the text of one statement.
+ * @typedef {object} ParsedStatement
+ * @property {Statement} statement
+ * @property {ParameterList} parameters
  */
 
 export {};

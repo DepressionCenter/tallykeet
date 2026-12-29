@@ -2,7 +2,7 @@
 // src/sql/lexer.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Splits SQL text into tokens, each with its position in the text.
 // Notes: See README file for documentation and full license information.
 //
@@ -318,7 +318,7 @@ export function tokenize(sql) {
             offset += 1;
             continue;
         }
-        if (character === ':' && next !== ':' && next !== '' && isNameStart(next.charCodeAt(0))) {
+        if ((character === ':' || character === '@') && next !== '' && isNameStart(next.charCodeAt(0))) {
             let end = offset + 2;
             while (end < length && isNamePart(sql.charCodeAt(end))) {
                 end += 1;

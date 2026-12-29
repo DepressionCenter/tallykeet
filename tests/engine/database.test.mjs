@@ -86,8 +86,6 @@ test('every method that is not built yet throws an error with the code NOT_IMPLE
     const database = new Database();
     const secret = 'participant-0001';
     const calls = [
-        () => database.describe(secret),
-        () => database.explain(secret),
         () => database.lineage(secret),
         () => database.registerFunction(secret, { args: [] }, () => 1),
         () => database.registerAggregate(secret, { args: [] }, () => 1),

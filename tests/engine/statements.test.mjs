@@ -486,14 +486,13 @@ test('the arguments of a statement are checked', async () => {
         return true;
     });
     invalid(() => database.querySync(/** @type {any} */ (5)), ERROR_CODES.INVALID_ARGUMENT, /statement must be text/);
-    invalid(() => database.querySync('SELECT 1 AS one', [1]), ERROR_CODES.NOT_IMPLEMENTED, /bind parameters/);
-    invalid(() => database.querySync('SELECT 1 AS one', { a: 1 }), ERROR_CODES.NOT_IMPLEMENTED, /bind parameters/);
+    invalid(() => database.querySync('SELECT 1 AS one', [1]), ERROR_CODES.INVALID_ARGUMENT, /has 0 parameters, and the array holds 1 value/);
     invalid(() => database.querySync('SELECT 1 AS one', /** @type {any} */ ('a')), ERROR_CODES.INVALID_ARGUMENT, /parameters of a statement must be an array or an object/);
     invalid(() => database.querySync('SELECT 1 AS one', undefined, { profile: 'oracle' }), ERROR_CODES.NOT_IMPLEMENTED, /profile "oracle"/);
     invalid(() => database.querySync('SELECT 1 AS one', undefined, { profile: 'made-up' }), ERROR_CODES.INVALID_ARGUMENT, /does not name a dialect profile/);
     invalid(() => database.querySync('SELECT 1 AS one', undefined, { maxRows: -1 }), ERROR_CODES.INVALID_ARGUMENT, /maxRows/);
     invalid(() => new Database({ clock: /** @type {any} */ ({}) }), ERROR_CODES.INVALID_ARGUMENT, /clock/);
-    await assert.rejects(database.query('SELECT 1 AS one', [1]), /bind parameters/);
+    await assert.rejects(database.query('SELECT 1 AS one', [1]), /has 0 parameters/);
     await assert.rejects(new Database({ profile: 'sqlserver' }).query('SELECT 1 AS one'), /profile "sqlserver"/);
 });
 

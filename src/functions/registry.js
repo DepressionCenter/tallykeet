@@ -2,7 +2,7 @@
 // src/functions/registry.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Holds the functions a statement can call and chooses the form of a function that fits the argument types.
 // Notes: See README file for documentation and full license information.
 //
@@ -36,6 +36,7 @@ import { wideningDistance } from '../core/type-rules.js';
  *     Returns the form of a function that takes the argument types. It throws UNKNOWN_FUNCTION for a
  *     name that no function has, and TYPE_MISMATCH when no form takes those types.
  * @property {() => Array<string>} names Lists every function name.
+ * @property {() => ReadonlyArray<FunctionEntry>} entries Lists every form of every function.
  */
 
 /**
@@ -106,6 +107,9 @@ export function createFunctionRegistry(entries) {
         },
         names() {
             return [...new Set(entries.map((entry) => entry.name))];
+        },
+        entries() {
+            return entries;
         }
     };
 }

@@ -107,10 +107,10 @@ JSON Lines is the only format today. A host can add a format with an add-in. Pas
 
 | Method | Behavior |
 |---|---|
-| `querySync(sql)` | Runs the statement on the calling thread and returns the result. |
-| `query(sql)` | Returns a promise of the result. The engine pauses at regular intervals, so a page stays responsive and a request to cancel can arrive. |
+| `querySync(sql, params)` | Runs the statement on the calling thread and returns the result. |
+| `query(sql, params)` | Returns a promise of the result. The engine pauses at regular intervals, so a page stays responsive and a request to cancel can arrive. |
 
-Both methods take options as their third argument. Pass `undefined` as the second argument, because parameters are not built yet.
+The second argument holds the values of the parameters, and the next section describes it. Pass `undefined` for a statement without parameters. The third argument holds options.
 
 ```js
 const controller = new AbortController();
@@ -126,6 +126,56 @@ A statement may use at most 512 MiB of memory and 30 seconds. One MiB is 1,048,5
 - It also includes what the expressions of the statement compute, for 2,048 rows at a time.
 - A result counts about twice its size for a moment at the end of the statement, when the engine copies it into arrays of its own.
 - A statement that passes a limit ends with the code `TK5001`, also when it passed its time limit in its last step.
+
+### Pass values as parameters
+
+Never join a value from outside into the text of a statement. Write a parameter in its place and pass the value next to the statement. The engine never reads such a value as SQL.
+
+```js
+database.querySync('SELECT day, steps FROM readings WHERE participant = ? AND steps > ?', ['P01', 5000]).toRows();
+// [ { day: 2, steps: 6100 } ]
+database.querySync('SELECT day FROM readings WHERE participant = :who ORDER BY day LIMIT :count', { who: 'P01', count: 1 }).toRows();
+// [ { day: 1 } ]
+```
+
+| In the statement | Values |
+|---|---|
+| `?` | An array, in the order of the question marks |
+| `$1`, `$2` | An array. `$1` is the first value, and a statement can use it more than once. |
+| `:name` or `@name` | An object with a key for each name |
+
+- A statement uses one of these three ways.
+- A value has the type that a column of such values has, as the table under "Register data" shows. Pass `null` for NULL.
+- A parameter is a value and never a table, a column, or a word of SQL. `ORDER BY ?` is an error. If a person chooses the column, compare the choice with a list of allowed names and write the name into the statement yourself.
+- To use one value in `SELECT` and in `GROUP BY`, write `$1` or a name in both places. Two question marks are two parameters.
+- A list, an object, or a date is not accepted as a value yet. Write one parameter for each item of a list, such as `IN (?, ?, ?)`.
+
+[Decision 0012](decisions/0012-parameters-and-inspection-statements.md) has the full rules.
+
+### Look at tables and statements
+
+These statements return rows like any other query, and none of them reads the data of a table.
+
+| Statement | Result |
+|---|---|
+| `SHOW TABLES` | The tables, with the number of columns and rows |
+| `SHOW FUNCTIONS` | The functions, with their arguments and their review status |
+| `DESCRIBE readings` | The columns of a table, with their types |
+| `DESCRIBE SELECT ...` | The columns that a statement returns |
+| `EXPLAIN SELECT ...` | The steps in which the engine runs a statement |
+
+```js
+const plan = database.explain('SELECT participant, AVG(steps) AS mean FROM readings WHERE day > ? GROUP BY participant', { params: [0] });
+console.log(plan.text);
+// Project: 2 columns
+//   Aggregate: 1 key, AVG
+//     Filter: WHERE
+//       Scan: "readings", columns "participant", "day", "steps"
+```
+
+A step stands above the step whose rows it reads, so read the plan from the bottom up. A plan never holds a value.
+
+The method `describe(sql, { params })` returns the columns of a statement as objects, with their types and their lineage. It also lists the tables that the statement reads, so a host can load them before it runs the statement.
 
 ### Read the result
 
@@ -161,8 +211,10 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - The mathematical function `INV_LOGIT`, which is experimental
 - The aggregates `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX`
 - A `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, and later `SELECT` items
+- Parameters, in place of a value and after `LIMIT` and `OFFSET`
+- `SHOW TABLES`, `SHOW FUNCTIONS`, `DESCRIBE`, and `EXPLAIN`
 
-Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Joins, subqueries, window functions, `DISTINCT`, `LIKE`, `CAST`, dates, and parameters are among the parts that are not built.
+Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Joins, subqueries, window functions, `DISTINCT`, `LIKE`, `CAST`, and dates are among the parts that are not built.
 
 ### Clean empty and blank values
 

@@ -41,11 +41,12 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
- * A value written in the statement. NULL has the value null.
+ * A value written in the statement or passed as a parameter. NULL has the value null.
  * @typedef {object} BoundConstant
  * @property {'constant'} kind
  * @property {number|string|boolean|null} value
  * @property {SqlType} type
+ * @property {number|string} [parameter] The key of the parameter that holds the value. Absent for a value written in the statement.
  */
 
 /**
@@ -300,6 +301,11 @@ export function fingerprint(expression) {
         case 'column':
             return `column ${expression.index}`;
         case 'constant':
+            // Two parameters are two expressions, also when the caller passes the same value for both. Whether a
+            // statement is valid then never depends on the values.
+            if (expression.parameter !== undefined) {
+                return `parameter ${typeof expression.parameter} ${expression.parameter}`;
+            }
             return `${expression.type.name} ${typeof expression.value === 'number' ? String(expression.value) : JSON.stringify(expression.value)}`;
         case 'aggregate':
             return `aggregate ${expression.index}`;

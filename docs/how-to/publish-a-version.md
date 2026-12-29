@@ -53,6 +53,8 @@ The workflow is named "Release files", and you find its runs in the Actions tab.
 | The tag does not name the version in `package.json` | Delete the release and its tag, and publish again with the tag that the message gives. |
 | The source of the tag does not build the files in `dist` | Run `npm run build-release`, merge the result, and put the tag on that commit. |
 
+The workflow starts only when you publish a release. It does not start when you change the tag of a release that is already published. You can also attach the files yourself: edit the release on GitHub and add the four files from the `dist` folder of the tag.
+
 You can run the same check on your machine, for example with `npm run check-release -- v1.2.3`.
 
 ### Conclusion

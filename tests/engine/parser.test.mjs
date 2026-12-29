@@ -2,7 +2,7 @@
 // tests/engine/parser.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Tests for the parser: the shape of the syntax tree, operator precedence, and the error for each part of SQL that is wrong or not built.
 // Notes: See README file for documentation and full license information.
 //
@@ -24,7 +24,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ERROR_CODES, TallykeetError } from '../../src/index.js';
-import { MAX_EXPRESSION_DEPTH, parseStatement } from '../../src/sql/parser.js';
+import { MAX_EXPRESSION_DEPTH, parseStatement as parseWithParameters } from '../../src/sql/parser.js';
+
+/** @param {string} sql @returns {any} The syntax tree of a statement, without the list of its parameters. */
+const parseStatement = (sql) => parseWithParameters(sql).statement;
 
 /**
  * Writes an expression with parentheses around every operator, so that a test can read how it was grouped.
@@ -185,17 +188,17 @@ test('each part of SQL that is not built gives the code NOT_IMPLEMENTED and name
         ['SELECT CASE a WHEN 1 THEN 2 END FROM t', /one value with several in a CASE/],
         ['SELECT a % 2 FROM t', /remainder/],
         ['SELECT a // 2 FROM t', /whole number with \/\//],
-        ['SELECT a FROM t WHERE a = ?', /parameters/],
-        ['SELECT a FROM t WHERE a = :a', /parameters/],
-        ['SELECT a FROM t WHERE a = $1', /parameters/],
-        ['SELECT a FROM t LIMIT ?', /parameters/],
         ['SELECT a FROM t GROUP BY ALL', /GROUP BY ALL/],
         ['SELECT a FROM t GROUP BY ROLLUP (a)', /ROLLUP, CUBE, or GROUPING SETS/],
         ['SELECT a FROM t GROUP BY GROUPING SETS ((a), ())', /ROLLUP, CUBE, or GROUPING SETS/],
         ['INSERT INTO t VALUES (1)', /insert rows/],
         ['CREATE TABLE t (a INTEGER)', /create tables/],
         ['VALUES (1)', /VALUES/],
-        ['EXPLAIN SELECT 1', /explain/],
+        ['SELECT a FROM ?', /passed as a parameter/],
+        ['EXPLAIN ANALYZE SELECT 1', /EXPLAIN ANALYZE/],
+        ['EXPLAIN SELECT 1 UNION SELECT 2', /UNION, INTERSECT, or EXCEPT/],
+        ['SHOW QUERIES', /list queries with SHOW/],
+        ['DESCRIBE SELECT DISTINCT a FROM t', /DISTINCT/],
         ['(SELECT 1)', /in parentheses/]
     ];
     for (const [sql, pattern] of cases) {
@@ -203,6 +206,43 @@ test('each part of SQL that is not built gives the code NOT_IMPLEMENTED and name
         assert.match(error.message, /^Tallykeet cannot .+ yet\. This part of the engine is not built\.$/, sql);
         assert.ok(error.position !== undefined, sql);
     }
+});
+
+/* ### Parameters and the statements that list something ### */
+
+test('each parameter is listed once with its key, in the order of first use', () => {
+    const listOf = (/** @type {string} */ sql) => parseWithParameters(sql).parameters;
+    assert.deepEqual(listOf('SELECT 1 AS a'), { style: 'none', keys: [] });
+    assert.deepEqual(listOf('SELECT ? AS a FROM t WHERE b = ? LIMIT ? OFFSET ?'), { style: 'question', keys: [1, 2, 3, 4] });
+    assert.deepEqual(listOf('SELECT $2 AS a, $1 AS b, $2 AS c'), { style: 'number', keys: [2, 1] });
+    assert.deepEqual(listOf('SELECT :site AS a, @day AS b, @site AS c'), { style: 'name', keys: ['site', 'day'] });
+    // A question mark or a name inside a text, a quoted name, or a comment is no parameter.
+    assert.deepEqual(listOf(`SELECT '? :a' AS "?" /* $1 */ -- @b`), { style: 'none', keys: [] });
+});
+
+test('a statement uses one way to write a parameter, and a number is in range', () => {
+    for (const sql of ['SELECT ? + $1', 'SELECT :a + ?', 'SELECT $1 + @a']) {
+        parseError(sql, ERROR_CODES.PARSE_ERROR.code, /mixes two ways to write a parameter/);
+    }
+    for (const sql of ['SELECT $0', 'SELECT $65536', 'SELECT $99999999999999999999999']) {
+        parseError(sql, ERROR_CODES.PARSE_ERROR.code, /must be from 1 to 65535/);
+    }
+});
+
+test('SHOW, DESCRIBE, and EXPLAIN are statements of their own, and their words stay usable as names', () => {
+    assert.equal(parseStatement('show tables;').subject, 'tables');
+    assert.equal(parseStatement('SHOW FUNCTIONS').subject, 'functions');
+    assert.deepEqual(parseStatement('DESCRIBE main.t').target.path.map((/** @type {any} */ part) => part.name), ['main', 't']);
+    assert.equal(parseStatement('DESC t').kind, 'describe');
+    assert.equal(parseStatement('DESCRIBE SELECT 1 AS a').target.kind, 'select');
+    assert.equal(parseStatement('EXPLAIN SELECT 1 AS a').statement.kind, 'select');
+    assert.equal(parseStatement('SELECT show, describe, explain, tables FROM functions').items.length, 4);
+    const cases = [['SHOW', /the word TABLES or the word FUNCTIONS/], ['SHOW t', /the word TABLES/], ['DESCRIBE', /a table name or a SELECT/], ['DESCRIBE t u', /the end of the statement/],
+        ['EXPLAIN', /a SELECT statement/], ['EXPLAIN t', /a SELECT statement/], ['EXPLAIN SHOW TABLES', /a SELECT statement/]];
+    for (const [sql, pattern] of cases) {
+        parseError(/** @type {string} */ (sql), ERROR_CODES.PARSE_ERROR.code, /** @type {RegExp} */ (pattern));
+    }
+    parseError('SHOW TABLES; SHOW TABLES', ERROR_CODES.MULTIPLE_STATEMENTS.code, /more than one statement/);
 });
 
 /* ### Text that is not a statement ### */

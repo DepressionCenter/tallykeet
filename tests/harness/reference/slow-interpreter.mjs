@@ -57,6 +57,7 @@ import { SQL_TYPES } from '../../../src/core/types.js';
 import { BUILT_IN_FUNCTIONS } from '../../../src/functions/builtins.js';
 import { createFunctionRegistry } from '../../../src/functions/registry.js';
 import { bindSelect } from '../../../src/plan/binder.js';
+import { bindParameters } from '../../../src/plan/parameters.js';
 import { createObjectRowsSource } from '../../../src/sources/object-rows.js';
 import { parseStatement } from '../../../src/sql/parser.js';
 import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
@@ -518,11 +519,12 @@ function runBound(statement, records) {
  * Runs one SELECT statement over tables that are arrays of plain objects.
  * @param {string} sql One statement.
  * @param {Record<string, ReadonlyArray<Record<string, unknown>>>} tables The rows of each table, by table name.
+ * @param {Array<unknown>|Record<string, unknown>} [params] The values of the parameters of the statement.
  * @returns {SlowResult}
  * @throws {TallykeetError} For everything the parser and the binder of the engine refuse, with the
  *     same code as the engine, and with the code NUMERIC_OVERFLOW for a whole number outside its range.
  */
-export function runSlowly(sql, tables) {
+export function runSlowly(sql, tables, params) {
     const catalog = createCatalog();
     /** @type {Map<string, ReadonlyArray<Record<string, unknown>>>} */
     const recordsOf = new Map();
@@ -540,7 +542,8 @@ export function runSlowly(sql, tables) {
         });
         recordsOf.set(name, records);
     }
-    const statement = bindSelect(parseStatement(sql), { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS) });
+    const parsed = parseStatement(sql);
+    const statement = bindSelect(parsed.statement, { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), parameters: bindParameters(parsed.parameters, params) });
     return runBound(statement, statement.relation === null ? [] : /** @type {ReadonlyArray<Record<string, unknown>>} */ (recordsOf.get(statement.relation.name)));
 }
 
