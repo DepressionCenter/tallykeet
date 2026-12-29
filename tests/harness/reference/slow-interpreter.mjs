@@ -226,7 +226,7 @@ function hostValue(value, type) {
         case SQL_TYPES.TIMESTAMP:
             return `${isoText(value).date} ${isoText(value).time}`;
         case SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE:
-            return new Date(Math.floor(value / 1000));
+            return new Date(Number(BigInt(value) / 1000n) - (value < 0 && value % 1000 !== 0 ? 1 : 0));
         default:
             return value;
     }

@@ -24,9 +24,10 @@
 // decision 0001 fixes. The calendar is the Gregorian calendar for every year, as ISO 8601
 // and the SQL standard rule. Nothing here knows a time zone.
 //
-// A stored count is divided by a unit with Math.floor. That is exact for every count that a
-// number holds: a quotient that is not whole differs from the next whole number by more than
-// a DOUBLE rounds away.
+// Math.floor of a stored count divided by the microseconds of a second or of a day is exact
+// for every count that the engine stores, because both units are multiples of 64 and the
+// largest counts stand 32 apart. A millisecond is no such unit, so the day is split off
+// before a count is divided into milliseconds.
 
 export const MICROS_PER_SECOND = 1000000;
 export const MICROS_PER_DAY = 86400000000;
@@ -397,7 +398,8 @@ export const UNSTORABLE_DATE = 'that is not valid, lies outside the years 1 to 9
  * @returns {number} Whole milliseconds since 1970-01-01, rounded down.
  */
 export function millisecondsOf(micros) {
-    return Math.floor(micros / MICROS_PER_MILLISECOND);
+    const days = Math.floor(micros / MICROS_PER_DAY);
+    return days * MILLISECONDS_PER_DAY + Math.floor((micros - days * MICROS_PER_DAY) / MICROS_PER_MILLISECOND);
 }
 
 // The first day that a value can have, and the day after the last one.

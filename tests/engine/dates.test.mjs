@@ -109,7 +109,7 @@ test('no conversion between an instant and a local time loses a microsecond, whe
         const fraction = String(micros - second * 1000000n).padStart(6, '0').replace(/0+$/, '');
         return new Date(Number(second) * 1000).toISOString().slice(0, 19).replace('T', ' ') + (fraction === '' ? '' : `.${fraction}`);
     };
-    const sql = 'SELECT TRY_CAST($1 AS TIMESTAMPTZ)::TIMESTAMP::TEXT AS there, TRY_CAST($1 AS TIMESTAMPTZ)::TIMESTAMP::TIMESTAMPTZ::TIMESTAMP::TEXT AS again';
+    const sql = 'SELECT TRY_CAST($1 AS TIMESTAMPTZ)::TIMESTAMP::TEXT AS there, TRY_CAST($1 AS TIMESTAMPTZ)::TIMESTAMP::TIMESTAMPTZ::TIMESTAMP::TEXT AS again, TRY_CAST($1 AS TIMESTAMPTZ) AS at';
     let read = 0;
     for (const timeZone of ['Asia/Tokyo', 'Etc/GMT+12', 'Pacific/Kiritimati']) {
         const database = new Database({ timeZone });
@@ -119,7 +119,7 @@ test('no conversion between an instant and a local time loses a microsecond, whe
             const local = instant + BigInt(zone.offsetAt(Number(instant))) * 1000000n;
             if (row.there !== null) {
                 read += 1;
-                assert.deepEqual(row, { there: textOf(local), again: textOf(local) }, `${timeZone} ${instant}`);
+                assert.deepEqual(row, { there: textOf(local), again: textOf(local), at: new Date(Number((instant - (((instant % 1000n) + 1000n) % 1000n)) / 1000n)) }, `${timeZone} ${instant}`);
             }
         }
     }
@@ -188,6 +188,8 @@ test('a Date that is not valid is an error that names the column', () => {
         assert.match(String(error.suggestion), /Use null/);
     }
     assert.equal(database.unregister('visits'), false);
+    // The microseconds of a result are cut off and never rounded up.
+    assert.deepEqual(database.querySync("SELECT TIMESTAMPTZ '9999-01-01 00:00:00.000992Z' AS at").toRows(), [{ at: new Date('9999-01-01T00:00:00.000Z') }]);
     // Whole seconds are exact for every year, and milliseconds until the year 4253.
     for (const text of ['9999-12-31T23:59:59.000Z', '4252-12-31T23:59:59.999Z', '0001-01-01T00:00:00.001Z']) {
         assert.deepEqual(database.querySync('SELECT ? AS at', [new Date(text)]).toRows(), [{ at: new Date(text) }]);
