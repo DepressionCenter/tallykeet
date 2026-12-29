@@ -241,3 +241,28 @@ export function createStatementGenerator(seed) {
 
     return () => (chance(0.55) ? plain() : grouped());
 }
+
+/**
+ * Replaces every number and every text value of a generated statement by a parameter. Equal values share
+ * one parameter, so that an expression in GROUP BY still matches the same expression in the SELECT list.
+ * A number such as 2e0 stays as it is, because JavaScript cannot tell it from the whole number 2 and SQL can.
+ * @param {string} sql A statement of createStatementGenerator, which writes no comment and no quoted name.
+ * @returns {{sql: string, params: Array<number|string>}} The statement with $1, $2, and so on, and the values in their order.
+ */
+export function withParameters(sql) {
+    /** @type {Map<string, number>} */
+    const numbers = new Map();
+    /** @type {Array<number|string>} */
+    const params = [];
+    const written = sql.replace(/'(?:[^']|'')*'|\b[0-9]+(?:e-?[0-9]+)?\b/g, (literal) => {
+        if (/e/.test(literal) && literal[0] !== "'" && Number.isSafeInteger(Number(literal))) {
+            return literal;
+        }
+        if (!numbers.has(literal)) {
+            params.push(literal[0] === "'" ? literal.slice(1, -1).replaceAll("''", "'") : Number(literal));
+            numbers.set(literal, params.length);
+        }
+        return `$${numbers.get(literal)}`;
+    });
+    return { sql: written, params };
+}

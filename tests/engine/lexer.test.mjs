@@ -2,7 +2,7 @@
 // tests/engine/lexer.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Tests for the lexer: token kinds, positions, quoting, numbers, comments, and errors that repeat no value.
 // Notes: See README file for documentation and full license information.
 //
@@ -76,9 +76,9 @@ test('a number can have a decimal point and an exponent', () => {
 });
 
 test('text between dollar signs is a text value, and other dollar and colon forms are parameters or operators', () => {
-    assert.deepEqual(kindsAndTexts("$$a'b$$ $tag$x $$ y$tag$ $1 ? :name a::b"), [
+    assert.deepEqual(kindsAndTexts("$$a'b$$ $tag$x $$ y$tag$ $1 ? :name @name a::b"), [
         [TOKEN_KINDS.TEXT, "a'b"], [TOKEN_KINDS.TEXT, 'x $$ y'], [TOKEN_KINDS.PARAMETER, '$1'], [TOKEN_KINDS.PARAMETER, '?'],
-        [TOKEN_KINDS.PARAMETER, ':name'], [TOKEN_KINDS.WORD, 'a'], [TOKEN_KINDS.OPERATOR, '::'], [TOKEN_KINDS.WORD, 'b']
+        [TOKEN_KINDS.PARAMETER, ':name'], [TOKEN_KINDS.PARAMETER, '@name'], [TOKEN_KINDS.WORD, 'a'], [TOKEN_KINDS.OPERATOR, '::'], [TOKEN_KINDS.WORD, 'b']
     ]);
 });
 

@@ -30,6 +30,7 @@ A decision record states one choice that the whole engine depends on, the reason
 | [0009](0009-empty-and-blank-values.md) | Empty and blank values | Accepted on 2026-12-28 |
 | [0010](0010-versions-and-built-files.md) | Versions, built files, and releases | Accepted on 2026-12-28 |
 | [0011](0011-registered-objects-that-run-code.md) | Registered objects that run code when they are read | Accepted on 2026-12-28 |
+| [0012](0012-parameters-and-inspection-statements.md) | Parameters, and statements that list objects | Takes effect when its pull request is merged |
 
 A record with the status "Proposed" takes effect when the pull request that adds it is merged. Until then it describes what the code of that pull request assumes.
 

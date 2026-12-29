@@ -23,7 +23,7 @@
 
 import { DEFAULT_SCHEMA, RELATION_KINDS } from '../core/catalog.js';
 import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js';
-import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
+import { ERROR_CODES, internalError, notImplemented, TallykeetError } from '../core/errors.js';
 import { FUNCTION_KINDS, REVIEW_STATUSES } from '../core/functions.js';
 import { LINEAGE_KINDS, LINEAGE_ROLES } from '../core/lineage.js';
 import { MISSING_LEVELS } from '../core/missing-values.js';
@@ -42,6 +42,7 @@ import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
  * @typedef {object} BindEnvironment
  * @property {import('../core/catalog.js').Catalog} catalog The relations of the session.
  * @property {import('../functions/registry.js').FunctionRegistry} functions The functions of the session.
+ * @property {Map<number|string, import('./bound.js').BoundConstant>} [parameters] The values of the parameters, by their keys. Absent for a statement without parameters.
  * @property {boolean} [allowExperimental] False when the host refuses functions whose method no statistician has reviewed. Defaults to true.
  */
 
@@ -77,12 +78,51 @@ export const MISSING_VALUE_FUNCTIONS = new Map([
     ['COALESCE_BLANK', { level: MISSING_LEVELS.BLANK, form: 'first' }]
 ]);
 
+// The scalar functions that the binder writes with parts of its own, so the function registry does not
+// hold them. ANY stands for one common type of the arguments, and "..." for more arguments of that type.
+/** @type {ReadonlyArray<{name: string, args: string, returns: string}>} */
+export const BINDER_FUNCTIONS = Object.freeze([
+    { name: 'COALESCE', args: 'ANY, ...', returns: 'ANY' },
+    { name: 'NULLIF', args: 'ANY, ANY', returns: 'ANY' },
+    ...[...MISSING_VALUE_FUNCTIONS].map(([name, { form }]) => (form === 'test'
+        ? { name, args: 'ANY', returns: SQL_TYPES.BOOLEAN }
+        : { name, args: form === 'replace' ? 'ANY, ANY' : 'ANY, ...', returns: 'ANY' }))
+]);
+
 /**
  * @param {SqlType} type
  * @returns {boolean} True for a type that a condition can have. An untyped NULL counts, because NULL is a truth value.
  */
 function isCondition(type) {
     return type.name === SQL_TYPES.BOOLEAN || isNullType(type);
+}
+
+/**
+ * Finds the relation that a statement names.
+ * @param {import('../sql/syntax.js').TableReference} reference
+ * @param {import('../core/catalog.js').Catalog} catalog
+ * @returns {import('../core/catalog.js').RelationEntry}
+ * @throws {TallykeetError} With the code UNKNOWN_RELATION when no relation has the name, and NOT_IMPLEMENTED for a kind that cannot be read yet.
+ */
+export function findRelation(reference, catalog) {
+    const { path, position } = reference;
+    if (path.length > 2) {
+        throw notImplemented('read a table through more than a schema name', { position });
+    }
+    const tableName = path[path.length - 1].name;
+    const schemaName = path.length === 2 ? path[0].name : DEFAULT_SCHEMA;
+    const found = catalog.get(tableName, schemaName);
+    if (found === undefined) {
+        throw new TallykeetError(ERROR_CODES.UNKNOWN_RELATION, `There is no table named "${tableName}".`, {
+            position,
+            suggestion: suggestNames(tableName, catalog.list({ schema: schemaName, includeHidden: true }).map((entry) => entry.name)) ??
+                'Register the table with the register method before you query it.'
+        });
+    }
+    if (found.kind !== RELATION_KINDS.TABLE) {
+        throw notImplemented(`read a ${found.kind}`, { position });
+    }
+    return found;
 }
 
 /**
@@ -107,25 +147,8 @@ export function bindSelect(statement, environment) {
     // The name by which the statement refers to the table: its alias, or else its own name.
     let tableQualifier = '';
     if (statement.from !== null) {
-        const path = statement.from.path;
-        if (path.length > 2) {
-            throw notImplemented('read a table through more than a schema name', { position: statement.from.position });
-        }
-        const tableName = path[path.length - 1].name;
-        const schemaName = path.length === 2 ? path[0].name : DEFAULT_SCHEMA;
-        const found = environment.catalog.get(tableName, schemaName);
-        if (found === undefined) {
-            throw new TallykeetError(ERROR_CODES.UNKNOWN_RELATION, `There is no table named "${tableName}".`, {
-                position: statement.from.position,
-                suggestion: suggestNames(tableName, environment.catalog.list({ schema: schemaName, includeHidden: true }).map((entry) => entry.name)) ??
-                    'Register the table with the register method before you query it.'
-            });
-        }
-        if (found.kind !== RELATION_KINDS.TABLE) {
-            throw notImplemented(`read a ${found.kind}`, { position: statement.from.position });
-        }
-        relation = found;
-        tableQualifier = matchKey(statement.from.alias === null ? found.name : statement.from.alias.name);
+        relation = findRelation(statement.from, environment.catalog);
+        tableQualifier = matchKey(statement.from.alias === null ? relation.name : statement.from.alias.name);
     }
     const tableColumns = relation === null ? [] : relation.columns;
     const tableLabel = relation === null ? '' : relation.name;
@@ -301,6 +324,31 @@ export function bindSelect(statement, environment) {
     /* ### Expressions ### */
 
     /**
+     * @param {import('../sql/syntax.js').ParameterReference} node
+     * @returns {import('./bound.js').BoundConstant}
+     */
+    const parameterValue = (node) => {
+        const value = environment.parameters === undefined ? undefined : environment.parameters.get(node.key);
+        if (value === undefined) {
+            throw internalError('The binder met a parameter that has no value.');
+        }
+        return value;
+    };
+
+    /**
+     * Refuses a parameter that stands alone in GROUP BY or ORDER BY. A parameter is a value and never names a
+     * column, so such a clause would do nothing, which is not what a person expects who passes a column name.
+     * @param {Expression} node
+     * @param {string} clause
+     */
+    const refuseBareParameter = (node, clause) => {
+        if (node.kind === 'parameter') {
+            throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `A parameter cannot choose the column for ${clause}, because a parameter is a value and never a name.`,
+                { position: node.position, suggestion: `Write the column in ${clause}. If a person chooses the column, compare the choice with a list of allowed names first.` });
+        }
+    };
+
+    /**
      * @param {import('../sql/syntax.js').NumberLiteral} node
      * @returns {BoundExpression}
      */
@@ -343,8 +391,8 @@ export function bindSelect(statement, environment) {
         if (node.operator === '+' || isNullType(operand.type)) {
             return operand;
         }
-        if (operand.kind === 'constant' && typeof operand.value === 'number') {
-            // A negative number is written as a sign and a number, and it is one value.
+        if (operand.kind === 'constant' && typeof operand.value === 'number' && operand.parameter === undefined) {
+            // A negative number is written as a sign and a number, and it is one value. A parameter is a value of its own.
             const value = -operand.value;
             return { kind: 'constant', value, type: operand.type.name === SQL_TYPES.DOUBLE ? DOUBLE : value >= MIN_INTEGER && value <= MAX_INTEGER ? INTEGER : BIGINT };
         }
@@ -572,6 +620,8 @@ export function bindSelect(statement, environment) {
                 return { kind: 'constant', value: node.value, type: BOOLEAN };
             case 'null':
                 return { kind: 'constant', value: null, type: NULL_TYPE };
+            case 'parameter':
+                return parameterValue(node);
             case 'column':
                 return bindColumn(node, context);
             case 'unary':
@@ -624,6 +674,7 @@ export function bindSelect(statement, environment) {
         if (node.kind === 'number') {
             throw notImplemented('group by the position of a column', { position: node.position, suggestion: 'Write the column or its alias in GROUP BY.' });
         }
+        refuseBareParameter(node, 'GROUP BY');
         return bindExpression(node, { clause: 'GROUP BY', visibleAliases: everyAlias, aggregates: 'forbidden' });
     });
 
@@ -688,6 +739,7 @@ export function bindSelect(statement, environment) {
         if (node.kind === 'number') {
             throw notImplemented('order by the position of a column', { position: node.position, suggestion: 'Write the column or its alias in ORDER BY.' });
         }
+        refuseBareParameter(node, 'ORDER BY');
         if (node.kind === 'column' && node.path.length === 1) {
             // A plain name in ORDER BY means a column of the result first, as the SQL standard rules.
             const matches = itemsByName.get(matchKey(node.path[0].name)) ?? [];
@@ -826,13 +878,21 @@ export function bindSelect(statement, environment) {
     /* ### Row limits and notes ### */
 
     /**
-     * @param {import('../sql/syntax.js').NumberLiteral|null} node
+     * @param {import('../sql/syntax.js').SelectStatement['limit']} node
      * @param {string} clause
      * @returns {number|null}
      */
     const rowCountOf = (node, clause) => {
         if (node === null) {
             return null;
+        }
+        if (node.kind === 'parameter') {
+            const { value } = parameterValue(node);
+            if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+                throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `The value of the parameter after ${clause} must be a whole number that is not negative.`,
+                    { position: node.position });
+            }
+            return value;
         }
         const count = Number(node.text);
         if (!Number.isSafeInteger(count)) {

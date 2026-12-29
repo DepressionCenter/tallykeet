@@ -98,11 +98,12 @@ export function databaseOf(tables) {
  * Runs a statement on the calling thread of the engine.
  * @param {Database} database
  * @param {string} sql
+ * @param {Array<unknown>} [params] The values of the parameters of the statement.
  * @returns {Outcome}
  */
-export function runOnEngine(database, sql) {
+export function runOnEngine(database, sql, params) {
     try {
-        return outcomeOf(database.querySync(sql));
+        return outcomeOf(database.querySync(sql, params));
     } catch (error) {
         return failed(error);
     }
@@ -126,11 +127,12 @@ export async function runOnEngineAsync(database, sql) {
  * Runs a statement on the slow interpreter.
  * @param {Record<string, Array<Record<string, unknown>>>} tables
  * @param {string} sql
+ * @param {Array<unknown>} [params] The values of the parameters of the statement.
  * @returns {Outcome}
  */
-export function runOnInterpreter(tables, sql) {
+export function runOnInterpreter(tables, sql, params) {
     try {
-        const result = runSlowly(sql, tables);
+        const result = runSlowly(sql, tables, params);
         return { error: null, columns: result.columns, rows: result.rows, diagnostics: countsByCode(result.diagnostics), ordered: result.ordered };
     } catch (error) {
         return failed(error);

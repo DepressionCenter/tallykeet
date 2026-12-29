@@ -2,7 +2,7 @@
 // src/sql/parser.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Reads one SQL statement into a syntax tree, and says exactly which part of the language is not built.
 // Notes: See README file for documentation and full license information.
 //
@@ -55,14 +55,19 @@ const UNBUILT_STATEMENTS = new Map([
     ['REFRESH', 'refresh a materialized view'],
     ['COMMENT', 'store a comment with SQL'],
     ['CALL', 'call a saved query'],
-    ['EXPLAIN', 'explain a statement'],
     ['PROFILE', 'profile a table'],
     ['SUMMARIZE', 'summarize a table'],
     ['PIVOT', 'pivot a table'],
-    ['UNPIVOT', 'unpivot a table'],
-    ['SHOW', 'list catalog objects with SHOW'],
-    ['DESCRIBE', 'describe a table with SQL']
+    ['UNPIVOT', 'unpivot a table']
 ]);
+
+// What SHOW can list, by the word after it.
+/** @type {Map<string, 'tables'|'functions'>} */
+const SHOW_SUBJECTS = new Map([['TABLES', 'tables'], ['FUNCTIONS', 'functions']]);
+const UNBUILT_SHOW_SUBJECTS = new Set(['QUERIES', 'ADDINS', 'VIEWS', 'COLUMNS', 'SCHEMAS']);
+
+// The largest number that a parameter such as $1 can have.
+const MAX_PARAMETER_NUMBER = 65535;
 
 // Forms that look like a function call and need their own syntax.
 const UNBUILT_CALL_FORMS = new Map([
@@ -89,11 +94,11 @@ export const MAX_EXPRESSION_DEPTH = 200;
  * Reads one statement into a syntax tree.
  *
  * The parser accepts a SELECT over one table, with WHERE, GROUP BY, HAVING, ORDER BY,
- * LIMIT, and OFFSET. Any other part of SQL ends with an error, and nothing is skipped
+ * LIMIT, and OFFSET, and the statements SHOW, DESCRIBE, and EXPLAIN. Any other part of SQL ends with an error, and nothing is skipped
  * silently: a planned part that is not built gives the code NOT_IMPLEMENTED, and text
  * that is not SQL gives the code PARSE_ERROR.
  * @param {string} sql One statement. A semicolon at the end is allowed.
- * @returns {import('./syntax.js').SelectStatement} The syntax tree, with source positions.
+ * @returns {import('./syntax.js').ParsedStatement} The syntax tree, with source positions, and the parameters of the statement.
  * @throws {TallykeetError} With the code PARSE_ERROR, MULTIPLE_STATEMENTS, or NOT_IMPLEMENTED.
  *     No message repeats a text value or a number from the statement.
  */
@@ -101,6 +106,10 @@ export function parseStatement(sql) {
     const tokens = tokenize(sql);
     let index = 0;
     let depth = 0;
+    /** @type {import('./syntax.js').ParameterList} */
+    const parameters = { style: 'none', keys: [] };
+    /** @type {Set<number|string>} */
+    const parameterKeys = new Set();
 
     /* ### Token helpers ### */
 
@@ -200,6 +209,40 @@ export function parseStatement(sql) {
         }
         index += 1;
         return { name: token.text, quoted: token.kind === TOKEN_KINDS.QUOTED_NAME, position: positionOf(token) };
+    };
+
+    /**
+     * Reads a parameter and notes it in the list of the statement.
+     * @returns {import('./syntax.js').ParameterReference}
+     */
+    const parseParameter = () => {
+        const token = advance();
+        const position = positionOf(token);
+        const style = token.text === '?' ? 'question' : token.text[0] === '$' ? 'number' : 'name';
+        if (parameters.style !== 'none' && parameters.style !== style) {
+            throw new TallykeetError(ERROR_CODES.PARSE_ERROR,
+                `The statement mixes two ways to write a parameter. The second one starts at line ${token.line}, column ${token.column}.`,
+                { position, suggestion: 'Use one way in the whole statement: ?, numbers such as $1, or names such as :site.' });
+        }
+        parameters.style = style;
+        /** @type {number|string} */
+        let key;
+        if (style === 'question') {
+            key = parameters.keys.length + 1;
+        } else if (style === 'number') {
+            key = Number(token.text.slice(1));
+            if (key < 1 || key > MAX_PARAMETER_NUMBER) {
+                throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `The number of a parameter must be from 1 to ${MAX_PARAMETER_NUMBER}.`,
+                    { position, suggestion: 'Write $1 for the first value.' });
+            }
+        } else {
+            key = token.text.slice(1);
+        }
+        if (!parameterKeys.has(key)) {
+            parameterKeys.add(key);
+            parameters.keys.push(key);
+        }
+        return { kind: 'parameter', key, position };
     };
 
     /* ### Expressions, from the loosest operator to the tightest ### */
@@ -368,7 +411,7 @@ export function parseStatement(sql) {
             return { kind: 'text', value: token.text, position };
         }
         if (token.kind === TOKEN_KINDS.PARAMETER) {
-            throw unbuilt('bind parameters', token);
+            return parseParameter();
         }
         if (isOperator(token, '(')) {
             index += 1;
@@ -496,7 +539,7 @@ export function parseStatement(sql) {
             throw unbuilt('use a subquery in FROM', start);
         }
         if (start.kind === TOKEN_KINDS.PARAMETER) {
-            throw unbuilt('bind parameters', start);
+            throw unbuilt('read a table that is passed as a parameter', start);
         }
         const path = [parseIdentifier('a table name')];
         while (acceptOperator('.')) {
@@ -540,20 +583,74 @@ export function parseStatement(sql) {
     };
 
     /**
-     * Reads the whole number after LIMIT or OFFSET.
+     * Reads the whole number after LIMIT or OFFSET, or the parameter that stands for it.
      * @param {string} clause The clause name, for the error message.
-     * @returns {import('./syntax.js').NumberLiteral}
+     * @returns {import('./syntax.js').NumberLiteral|import('./syntax.js').ParameterReference}
      */
     const parseRowCount = (clause) => {
         const token = peek();
+        if (token.kind === TOKEN_KINDS.PARAMETER) {
+            return parseParameter();
+        }
         if (token.kind !== TOKEN_KINDS.NUMBER || !/^[0-9]+$/.test(token.text)) {
-            if (token.kind === TOKEN_KINDS.PARAMETER) {
-                throw unbuilt('bind parameters', token);
-            }
             throw unexpected(token, `a whole number after ${clause}`);
         }
         index += 1;
         return { kind: 'number', text: token.text, form: 'integer', position: positionOf(token) };
+    };
+
+    /**
+     * Reads a SELECT that is the whole statement or the last part of one.
+     * @returns {import('./syntax.js').SelectStatement}
+     */
+    const parseWholeSelect = () => {
+        const statement = parseSelect();
+        const after = peek();
+        if (after.kind === TOKEN_KINDS.WORD && SET_OPERATION_WORDS.has(after.upper)) {
+            throw unbuilt('combine statements with UNION, INTERSECT, or EXCEPT', after);
+        }
+        return statement;
+    };
+
+    /** @returns {import('./syntax.js').ShowStatement} */
+    const parseShow = () => {
+        const showToken = advance();
+        const token = peek();
+        const subject = token.kind === TOKEN_KINDS.WORD ? SHOW_SUBJECTS.get(token.upper) : undefined;
+        if (subject === undefined) {
+            if (token.kind === TOKEN_KINDS.WORD && UNBUILT_SHOW_SUBJECTS.has(token.upper)) {
+                throw unbuilt(`list ${token.upper.toLowerCase()} with SHOW`, token);
+            }
+            throw unexpected(token, 'the word TABLES or the word FUNCTIONS');
+        }
+        index += 1;
+        return { kind: 'show', subject, position: positionOf(showToken) };
+    };
+
+    /** @returns {import('./syntax.js').DescribeStatement} */
+    const parseDescribe = () => {
+        const describeToken = advance();
+        if (isWord(peek(), 'SELECT')) {
+            return { kind: 'describe', target: parseWholeSelect(), position: positionOf(describeToken) };
+        }
+        const start = peek();
+        const path = [parseIdentifier('a table name or a SELECT statement')];
+        while (acceptOperator('.')) {
+            path.push(parseIdentifier('a table name after the period'));
+        }
+        return { kind: 'describe', target: { path, alias: null, position: positionOf(start) }, position: positionOf(describeToken) };
+    };
+
+    /** @returns {import('./syntax.js').ExplainStatement} */
+    const parseExplain = () => {
+        const explainToken = advance();
+        if (isWord(peek(), 'ANALYZE')) {
+            throw unbuilt('measure a statement with EXPLAIN ANALYZE', peek());
+        }
+        if (!isWord(peek(), 'SELECT')) {
+            throw unexpected(peek(), 'a SELECT statement');
+        }
+        return { kind: 'explain', statement: parseWholeSelect(), position: positionOf(explainToken) };
     };
 
     /** @returns {import('./syntax.js').SelectStatement} */
@@ -616,9 +713,9 @@ export function parseStatement(sql) {
             } while (acceptOperator(','));
         }
 
-        /** @type {import('./syntax.js').NumberLiteral|null} */
+        /** @type {import('./syntax.js').SelectStatement['limit']} */
         let limit = null;
-        /** @type {import('./syntax.js').NumberLiteral|null} */
+        /** @type {import('./syntax.js').SelectStatement['offset']} */
         let offset = null;
         for (;;) {
             if (limit === null && acceptWord('LIMIT')) {
@@ -644,7 +741,17 @@ export function parseStatement(sql) {
     if (first.kind === TOKEN_KINDS.END) {
         throw new TallykeetError(ERROR_CODES.PARSE_ERROR, 'The statement is empty.', { position: positionOf(first), suggestion: 'Write a statement, such as SELECT 1 AS one.' });
     }
-    if (!isWord(first, 'SELECT')) {
+    /** @type {import('./syntax.js').Statement} */
+    let statement;
+    if (isWord(first, 'SELECT')) {
+        statement = parseWholeSelect();
+    } else if (isWord(first, 'SHOW')) {
+        statement = parseShow();
+    } else if (isWord(first, 'DESCRIBE') || isWord(first, 'DESC')) {
+        statement = parseDescribe();
+    } else if (isWord(first, 'EXPLAIN')) {
+        statement = parseExplain();
+    } else {
         const operation = first.kind === TOKEN_KINDS.WORD ? UNBUILT_STATEMENTS.get(first.upper) : undefined;
         if (operation !== undefined) {
             throw unbuilt(operation, first);
@@ -653,11 +760,6 @@ export function parseStatement(sql) {
             throw unbuilt('run a statement in parentheses', first);
         }
         throw unexpected(first, 'the word SELECT at the start of the statement');
-    }
-    const statement = parseSelect();
-    const afterSelect = peek();
-    if (afterSelect.kind === TOKEN_KINDS.WORD && SET_OPERATION_WORDS.has(afterSelect.upper)) {
-        throw unbuilt('combine statements with UNION, INTERSECT, or EXCEPT', afterSelect);
     }
     let sawSemicolon = false;
     while (acceptOperator(';')) {
@@ -672,5 +774,5 @@ export function parseStatement(sql) {
         }
         throw unexpected(last, 'the end of the statement');
     }
-    return statement;
+    return { statement, parameters };
 }
