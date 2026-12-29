@@ -193,13 +193,14 @@ A TIMESTAMP WITH TIME ZONE is a JavaScript `Date` in a row. A DATE, a TIME, and 
 
 The `lineage` of a column lists the table columns behind it. Each entry names the table and the column, and it says whether the value flows into the result or only filters, groups, or orders the rows.
 
-The engine reports three diagnostics today.
+The engine reports four diagnostics today.
 
 | Code | Meaning |
 |---|---|
 | `division_by_zero` | A division by zero gave NULL. The count is the number of rows. |
 | `experimental_function` | The statement used a function whose method no statistician has reviewed. The property `function` holds its name. See "Experimental functions" below. |
 | `alias_reuse` | The statement used a `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, or a later `SELECT` item. SQL Server rejects that. |
+| `unstable_frame_order` | A window function such as `ROW_NUMBER` met rows that tie in the order of its window. The count is the number of such rows. See "Compute over neighboring rows" below. |
 
 ### SQL that the engine runs
 
@@ -224,11 +225,12 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - The functions for empty and blank values in "Clean empty and blank values" below, and `STARTSWITH`, `ENDSWITH`, `STARTSWITH_BLANK`, and `ENDSWITH_BLANK`
 - The mathematical function `INV_LOGIT`, which is experimental
 - The aggregates `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX`
+- The window functions `ROW_NUMBER`, `LAG`, and `SUM` with `OVER`, `PARTITION BY`, and `ORDER BY`
 - A `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, and later `SELECT` items
 - Parameters, in place of a value and after `LIMIT` and `OFFSET`
 - `SHOW TABLES`, `SHOW FUNCTIONS`, `DESCRIBE`, and `EXPLAIN`
 
-Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Subqueries that use a column of the query around them, `INTERSECT`, `EXCEPT`, window functions, `DISTINCT` inside an aggregate, `LIKE`, the multiplication of DECIMAL values, and `CAST` between a DOUBLE and text are among the parts that are not built.
+Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Subqueries that use a column of the query around them, `INTERSECT`, `EXCEPT`, other window functions and frames, `DISTINCT` inside an aggregate, `LIKE`, the multiplication of DECIMAL values, and `CAST` between a DOUBLE and text are among the parts that are not built.
 
 ### Combine tables
 
@@ -289,6 +291,42 @@ console.log(database.querySync(`
 - A subquery cannot use a column of the query around it yet. Compute the values for every key in a subquery in `FROM`, and join it.
 
 [Decision 0019](decisions/0019-set-operations-and-subqueries.md) has the full rules.
+
+### Compute over neighboring rows
+
+A window function computes a value for each row from other rows, and it keeps every row. `PARTITION BY` says which rows belong together, and `ORDER BY` says in which order the function takes them.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+database.register('walks', [
+    { person: 'P01', day: 1, steps: 4000 },
+    { person: 'P01', day: 2, steps: 6500 },
+    { person: 'P02', day: 1, steps: 3000 }
+]);
+const result = database.querySync(`
+    SELECT person, day,
+           ROW_NUMBER() OVER (PARTITION BY person ORDER BY day) AS visit,
+           steps - LAG(steps) OVER (PARTITION BY person ORDER BY day) AS change,
+           SUM(steps) OVER (PARTITION BY person ORDER BY day) AS so_far,
+           SUM(steps) OVER (PARTITION BY person) AS total
+    FROM walks ORDER BY person, day
+`);
+console.log(result.toRows());
+// { person: 'P01', day: 1, visit: 1, change: null, so_far: 4000, total: 10500 }
+// { person: 'P01', day: 2, visit: 2, change: 2500, so_far: 10500, total: 10500 }
+// { person: 'P02', day: 1, visit: 1, change: null, so_far: 3000, total: 3000 }
+```
+
+- `LAG(x)` is the value of the row before. `LAG(x, 7)` goes back seven rows, which is seven days only when no day is missing. `LAG(x, 1, 0)` gives 0 where there is no earlier row.
+- `SUM(x)` with `ORDER BY` is a running total. Rows with equal sort keys all get the total up to the last of them.
+- When rows tie in the order of the window, `ROW_NUMBER` and `LAG` take them in the order in which they arrived, and the result has the diagnostic `unstable_frame_order`. Add a column to the `ORDER BY` of the window that tells the rows apart.
+- A window function cannot stand in `WHERE`. To keep the first row of each person, compute `ROW_NUMBER` in a subquery and write `WHERE visit = 1` around it.
+- In a statement with `GROUP BY`, a window reads the groups. `SUM(SUM(steps)) OVER ()` is the total of all groups.
+- A window does not sort the result. Write `ORDER BY` at the end of the statement for that.
+
+[Decision 0020](decisions/0020-window-functions.md) has the full rules.
 
 ### Work with dates and times
 

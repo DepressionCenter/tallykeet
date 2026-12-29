@@ -28,7 +28,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createCatalog } from '../../src/catalog/memory-catalog.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from '../../src/core/catalog.js';
-import { FUNCTION_KINDS } from '../../src/core/functions.js';
+import { FUNCTION_KINDS, REVIEW_STATUSES } from '../../src/core/functions.js';
 import { createTimeZone } from '../../src/core/time-zones.js';
 import { createExecutionContext, runPlan } from '../../src/exec/driver.js';
 import { PIECE_ROWS, sortRows } from '../../src/exec/sort-rows.js';
@@ -241,6 +241,17 @@ test('a window changes neither the rows nor their order, and rows that tie count
     assert.deepEqual(rowsOf('SELECT id, LAG(id) OVER (ORDER BY g) AS before, ROW_NUMBER() OVER () AS place FROM t'), [[4, null, 1], [2, 5, 2], [3, 4, 3], [1, 2, 4], [5, 3, 5]]);
 });
 
+test('NULL sort keys come last in both directions, and two windows that differ only in that place are two windows', () => {
+    // The row 2 has the sort key NULL. Decision record 0003 puts NULL last unless the statement says otherwise.
+    assert.deepEqual(rowsOf('SELECT id, ROW_NUMBER() OVER (ORDER BY n) AS a, ROW_NUMBER() OVER (ORDER BY n DESC) AS b, ROW_NUMBER() OVER (ORDER BY n DESC NULLS FIRST) AS c, ROW_NUMBER() OVER (ORDER BY n NULLS FIRST) AS d FROM t ORDER BY id'),
+        [[1, 1, 4, 5, 2], [2, 5, 5, 1, 1], [3, 4, 1, 2, 5], [4, 3, 2, 3, 4], [5, 2, 3, 4, 3]]);
+});
+
+test('the value and the default of LAG get one common type', () => {
+    assert.deepEqual(rowsOf("SELECT LAG(DATE '2026-03-01', 1, '2026-02-28') OVER (ORDER BY id) AS a, LAG(DATE '2026-03-01', 1, TIMESTAMP '2026-02-28 12:00:00') OVER (ORDER BY id) AS b FROM t WHERE id < 3 ORDER BY a"),
+        [['2026-02-28', '2026-02-28 12:00:00'], ['2026-03-01', '2026-03-01 00:00:00']]);
+});
+
 test('a function that counts rows reports how many rows tie, and a sum over peers reports nothing', () => {
     const code = 'unstable_frame_order';
     assert.deepEqual(notesOf('SELECT ROW_NUMBER() OVER (PARTITION BY g ORDER BY day) AS place FROM t'), [[code, 2]]);
@@ -268,9 +279,9 @@ test('a running sum of whole numbers is exact, and it fails when the sum of one 
     const largest = Number.MAX_SAFE_INTEGER;
     const database = new Database();
     database.register('w', [{ i: 1, v: largest }, { i: 2, v: -largest }, { i: 3, v: 3 }]);
-    database.register('over', [{ i: 1, v: largest }, { i: 2, v: 1 }, { i: 3, v: -5 }]);
+    database.register('over', [{ i: 1, v: largest }, { i: 2, v: 2 }, { i: 3, v: -6 }]);
     assert.deepEqual(rowsOf('SELECT SUM(v) OVER (ORDER BY i) AS s FROM w', database), [[largest], [0], [3]]);
-    // The sum of all three rows fits, and the sum of the first two does not.
+    // The sum of all three rows fits. The sum of the first two is 2 to the power of 53 plus 1, which a DOUBLE cannot hold.
     assert.deepEqual(rowsOf('SELECT SUM(v) OVER () AS s FROM over', database), [[largest - 4], [largest - 4], [largest - 4]]);
     failure('SELECT SUM(v) OVER (ORDER BY i) AS s FROM over', ERROR_CODES.NUMERIC_OVERFLOW, /SUM/, undefined, database);
 });
@@ -340,6 +351,26 @@ test('a window counts the memory that it holds and gives it back', () => {
     failure('SELECT MAX(i) AS top FROM (SELECT i, LAG(note) OVER (ORDER BY i) AS before FROM n) AS q', ERROR_CODES.RESOURCE_LIMIT, /memory/, undefined, texts);
 });
 
+test('the steps of a plan with windows give back all the memory that they reserve', () => {
+    const catalog = createCatalog();
+    const source = createObjectRowsSource('m', Array.from({ length: 5000 }, (_, i) => ({ i, k: `${i % 7}` })));
+    catalog.put({ schema: DEFAULT_SCHEMA, name: 'm', kind: RELATION_KINDS.TABLE, columns: source.describe().schema, revision: 1, hidden: false, source });
+    const { root } = prepareStatement('SELECT SUM(i) OVER (PARTITION BY k ORDER BY i) AS s, LAG(k) OVER (ORDER BY i DESC) AS b FROM m', undefined,
+        { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0 });
+    const real = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 1e8, timeMs: 60000 } }).context;
+    let held = 0;
+    let most = 0;
+    const context = {
+        ...real,
+        reserve(/** @type {number} */ bytes) { held += bytes; most = Math.max(most, held); real.reserve(bytes); },
+        release(/** @type {number} */ bytes) { held -= bytes; real.release(bytes); }
+    };
+    // The driver closes the plan too.
+    runPlan(root, context, () => {});
+    assert.ok(most > 5000 * 8);
+    assert.equal(held, 0);
+});
+
 test('a statement can be cancelled, and it meets its time limit, in the middle of one large partition', async () => {
     const batches = 120;
     const random = createRandom(9);
@@ -359,6 +390,10 @@ test('a statement can be cancelled, and it meets its time limit, in the middle o
     // One check for each batch that is read and one for each that is returned. The others are inside the one partition.
     const inside = patient.checks - 2 * batches;
     assert.ok(inside > 30, `The driver could stop the statement only ${inside} times inside the partition.`);
+    // Without a sort, only the work of the function itself is divided.
+    const unsorted = signalAt(Infinity);
+    database.querySync('SELECT SUM(r) OVER () AS s FROM m', undefined, { signal: unsorted });
+    assert.ok(unsorted.checks - 2 * batches >= 2 * Math.floor(batches * 2048 / PIECE_ROWS), `The driver could stop the statement only ${unsorted.checks - 2 * batches} times.`);
     for (const stopAt of [batches + 10, batches + Math.floor(inside * 0.9)]) {
         const signal = signalAt(stopAt);
         assert.throws(() => database.querySync(sql, undefined, { signal }), (error) => error instanceof TallykeetError && error.code === ERROR_CODES.CANCELLED.code);
@@ -436,4 +471,11 @@ test('a definition alone adds a window function, and the part overFrame alone le
         assert.equal(diagnostics.length > 0, entry.id === 'first-last', entry.id);
     }
     assert.equal(functions.kindOf('rank'), FUNCTION_KINDS.WINDOW);
+
+    // A definition can wait for a review, like that of any other function.
+    const waiting = createFunctionRegistry(added.map((entry) => ({ ...entry, status: REVIEW_STATUSES.EXPERIMENTAL })));
+    const environment = { catalog, functions: waiting, timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0 };
+    const sql = 'SELECT RANK() OVER (ORDER BY id) AS r FROM walks';
+    assert.deepEqual(prepareStatement(sql, undefined, environment).diagnostics.map((note) => [note.code, note.function]), [['experimental_function', 'RANK']]);
+    assert.throws(() => prepareStatement(sql, undefined, { ...environment, allowExperimental: false }), (error) => error instanceof TallykeetError && error.code === ERROR_CODES.UNSUPPORTED_FEATURE.code);
 });

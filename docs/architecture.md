@@ -41,7 +41,7 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | `build` | The build of the current source. `npm run build` creates it, and Git ignores it. |
 | `docs/spec` | The technical specification, one page per section. It describes the planned design. |
 | `docs/decisions` | The decisions that the whole engine depends on. |
-| `docs/design` | Design notes for parts that are planned and need a design of their own first. |
+| `docs/design` | Design notes for parts that are more work than one pull request. Each says which parts exist. |
 | `docs/methods` | One method sheet for each statistical or mathematical function. |
 | `docs/templates` | Templates for a work package, a method sheet, and a fixture file. |
 | `skills` | Instructions for coding agents. `skills/project-preferences/SKILL.md` holds the rules that are specific to Tallykeet. |
@@ -65,7 +65,7 @@ A statement passes through six stages. Each stage has one entry function.
 
 `src/statement.js` takes a statement through these stages. It pairs the parameters with their values before the binder runs, in `src/plan/parameters.js`, and the binder treats each one as a constant. The binder also puts the time of the clock in the place of a function such as `NOW()`, from one reading for the whole statement. `SHOW`, `DESCRIBE`, and `EXPLAIN` become a small table that holds their rows, and the same executor reads it.
 
-The plan of a statement is a tree, read from the sources upward: the scans, subqueries, and joins of `FROM`, filter for `WHERE`, hash aggregate, filter for `HAVING`, project, distinct, sort, and limit. The planner leaves out a step that the statement does not need. A scan reads only the columns that the statement uses.
+The plan of a statement is a tree, read from the sources upward: the scans, subqueries, and joins of `FROM`, filter for `WHERE`, hash aggregate, filter for `HAVING`, windows, project, distinct, sort, and limit. The planner leaves out a step that the statement does not need. A scan reads only the columns that the statement uses.
 
 ### Relations in FROM
 
@@ -89,7 +89,13 @@ A subquery in an expression is a bound query in the list `subqueries` of the `SE
 
 `prepareStatement` accepts a list of rules, so a test can run a statement without them. No option of the `Database` does that.
 
-**Planned:** section 7 of the specification also designs a normalizer, more rules for the optimizer, joins by a range of time, and window functions. None of them is built.
+**Planned:** section 7 of the specification also designs a normalizer, more rules for the optimizer, and joins by a range of time. None of them is built.
+
+### Window functions
+
+`src/sql/window-syntax.js` reads the words after `OVER`, and `src/plan/windows.js` binds them. The binder collects the window functions of a statement in one step that comes after `HAVING`. That step adds one column for each function to the rows that reach it. The planner makes one operator for each different pair of partition and order, so functions with the same pair share one sort.
+
+The operator in `src/exec/operators/window.js` keeps its input and moves only row numbers, so the rows leave in the order in which they came. It knows no function by name. The registry says how each one computes its result, and `src/exec/window-functions.js` runs that definition. `ROW_NUMBER`, `LAG`, and `SUM` exist, with the frame that a window has by default. [Decision 0020](decisions/0020-window-functions.md) has the rules, and the [design note on frames](design/window-frames.md) describes the planned frames.
 
 ### Data in the executor
 
@@ -149,6 +155,8 @@ Each of these files is written as the example for more of its kind.
 | An importer for a file format | `src/addins/json-lines.js` | One line in the constructor of the `Database`. [Add an importer](how-to/add-an-importer.md) has the rules. |
 | An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | A definition in the slow interpreter, and a call in the statement generator |
 | A type of values | The entry of `INTERVAL` in `src/exec/storage.js` for a type with several arrays, or `src/core/decimals.js` for a type with parameters | `storageOf` in `src/core/type-rules.js`, the conversions in `src/core/conversions.js`, the binder, the slow interpreter, and the statement generator |
+| A window function | An entry of `src/functions/windows.js`. `ROW_NUMBER` needs only the place of the row, and `LAG` reads another row. | A definition in the slow interpreter, a call in the statement generator, and the list of functions that are not built in `src/plan/windows.js` |
+| An aggregate that can be used with `OVER` | The part `overFrame` of `SUM` in `src/functions/aggregates.js` | A call in the statement generator |
 | An operator that works one batch at a time | `src/exec/operators/filter.js` | The planner |
 | An operator that reads all of its input first | `src/exec/operators/aggregate.js` | The planner |
 | A diagnostic that counts rows | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |
@@ -172,7 +180,7 @@ Each file under `src/core` describes one kind of thing that the parts of the eng
 | `columns.js` | A column of values with its NULL bitmap, and a batch of columns |
 | `catalog.js` | Tables, views, materialized views, saved queries, and remote relations |
 | `sources.js` | A data source, which gives the engine batches of columns on the calling thread or asynchronously |
-| `functions.js` | An entry of the function registry: a scalar function, an aggregate, or a table function |
+| `functions.js` | An entry of the function registry: a scalar function, an aggregate, a window function, or a table function |
 | `operators.js` | A step of a query plan, the `NOT_READY` answer, and the two programs that run a plan |
 | `errors.js` | The error class, the error categories, and the stable error codes |
 | `diagnostics.js` | A note that a successful query returns about its own result |
@@ -206,6 +214,8 @@ You now know where each kind of file belongs, which stages a statement passes th
 - [Decision 0010: Versions, built files, and releases](decisions/0010-versions-and-built-files.md)
 - [Decision 0019: Set operations, DISTINCT, and subqueries in expressions](decisions/0019-set-operations-and-subqueries.md)
 - [Design note: Correlated subqueries](design/correlated-subqueries.md)
+- [Decision 0020: Window functions](decisions/0020-window-functions.md)
+- [Design note: Window functions and frames](design/window-frames.md)
 - [Decision 0008: Parts of an expression that are computed](decisions/0008-parts-of-an-expression-that-are-computed.md)
 - [Check a change before you commit](how-to/check-a-change.md)
 - [Run the test harness](how-to/run-the-test-harness.md)

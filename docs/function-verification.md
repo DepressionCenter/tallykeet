@@ -33,7 +33,7 @@ No check here is a claim that a function suits a study. The engine makes no clai
 | Function | Kind | Reference check | AI cross-model review | Data architect or software engineer | Statistician or mathematician |
 |---|---|---|---|---|---|
 | `COUNT` | Aggregate | DuckDB, by SQL probes | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9) | Help wanted | Help wanted |
-| `SUM` | Aggregate | DuckDB, by SQL probes. With `OVER`: PostgreSQL, by a fixture file. | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9). With `OVER`: [Pull request 9999](https://github.com/DepressionCenter/tallykeet/pull/9999). | Help wanted | Help wanted |
+| `SUM` | Aggregate | DuckDB, by SQL probes. With `OVER`: PostgreSQL, by a fixture file. | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9). With `OVER`: [Pull request 25](https://github.com/DepressionCenter/tallykeet/pull/25). | Help wanted | Help wanted |
 | `AVG` | Aggregate | DuckDB, by SQL probes | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9) | Help wanted | Help wanted |
 | `MIN` | Aggregate | DuckDB, by SQL probes | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9) | Help wanted | Help wanted |
 | `MAX` | Aggregate | DuckDB, by SQL probes | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9) | Help wanted | Help wanted |
@@ -70,8 +70,8 @@ No check here is a claim that a function suits a study. The engine makes no clai
 | `TIME_BETWEEN` | Date arithmetic | PostgreSQL, by a fixture file | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
 | `YESTERDAY` | Clock | Tests with a fixed clock | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
 | `TOMORROW` | Clock | Tests with a fixed clock | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
-| `ROW_NUMBER` | Window function | PostgreSQL, by a fixture file | [Pull request 9999](https://github.com/DepressionCenter/tallykeet/pull/9999) | Help wanted | Not needed |
-| `LAG` | Window function | PostgreSQL, by a fixture file | [Pull request 9999](https://github.com/DepressionCenter/tallykeet/pull/9999) | Help wanted | Not needed |
+| `ROW_NUMBER` | Window function | PostgreSQL, by a fixture file | [Pull request 25](https://github.com/DepressionCenter/tallykeet/pull/25) | Help wanted | Not needed |
+| `LAG` | Window function | PostgreSQL, by a fixture file | [Pull request 25](https://github.com/DepressionCenter/tallykeet/pull/25) | Help wanted | Not needed |
 
 `STARTS_WITH` and `ENDS_WITH` are other names for `STARTSWITH` and `ENDSWITH`, and the same rows cover them.
 
