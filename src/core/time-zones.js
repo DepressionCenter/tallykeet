@@ -33,8 +33,11 @@ import { daysOf, MICROS_PER_DAY, MICROS_PER_SECOND, SECONDS_PER_DAY } from './ca
  * @property {(instant: number) => number} offsetAt Returns the seconds by which the local clock is ahead of UTC at an instant.
  * @property {(instant: number) => number} toLocal Returns the local time of an instant.
  * @property {(local: number) => number} toInstant Returns the instant of a local time. A local time that the clocks show
- *     twice means the second time, and one that the clocks skip is read with the offset before the change. DuckDB and
- *     PostgreSQL follow the same two rules.
+ *     twice means the second time, and one that the clocks skip is read with the offset before the change. PostgreSQL
+ *     follows the same two rules.
+ * @property {(local: number) => number} toStart Returns the instant at which a local hour, day, or longer unit starts.
+ *     It is the instant of toInstant. For a time that the clocks skip, it is the instant of the change, because the
+ *     unit then starts with the first time that the clocks show in it.
  */
 
 /**
@@ -59,7 +62,7 @@ export function createTimeZone(name) {
         timeZone: name, hourCycle: 'h23', era: 'short', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric'
     });
     if (format.resolvedOptions().timeZone === 'UTC') {
-        return { name, offsetAt: () => 0, toLocal: (instant) => instant, toInstant: (local) => local };
+        return { name, offsetAt: () => 0, toLocal: (instant) => instant, toInstant: (local) => local, toStart: (local) => local };
     }
 
     /**
@@ -134,17 +137,30 @@ export function createTimeZone(name) {
         return seconds < offsets.change ? offsets.before : offsets.after;
     };
 
-    return {
-        name,
-        offsetAt,
-        toLocal: (instant) => instant + offsetAt(instant) * MICROS_PER_SECOND,
-        toInstant(local) {
-            // No offset reaches a full day, so these two instants lie before and after every instant that the local time can mean.
-            const before = offsetAt(local - MICROS_PER_DAY);
-            const after = offsetAt(local + MICROS_PER_DAY);
-            const late = local - after * MICROS_PER_SECOND;
-            // The offset after a change gives the later of two instants when the clocks showed the time twice.
-            return before === after || offsetAt(late) === after ? late : local - before * MICROS_PER_SECOND;
-        }
+    /** @type {TimeZone['toLocal']} */
+    const toLocal = (instant) => instant + offsetAt(instant) * MICROS_PER_SECOND;
+
+    /** @type {TimeZone['toInstant']} */
+    const toInstant = (local) => {
+        // No offset reaches a full day, so these two instants lie before and after every instant that the local time can mean.
+        const before = offsetAt(local - MICROS_PER_DAY);
+        const after = offsetAt(local + MICROS_PER_DAY);
+        const late = local - after * MICROS_PER_SECOND;
+        // The offset after a change gives the later of two instants when the clocks showed the time twice.
+        return before === after || offsetAt(late) === after ? late : local - before * MICROS_PER_SECOND;
     };
+
+    /** @type {TimeZone['toStart']} */
+    const toStart = (local) => {
+        const instant = toInstant(local);
+        if (toLocal(instant) === local) {
+            return instant;
+        }
+        // The clocks skip the time. The instant lies after the change by less than a day, so the change is on the same day of UTC or on the one before.
+        const day = Math.floor(instant / MICROS_PER_DAY);
+        const change = offsetsOf(day).change * MICROS_PER_SECOND;
+        return change <= instant ? change : offsetsOf(day - 1).change * MICROS_PER_SECOND;
+    };
+
+    return { name, offsetAt, toLocal, toInstant, toStart };
 }

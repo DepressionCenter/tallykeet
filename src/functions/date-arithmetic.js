@@ -84,6 +84,19 @@ function moveDate(days, interval) {
 }
 
 /**
+ * Checks a timestamp or an instant that a function computed.
+ * @param {number} value
+ * @returns {number} The same value.
+ */
+function checkMicros(value) {
+    if (!staysExact(value)) {
+        throw outOfRange();
+    }
+    checkDays(Math.floor(value / MICROS_PER_DAY));
+    return value;
+}
+
+/**
  * Adds microseconds to a timestamp or an instant.
  * @param {number} value
  * @param {number} micros
@@ -92,12 +105,28 @@ function moveDate(days, interval) {
 function addMicros(value, micros) {
     const sum = value + micros;
     // A sum that rounds gives back another number when one of its two parts is taken away.
-    if (sum - value !== micros || sum - micros !== value || !staysExact(sum)) {
+    if (sum - value !== micros || sum - micros !== value) {
         throw outOfRange();
     }
-    checkDays(Math.floor(sum / MICROS_PER_DAY));
-    return sum;
+    return checkMicros(sum);
 }
+
+/**
+ * Finds the time since the last start of a unit. The operator % is exact. A division would round far from 1970, and
+ * a time just before the start of a unit would then count as the start.
+ * @param {number} value A count of microseconds.
+ * @param {number} size The length of the unit in microseconds.
+ * @returns {number} From 0 to one less than the size.
+ */
+const sinceStart = (value, size) => ((value % size) + size) % size;
+
+/**
+ * Numbers the units of a fixed length, from 0 for the one that starts at 1970-01-01 00:00.
+ * @param {number} value A count of microseconds.
+ * @param {number} size The length of the unit in microseconds.
+ * @returns {number}
+ */
+const numberOfTime = (value, size) => Math.round((value - sinceStart(value, size)) / size);
 
 /**
  * Moves a local time by months and days. The time of day stays.
@@ -249,7 +278,7 @@ export function boundaryFunction(unit, type, zone, weekStart) {
         // Hours and smaller units of two instants are counted along one clock, so that a change of the clocks adds or drops none.
         const shift = type === TIMESTAMP_WITH_TIME_ZONE ? zone.toLocal(start) - start : 0;
         const scale = type === DATE ? MICROS_PER_DAY : 1;
-        const count = Math.floor((end * scale + shift) / unit.micros) - Math.floor((start * scale + shift) / unit.micros);
+        const count = numberOfTime(end * scale + shift, unit.micros) - numberOfTime(start * scale + shift, unit.micros);
         if (!Number.isSafeInteger(count)) {
             throw new TallykeetError(ERROR_CODES.NUMERIC_OVERFLOW, 'The count of units between two dates is too large for the type BIGINT.', { suggestion: 'Count a larger unit.' });
         }
@@ -281,14 +310,20 @@ export function truncateFunction(unit, type, zone, weekStart) {
     /** @type {(value: number) => number} */
     let truncate;
     if (unit.micros !== 0) {
-        const cut = (/** @type {number} */ local) => local - Math.floor(local / unit.micros) * unit.micros;
-        // An hour that the clocks show twice stays two hours, because only the part of the hour is taken away from the instant.
-        truncate = type === DATE ? (days) => days : type === TIMESTAMP ? (local) => local - cut(local) : (instant) => instant - cut(zone.toLocal(instant));
+        const cut = (/** @type {number} */ value) => addMicros(value, -sinceStart(value, unit.micros));
+        truncate = type === DATE ? (days) => days : type === TIMESTAMP ? cut : (instant) => {
+            const local = zone.toLocal(instant);
+            const passed = sinceStart(local, unit.micros);
+            // An hour that the clocks show twice stays two hours, because the time that passed is taken away from the instant.
+            const start = instant - passed;
+            // Where the clocks changed within the hour, that is another local time, and the start of the local hour decides.
+            return checkMicros(zone.toLocal(start) === local - passed ? start : zone.toStart(local - passed));
+        };
     } else if (type === DATE) {
         truncate = (days) => checkDays(startOfUnit(unit, days, weekStart));
     } else {
         const startOf = (/** @type {number} */ local) => checkDays(startOfUnit(unit, Math.floor(local / MICROS_PER_DAY), weekStart)) * MICROS_PER_DAY;
-        truncate = type === TIMESTAMP ? startOf : (instant) => zone.toInstant(startOf(zone.toLocal(instant)));
+        truncate = type === TIMESTAMP ? startOf : (instant) => checkMicros(zone.toStart(startOf(zone.toLocal(instant))));
     }
     return scalarFunction('DATE_TRUNC', [TEXT, type], type, (/** @type {string} */ name, /** @type {number} */ value) => truncate(value));
 }

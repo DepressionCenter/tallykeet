@@ -51,7 +51,7 @@ Database systems agree on the names of these functions and disagree on details t
 
 14. `DATE_TRUNC(unit, date)` returns the start of the unit that holds the value, with the type of the value.
 15. A WEEK starts on the day of the option `calendars.weekStart`, which is Sunday by default. An ISO_WEEK always starts on Monday. `date_trunc('week', ...)` in PostgreSQL starts on Monday, so a statement from there needs ISO_WEEK or the option.
-16. When an instant is cut to the hour, an hour that the clocks repeat stays two hours. PostgreSQL gives the same instants.
+16. When an instant is cut to the hour, an hour that the clocks repeat stays two hours, as in PostgreSQL. When the clocks change within an hour, as they do on Lord Howe Island and on the Chatham Islands, the result is the start of that local hour. If the clocks skip the start of a unit, the unit starts at the change.
 17. `EOMONTH(date)` and `LAST_DAY(date)` return the last day of the month as a DATE.
 
 #### Clock

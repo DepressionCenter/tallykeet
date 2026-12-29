@@ -164,6 +164,41 @@ test('DATEDIFF counts boundaries, and TIME_BETWEEN gives elapsed time', () => {
     failure("DATEDIFF(MICROSECOND, DATE '0001-01-01', DATE '9999-12-31')", ERROR_CODES.NUMERIC_OVERFLOW, /too large for the type BIGINT/);
 });
 
+test('a unit of time starts at the same place for each value in it, also where the clocks change within an hour', () => {
+    // The clocks on Lord Howe Island go back from 02:00 to 01:30, and forward from 02:00 to 02:30.
+    const options = { timeZone: 'Australia/Lord_Howe' };
+    const startOf = (/** @type {string} */ instant) => valueOf(`DATE_TRUNC(HOUR, TIMESTAMPTZ '${instant}')`, options).toISOString();
+    for (const instant of ['2026-04-04 14:00:00Z', '2026-04-04 14:45:00Z', '2026-04-04 15:00:00Z', '2026-04-04 15:15:00Z', '2026-04-04 15:29:59Z']) {
+        assert.equal(startOf(instant), '2026-04-04T14:00:00.000Z', instant);
+    }
+    assert.equal(startOf('2026-04-04 15:30:00Z'), '2026-04-04T15:30:00.000Z');
+    for (const instant of ['2026-10-03 15:30:00Z', '2026-10-03 15:59:59Z']) {
+        assert.equal(startOf(instant), '2026-10-03T15:30:00.000Z', instant);
+    }
+    assert.equal(startOf('2026-10-03 15:29:59Z'), '2026-10-03T14:30:00.000Z');
+    // The clocks on the Chatham Islands go from 02:45 to 03:45, so the fourth hour of that day has 15 minutes.
+    const chatham = { timeZone: 'Pacific/Chatham' };
+    for (const [instant, start] of [['13:59:59', '13:15:00'], ['14:00:00', '14:00:00'], ['14:14:59', '14:00:00'], ['14:15:00', '14:15:00']]) {
+        assert.equal(valueOf(`DATE_TRUNC(HOUR, TIMESTAMPTZ '2026-09-26 ${instant}Z')`, chatham).toISOString(), `2026-09-26T${start}.000Z`, instant);
+    }
+    // In Toronto, the clocks went from 23:30 to 00:30 on 1919-03-30, so the next day started at 00:30.
+    assert.equal(valueOf("DATE_TRUNC(DAY, TIMESTAMPTZ '1919-03-31 04:45:00Z')", { timeZone: 'America/Toronto' }).toISOString(), '1919-03-31T04:30:00.000Z');
+    // The half hour that the clocks show twice keeps its minutes apart.
+    assert.equal(valueOf("DATEDIFF(MINUTE, DATE_TRUNC(MINUTE, TIMESTAMPTZ '2026-04-04 14:45:30Z'), DATE_TRUNC(MINUTE, TIMESTAMPTZ '2026-04-04 15:15:30Z'))", options), 30);
+});
+
+test('a time just before the start of a unit far from 1970 is not taken for the start', () => {
+    assert.equal(valueOf("DATEDIFF(MILLISECOND, TIMESTAMP '9999-01-01', TIMESTAMP '9999-01-01 00:00:00.000992')"), 0);
+    assert.equal(valueOf("DATE_TRUNC(MILLISECOND, TIMESTAMP '9999-01-01 00:00:00.000992')"), '9999-01-01 00:00:00');
+    assert.equal(valueOf("DATE_TRUNC(SECOND, TIMESTAMP '9999-12-31 23:59:59.999968')"), '9999-12-31 23:59:59');
+    assert.equal(valueOf("DATE_TRUNC(MILLISECOND, TIMESTAMP '1969-12-31 23:59:59.999999')"), '1969-12-31 23:59:59.999');
+    // The start of this millisecond, .001, has no exact number so far from 1970.
+    failure("DATE_TRUNC(MILLISECOND, TIMESTAMP '9999-01-01 00:00:00.001024')", ERROR_CODES.NUMERIC_OVERFLOW, /cannot keep it exactly/);
+    // The local day starts before the year 1 of UTC.
+    assert.throws(() => valueOf("DATE_TRUNC(DAY, TIMESTAMPTZ '0001-01-01 00:00:00Z')", { timeZone: 'Asia/Kolkata' }),
+        (error) => error instanceof TallykeetError && error.code === ERROR_CODES.NUMERIC_OVERFLOW.code);
+});
+
 test('YESTERDAY and TOMORROW are the neighbors of the local day', () => {
     const options = { timeZone: DETROIT, clock: { now: () => Date.UTC(2026, 11, 28, 3) } };
     assert.equal(valueOf("CAST(YESTERDAY() AS TEXT) || ' ' || CAST(TODAY() AS TEXT) || ' ' || CAST(TOMORROW() AS TEXT)", options), '2026-12-26 2026-12-27 2026-12-28');
