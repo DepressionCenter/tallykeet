@@ -75,7 +75,7 @@ test('a text is read as a date or a time only in the forms of ISO 8601', () => {
         ['TIMESTAMP', '2026-12-31  14:30', null], ['TIMESTAMP', '2026-12-31t14:30', null], ['TIMESTAMP', '2026-12-31 14:30:05-05:00', null], ['TIMESTAMP', '2026-12-31 24:00:00', null],
         ['TIMESTAMP WITH TIME ZONE', '2026-12-31 14:30:05-05:00', '2026-12-31 19:30:05+00:00'], ['TIMESTAMP WITH TIME ZONE', '2026-12-31T14:30:05+0530', '2026-12-31 09:00:05+00:00'],
         ['TIMESTAMP WITH TIME ZONE', '2026-12-31 14:30:05 +01', '2026-12-31 13:30:05+00:00'], ['TIMESTAMP WITH TIME ZONE', '2026-12-31', '2026-12-31 00:00:00+00:00'],
-        ...['2026-12-31Z', '2026-12-31 14:30+5', '2026-12-31 14:30+16:00', '2026-12-31 14:30+01:60', '2026-12-31 14:30 EST', '2026-12-31 14:30ZZ'].map((text) => /** @type {[string, string, unknown]} */ (['TIMESTAMP WITH TIME ZONE', text, null]))
+        ...['2026-12-31Z', '2026-12-31 14:30+5', '2026-12-31 14:30+16:00', '2026-12-31 14:30+01:60', '2026-12-31 14:30+01:00:60', '2026-12-31 14:30+01:00:', '2026-12-31 14:30+0100:10', '2026-12-31 14:30 EST', '2026-12-31 14:30ZZ'].map((text) => /** @type {[string, string, unknown]} */ (['TIMESTAMP WITH TIME ZONE', text, null]))
     ];
     const database = new Database();
     for (const [type, text, expected] of cases) {
@@ -311,6 +311,16 @@ test('a time zone turns instants into local times as the platform does, and back
             assert.ok(back === milliseconds * 1000 || (back > milliseconds * 1000 && zone.toLocal(back) === local), `${name} at ${milliseconds}`);
         }
     }
+});
+
+test('the text of an instant names the same instant when it is read again', () => {
+    for (const timeZone of [DETROIT, 'Europe/Amsterdam', 'Africa/Monrovia', 'Asia/Kathmandu', 'UTC']) {
+        const database = new Database({ timeZone });
+        for (const at of ['0001-01-02T12:00:00Z', '1800-01-01T12:00:00Z', '1925-06-01T00:00:00.5Z', '1971-06-01T00:00:00Z', '2026-03-08T07:00:00Z', '2026-11-01T05:30:00Z', '2026-11-01T06:30:00Z', '9999-12-30T00:00:00Z'].map((text) => new Date(text))) {
+            assert.deepEqual(database.querySync('SELECT ?::TEXT::TIMESTAMPTZ AS at', [at]).toRows(), [{ at }], `${timeZone} ${at.toISOString()}`);
+        }
+    }
+    assert.equal(valueOf("TIMESTAMPTZ '1800-01-01 12:00:00Z'::TEXT", { timeZone: DETROIT }), '1800-01-01 06:27:49-05:32:11');
 });
 
 test('a day has 23 or 25 hours when the clocks change, and a skipped day is stepped over', () => {

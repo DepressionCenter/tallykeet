@@ -209,7 +209,8 @@ function timeAt(text, start) {
 }
 
 /**
- * Reads an offset from UTC at a place in a text: Z, +HH, +HHMM, or +HH:MM, or the same with a minus sign.
+ * Reads an offset from UTC at a place in a text: Z, +HH, +HHMM, +HH:MM, or +HH:MM:SS, or the same with a minus sign.
+ * The form with seconds is the one that writeOffset gives for the local mean time of an early year.
  * @param {string} text
  * @param {number} start
  * @returns {{micros: number, end: number}|undefined}
@@ -225,6 +226,7 @@ function offsetAt(text, start) {
     }
     let end = start + 3;
     let minutes = 0;
+    let seconds = 0;
     const colon = text.charCodeAt(end) === CODE_COLON;
     if (colon || digits(text, end, 1) >= 0) {
         minutes = digits(text, colon ? end + 1 : end, 2);
@@ -232,8 +234,15 @@ function offsetAt(text, start) {
             return undefined;
         }
         end += colon ? 3 : 2;
+        if (colon && text.charCodeAt(end) === CODE_COLON) {
+            seconds = digits(text, end + 1, 2);
+            if (seconds < 0 || seconds > 59) {
+                return undefined;
+            }
+            end += 3;
+        }
     }
-    return { micros: (sign === CODE_PLUS ? 1 : -1) * (hours * 60 + minutes) * 60 * MICROS_PER_SECOND, end };
+    return { micros: (sign === CODE_PLUS ? 1 : -1) * ((hours * 60 + minutes) * 60 + seconds) * MICROS_PER_SECOND, end };
 }
 
 /**
