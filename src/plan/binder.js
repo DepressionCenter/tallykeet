@@ -1045,7 +1045,7 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         nesting += 1;
         if (nesting > MAX_BOUND_DEPTH) {
             throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT,
-                `An expression nests more than ${MAX_BOUND_DEPTH} parts once its SELECT aliases are replaced by the expressions they name.`,
+                `An expression nests more than ${MAX_BOUND_DEPTH} parts once each SELECT alias is replaced by the expression that it names, and each view by its query.`,
                 { position: node.position, suggestion: 'Use a shorter chain of aliases. An alias that names another alias is as deep as both of their expressions together.' });
         }
         const bound = bindPart(node, context);

@@ -13,7 +13,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-This page shows you how to register data, run an SQL statement, and read the result with the parts of Tallykeet that exist today. The engine runs queries over tables, joins, and subqueries. It is for developers who embed the engine in an application and for contributors who test it.
+This page shows you how to register data, run an SQL statement, and read the result with the parts of Tallykeet that exist today. The engine runs queries over tables, joins, and subqueries, and it can keep a result as a table or a query as a view. It is for developers who embed the engine in an application and for contributors who test it.
 
 ### Requirements
 
@@ -80,7 +80,7 @@ result.toRows();
 | `register(name, data)` | Adds a table. It returns the columns that the engine found and revision 1. |
 | `replace(name, data)` | Gives a table new data as its next revision. |
 | `touch(name)` | Inspects the data again after you changed it in place, and publishes the next revision. |
-| `unregister(name)` | Removes a table. It returns `false` when no table has the name. |
+| `unregister(name)` | Removes a table, also one that a view reads. It returns `false` when no table has the name. |
 
 If you change the data of a table in place and do not call `touch`, a later statement can stop with the error code `TK6001`.
 
@@ -160,9 +160,9 @@ These statements return rows like any other query, and none of them reads the da
 
 | Statement | Result |
 |---|---|
-| `SHOW TABLES` | The tables, with the number of columns and rows |
+| `SHOW TABLES` | The tables and views, with the number of columns and, for a table, of rows |
 | `SHOW FUNCTIONS` | The functions, with their arguments and their review status |
-| `DESCRIBE readings` | The columns of a table, with their types |
+| `DESCRIBE readings` | The columns of a table or a view, with their types |
 | `DESCRIBE SELECT ...` | The columns that a query returns |
 | `EXPLAIN SELECT ...` | The steps in which the engine runs a query |
 
@@ -177,7 +177,7 @@ console.log(plan.text);
 
 A step stands above the step whose rows it reads, so read the plan from the bottom up. A plan never holds a value.
 
-The method `describe(sql, { params })` returns the columns of a statement as objects, with their types and their lineage. It also lists the tables that the statement reads, so a host can load them before it runs the statement.
+The method `describe(sql, { params })` returns the columns of a statement as objects, with their types and their lineage. It also lists the tables and views that the statement reads in `relations`, and only the tables in `baseSources`, so a host can load them before it runs the statement.
 
 ### Read the result
 
@@ -188,6 +188,7 @@ The method `describe(sql, { params })` returns the columns of a statement as obj
 | `toRows()` | The rows as objects. A NULL is `null`. |
 | `toColumns()` | The columns as arrays. A column of numbers with no NULL is a typed array. |
 | `diagnostics` | Notes about the result. Each has a `code`, a `severity`, a `count`, and a `message`. |
+| `change` | What the statement changed in the session, or `null` for a statement that returns rows. See "Keep results and queries" below. |
 
 A TIMESTAMP WITH TIME ZONE is a JavaScript `Date` in a row. A DATE, a TIME, and a TIMESTAMP are text, such as `2026-12-31`.
 
@@ -229,6 +230,7 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - A `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, and later `SELECT` items
 - Parameters, in place of a value and after `LIMIT` and `OFFSET`
 - `SHOW TABLES`, `SHOW FUNCTIONS`, `DESCRIBE`, and `EXPLAIN`
+- `CREATE TABLE ... AS`, `CREATE VIEW ... AS`, both with or without `OR REPLACE`, `DROP TABLE`, and `DROP VIEW`, both with or without `IF EXISTS`
 
 Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Subqueries that use a column of the query around them, `INTERSECT`, `EXCEPT`, other window functions and frames, `DISTINCT` inside an aggregate, `LIKE`, the multiplication of DECIMAL values, and `CAST` between a DOUBLE and text are among the parts that are not built.
 
@@ -327,6 +329,38 @@ console.log(result.toRows());
 - A window does not sort the result. Write `ORDER BY` at the end of the statement for that.
 
 [Decision 0020](decisions/0020-window-functions.md) has the full rules.
+
+### Keep results and queries
+
+`CREATE TABLE ... AS` stores the rows of a query as a table. `CREATE VIEW ... AS` stores the query itself, and each statement that reads the view gets the rows of that moment. Both exist until you drop them or close the `Database`.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+database.register('visits', [{ id: 1, score: 5 }, { id: 2, score: 9 }]);
+const created = database.querySync('CREATE TABLE high AS SELECT id, score FROM visits WHERE score > 6');
+console.log(created.change);
+// { action: 'created', kind: 'table', name: 'high', revision: 1, rowCount: 1 }
+database.querySync('CREATE VIEW totals AS SELECT COUNT(*) AS n, SUM(score) AS total FROM visits');
+database.replace('visits', [{ id: 1, score: 5 }, { id: 2, score: 9 }, { id: 3, score: 8 }]);
+console.log(database.querySync('SELECT t.n, t.total, h.id FROM totals AS t CROSS JOIN high AS h').toRows());
+// [ { n: 3, total: 22, id: 2 } ]
+database.querySync('DROP VIEW totals');
+database.querySync('DROP TABLE IF EXISTS high');
+```
+
+- Such a statement returns no columns and no rows. The property `change` of its result says what it did.
+- A statement that fails or is cancelled changes nothing.
+- `CREATE OR REPLACE TABLE` and `CREATE OR REPLACE VIEW` replace an object of the same kind.
+- SQL can replace and drop only what SQL created. Your own code changes a registered or imported table, with `replace` and `unregister`.
+- A table that a view reads cannot be dropped with SQL. Drop the view first.
+- `SELECT *` in a view keeps the columns that the table had when you created the view. If your code later gives the table data without a column that the view needs, a statement that reads the view stops with an error that names the column.
+- A view cannot have parameters. Write the condition in the statement that reads the view.
+- A stored table counts toward the memory limit of the statement that creates it and of each statement that reads it. The engine sets no limit for all stored tables together, so drop the ones that you no longer need.
+- No option turns these statements off. Use a separate `Database` for statements that you do not trust.
+
+[Decision 0021](decisions/0021-tables-and-views-of-the-session.md) has the full rules.
 
 ### Work with dates and times
 
