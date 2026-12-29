@@ -22,6 +22,7 @@
 
 
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
+import { UNIT_FUNCTIONS, unitNamed } from '../core/date-units.js';
 import { SQL_TYPES } from '../core/types.js';
 import { describeToken, tokenize, TOKEN_KINDS } from './lexer.js';
 
@@ -88,8 +89,10 @@ const TYPE_WORDS = new Map(/** @type {Array<[string, SqlTypeName]>} */ ([
 // Types whose values can be written as the name of the type and a text.
 const TYPED_LITERAL_WORDS = new Set(['DATE', 'TIME', 'TIMESTAMP', 'TIMESTAMPTZ']);
 
-// The parts that EXTRACT takes. Each one is also the name of a function that takes the same part.
+// The parts that EXTRACT, DATE_PART, and DATEPART take. Each one is also the name of a function that takes the same part.
 const EXTRACT_PARTS = new Set(['YEAR', 'QUARTER', 'MONTH', 'DAY', 'HOUR', 'MINUTE', 'SECOND']);
+
+const PART_FUNCTIONS = new Set(['DATE_PART', 'DATEPART']);
 
 // Functions that are written without parentheses. A column with such a name goes in quotes.
 const BARE_FUNCTION_WORDS = new Set(['CURRENT_DATE', 'CURRENT_TIMESTAMP']);
@@ -462,6 +465,24 @@ export function parseStatement(sql) {
         return { kind: 'cast', operand, typeName, lenient: token.upper === 'TRY_CAST', position: positionOf(token) };
     };
 
+    /** @param {string} name @returns {boolean} True for a function that takes the name of a part of a date as its first value. */
+    const isPartFunction = (name) => PART_FUNCTIONS.has(name.toUpperCase());
+
+    /**
+     * Writes a part of a date as a call of the function with the name of the part.
+     * @param {string} part
+     * @param {Expression} value
+     * @param {SourcePosition} position
+     * @returns {Expression}
+     */
+    const partOfDate = (part, value, position) => {
+        const name = part.toUpperCase();
+        if (!EXTRACT_PARTS.has(name)) {
+            throw notImplemented(`take a part other than ${[...EXTRACT_PARTS].join(', ')} from a date`, { position });
+        }
+        return { kind: 'call', name: { name, quoted: false, position }, args: [value], star: false, position };
+    };
+
     /**
      * Reads EXTRACT(part FROM value), which means the same as the function with the name of the part.
      * @returns {Expression}
@@ -471,12 +492,9 @@ export function parseStatement(sql) {
         index += 1;
         const part = parseIdentifier('a part of a date, such as YEAR');
         expectWord('FROM');
-        if (!EXTRACT_PARTS.has(part.name.toUpperCase())) {
-            throw unbuilt(`take a part other than ${[...EXTRACT_PARTS].join(', ')} from a date`, token);
-        }
         const value = parseExpression();
         expectOperator(')', 'a closing parenthesis');
-        return { kind: 'call', name: part, args: [value], star: false, position: positionOf(token) };
+        return partOfDate(part.name, value, positionOf(token));
     };
 
     /** @returns {Expression} */
@@ -524,8 +542,13 @@ export function parseStatement(sql) {
             if (TYPED_LITERAL_WORDS.has(token.upper) && peekAt(1 + zoneWordsAt(1)).kind === TOKEN_KINDS.TEXT) {
                 return { kind: 'typedText', typeName: parseTypeName(), value: advance().text, position };
             }
-            if (token.upper === 'INTERVAL' && following.kind === TOKEN_KINDS.TEXT) {
-                throw unbuilt('read an interval', token);
+            if (token.upper === 'INTERVAL' && (following.kind === TOKEN_KINDS.TEXT || following.kind === TOKEN_KINDS.NUMBER)) {
+                index += 1;
+                const value = advance().text;
+                const unit = peek();
+                const named = unit.kind === TOKEN_KINDS.WORD && unitNamed(unit.text) !== undefined;
+                index += named ? 1 : 0;
+                return { kind: 'interval', value, unit: named ? unit.text : null, position };
             }
             if ((token.upper === 'CAST' || token.upper === 'TRY_CAST') && isOperator(following, '(')) {
                 return parseCast();
@@ -571,6 +594,12 @@ export function parseStatement(sql) {
                 throw unbuilt('use DISTINCT inside a function', peek());
             }
             acceptWord('ALL');
+            const first = peek();
+            if (first.kind === TOKEN_KINDS.WORD && isOperator(peekAt(1), ',') && (UNIT_FUNCTIONS.has(name.name.toUpperCase()) || isPartFunction(name.name))) {
+                // The unit is a word of the function, so it is never the name of a column.
+                index += 2;
+                args.push({ kind: 'text', value: first.text, position: positionOf(first) });
+            }
             do {
                 args.push(parseExpression());
             } while (acceptOperator(','));
@@ -588,6 +617,10 @@ export function parseStatement(sql) {
         }
         if (isWord(after, 'WITHIN')) {
             throw unbuilt('use WITHIN GROUP', after);
+        }
+        const part = args[0];
+        if (isPartFunction(name.name) && args.length === 2 && part.kind === 'text') {
+            return partOfDate(part.value, args[1], name.position);
         }
         return { kind: 'call', name, args, star, position: name.position };
     };

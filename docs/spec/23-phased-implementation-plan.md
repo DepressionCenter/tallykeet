@@ -213,6 +213,7 @@ Work:
 - The PostgreSQL profile, verified against PGlite.
 - The SQL Server profile, verified against a container.
 - The Oracle profile, verified against a container.
+- An optional workflow in continuous integration that starts the database containers when a person runs it by hand. Section 22.1 has the rules.
 - Function tables for each profile, built from vendor documentation and ordered by how often analysts use each function. Each profile starts from ten or more representative queries from real workflows.
 - A test for every row of the tables in sections 9.3 and 9.7.
 - The compatibility catalog of section 9.8.

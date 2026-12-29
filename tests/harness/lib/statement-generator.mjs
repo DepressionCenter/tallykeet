@@ -42,6 +42,8 @@ export function createRandom(seed) {
     };
 }
 
+const DATE_UNITS = Object.freeze(['YEAR', 'QUARTER', 'MONTH', 'WEEK', 'DAY', 'HOUR', 'MINUTE', 'SECOND']);
+
 // The values that each column of the table draws from. Each list holds NULL, and the
 // values at which the rules of the engine are easiest to get wrong.
 const VALUE_POOLS = Object.freeze({
@@ -122,7 +124,15 @@ export function createStatementGenerator(seed) {
         if (depth <= 0 || chance(0.4)) {
             return momentLeaf();
         }
-        switch (pick(['cast', 'cast', 'case', 'coalesce', 'nullif'])) {
+        switch (pick(['cast', 'cast', 'case', 'coalesce', 'nullif', 'add', 'sum', 'truncate', 'monthEnd'])) {
+            case 'add':
+                return `DATEADD(${pick(DATE_UNITS)}, ${pick(['n', String(Math.floor(random() * 60) - 30)])}, ${moment(depth - 1)})`;
+            case 'sum':
+                return chance(0.7) ? `(${moment(depth - 1)}) ${pick(['+', '-'])} INTERVAL '${Math.floor(random() * 30)}' ${pick(DATE_UNITS)}` : `CAST(${moment(depth - 1)} AS DATE) ${pick(['+', '-'])} ${Math.floor(random() * 400)}`;
+            case 'truncate':
+                return `DATE_TRUNC('${pick(DATE_UNITS)}', ${moment(depth - 1)})`;
+            case 'monthEnd':
+                return `EOMONTH(${moment(depth - 1)})`;
             case 'cast':
                 return chance(0.5) ? `CAST(${moment(depth - 1)} AS ${pick(['DATE', 'TIMESTAMP', 'TIMESTAMP WITH TIME ZONE'])})` : `(${moment(depth - 1)})::${pick(['DATE', 'TIMESTAMP', 'TIMESTAMPTZ'])}`;
             case 'case':
@@ -141,6 +151,9 @@ export function createStatementGenerator(seed) {
         }
         switch (pick(['operator', 'operator', 'operator', 'negate', 'case', 'coalesce', 'nullif', 'function', 'part'])) {
             case 'part':
+                if (chance(0.3)) {
+                    return chance(0.8) ? `DATEDIFF(${pick(DATE_UNITS)}, ${moment(depth - 1)}, ${moment(depth - 1)})` : `(CAST(${moment(depth - 1)} AS DATE) - CAST(${moment(depth - 1)} AS DATE))`;
+                }
                 return chance(0.8) ? `${pick(['YEAR', 'QUARTER', 'MONTH', 'DAY', 'HOUR', 'MINUTE', 'SECOND'])}(${moment(depth - 1)})` : `HOUR(TRY_CAST(${text(depth - 1)} AS TIME))`;
             case 'operator':
                 return `(${number(depth - 1)} ${pick(['+', '-', '*', '/'])} ${number(depth - 1)})`;
@@ -281,7 +294,7 @@ export function createStatementGenerator(seed) {
 /**
  * Replaces every number and every text value of a generated statement by a parameter. Equal values share
  * one parameter, so that an expression in GROUP BY still matches the same expression in the SELECT list.
- * The text of a date such as DATE '2026-03-08' stays too, because it is a part of the date and no value of its own.
+ * The text of a date such as DATE '2026-03-08', of an interval, and of a unit stays too, because it is a part of the date and no value of its own.
  * A number such as 2e0 stays as it is, because JavaScript cannot tell it from the whole number 2 and SQL can.
  * @param {string} sql A statement of createStatementGenerator, which writes no comment and no quoted name.
  * @returns {{sql: string, params: Array<number|string>}} The statement with $1, $2, and so on, and the values in their order.
@@ -291,7 +304,7 @@ export function withParameters(sql) {
     const numbers = new Map();
     /** @type {Array<number|string>} */
     const params = [];
-    const written = sql.replace(/\b(?:DATE|TIMESTAMP|ZONE) '[^']*'|'(?:[^']|'')*'|\b[0-9]+(?:e-?[0-9]+)?\b/g, (literal) => {
+    const written = sql.replace(/\b(?:DATE|TIMESTAMP|ZONE|INTERVAL) '[^']*'|DATE_TRUNC\('[^']*'|'(?:[^']|'')*'|\b[0-9]+(?:e-?[0-9]+)?\b/g, (literal) => {
         if (/^[A-Z]/.test(literal)) {
             return literal;
         }

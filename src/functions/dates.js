@@ -24,8 +24,9 @@
 // microseconds. A function that sets readsLocalTime also takes an instant, and the engine
 // then passes the local time of the instant in the time zone of the session.
 
-import { dateOf, MICROS_PER_DAY, MICROS_PER_SECOND } from '../core/calendar.js';
+import { dateOf, daysInMonth, MICROS_PER_DAY, MICROS_PER_SECOND } from '../core/calendar.js';
 import { SQL_TYPES } from '../core/types.js';
+import { checkDays } from './date-arithmetic.js';
 import { scalarFunction } from './text.js';
 
 /** @typedef {import('../core/functions.js').FunctionEntry} FunctionEntry */
@@ -69,6 +70,15 @@ function localTimeFunction(name, returns, implementation) {
     return { ...entry, signature: { ...entry.signature, readsLocalTime: true } };
 }
 
+/**
+ * @param {number} days
+ * @returns {number} The last day of the month that holds the date.
+ */
+function endOfMonth(days) {
+    const { year, month, day } = dateOf(days);
+    return checkDays(days - day + daysInMonth(year, month));
+}
+
 /** @type {ReadonlyArray<FunctionEntry>} */
 export const dateFunctions = Object.freeze([
     ...datePart('YEAR', (date) => date.year),
@@ -77,6 +87,8 @@ export const dateFunctions = Object.freeze([
     ...datePart('DAY', (date) => date.day),
     ...timePart('HOUR', (seconds) => Math.floor(seconds / 3600)),
     ...timePart('MINUTE', (seconds) => Math.floor(seconds / 60) % 60),
-    // The fraction of the second is left out, as DuckDB does.
-    ...timePart('SECOND', (seconds) => seconds % 60)
+    // The fraction of the second is left out, as DATEPART of SQL Server does.
+    ...timePart('SECOND', (seconds) => seconds % 60),
+    { ...scalarFunction('EOMONTH', [SQL_TYPES.DATE], SQL_TYPES.DATE, endOfMonth), aliases: ['LAST_DAY'] },
+    { ...localTimeFunction('EOMONTH', SQL_TYPES.DATE, (micros) => endOfMonth(Math.floor(micros / MICROS_PER_DAY))), aliases: ['LAST_DAY'] }
 ]);

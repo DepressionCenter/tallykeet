@@ -24,6 +24,7 @@
 import { MICROS_PER_DAY } from '../core/calendar.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from '../core/catalog.js';
 import { converterBetween, readWritten, unreadableText } from '../core/conversions.js';
+import { readInterval, UNIT_NAMES, unitNamed } from '../core/date-units.js';
 import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js';
 import { ERROR_CODES, internalError, notImplemented, TallykeetError } from '../core/errors.js';
 import { FUNCTION_KINDS, REVIEW_STATUSES } from '../core/functions.js';
@@ -32,6 +33,7 @@ import { MISSING_LEVELS } from '../core/missing-values.js';
 import { matchKey, suggestNames } from '../core/names.js';
 import { BIGINT, BOOLEAN, commonType, DATE, DOUBLE, INTEGER, isNullType, isNumeric, isTemporal, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, TIMESTAMP_WITH_TIME_ZONE, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
+import { addFunction, boundaryFunction, checkDays, dayFunction, daysBetween, elapsedFunction, intervalFunction, truncateFunction } from '../functions/date-arithmetic.js';
 import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
 
 /** @typedef {import('../core/types.js').SqlType} SqlType */
@@ -46,6 +48,7 @@ import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
  * @property {import('../functions/registry.js').FunctionRegistry} functions The functions of the session.
  * @property {Map<number|string, import('./bound.js').BoundConstant>} [parameters] The values of the parameters, by their keys. Absent for a statement without parameters.
  * @property {import('../core/time-zones.js').TimeZone} timeZone The time zone of the session.
+ * @property {number} weekStart The first day of a week, from 0 for Sunday to 6 for Saturday.
  * @property {() => number} now Returns the instant at which the statement started, in microseconds. Every call returns the same instant.
  * @property {boolean} [allowExperimental] False when the host refuses functions whose method no statistician has reviewed. Defaults to true.
  */
@@ -82,26 +85,41 @@ export const MISSING_VALUE_FUNCTIONS = new Map([
     ['COALESCE_BLANK', { level: MISSING_LEVELS.BLANK, form: 'first' }]
 ]);
 
-// The functions that read the clock, each with the type of its value. The binder puts the value in their
+// The functions whose first value names a unit of dates, each with its signature for SHOW FUNCTIONS. The binder
+// makes the function for the unit and the types that stand in the statement.
+/** @type {Map<string, {args: string, returns: string, aliases: Array<string>}>} */
+export const UNIT_FUNCTION_SIGNATURES = new Map([
+    ['DATEADD', { args: 'TEXT, BIGINT, ANY', returns: SQL_TYPES.ANY, aliases: [] }],
+    ['DATEDIFF', { args: 'TEXT, ANY, ANY', returns: SQL_TYPES.BIGINT, aliases: ['DATE_DIFF'] }],
+    ['TIME_BETWEEN', { args: 'TEXT, ANY, ANY', returns: SQL_TYPES.DOUBLE, aliases: [] }],
+    ['DATE_TRUNC', { args: 'TEXT, ANY', returns: SQL_TYPES.ANY, aliases: ['DATETRUNC'] }]
+]);
+
+// The function that each other name stands for.
+const UNIT_FUNCTION_ALIASES = new Map([...UNIT_FUNCTION_SIGNATURES].flatMap(([name, { aliases }]) => aliases.map((alias) => [alias, name])));
+
+// The functions that read the clock, each with the type of its value and a number of days that is added to it. The binder puts the value in their
 // place, so every one of them sees the same instant in one statement.
-/** @type {Map<string, SqlType>} */
-export const CLOCK_FUNCTIONS = new Map(/** @type {Array<[string, SqlType]>} */ ([
-    ['CURRENT_DATE', DATE],
-    ['TODAY', DATE],
-    ['CURRENT_TIMESTAMP', TIMESTAMP_WITH_TIME_ZONE],
-    ['NOW', TIMESTAMP_WITH_TIME_ZONE]
+export const CLOCK_FUNCTIONS = new Map(/** @type {Array<[string, {type: SqlType, days: number}]>} */ ([
+    ['CURRENT_DATE', { type: DATE, days: 0 }],
+    ['TODAY', { type: DATE, days: 0 }],
+    ['YESTERDAY', { type: DATE, days: -1 }],
+    ['TOMORROW', { type: DATE, days: 1 }],
+    ['CURRENT_TIMESTAMP', { type: TIMESTAMP_WITH_TIME_ZONE, days: 0 }],
+    ['NOW', { type: TIMESTAMP_WITH_TIME_ZONE, days: 0 }]
 ]));
 
 // The scalar functions that the binder writes with parts of its own, so the function registry does not
 // hold them. ANY stands for one common type of the arguments, and "..." for more arguments of that type.
-/** @type {ReadonlyArray<{name: string, args: string, returns: string}>} */
+/** @type {ReadonlyArray<{name: string, args: string, returns: string, aliases: Array<string>}>} */
 export const BINDER_FUNCTIONS = Object.freeze([
-    { name: 'COALESCE', args: 'ANY, ...', returns: 'ANY' },
-    { name: 'NULLIF', args: 'ANY, ANY', returns: 'ANY' },
+    { name: 'COALESCE', args: 'ANY, ...', returns: 'ANY', aliases: [] },
+    { name: 'NULLIF', args: 'ANY, ANY', returns: 'ANY', aliases: [] },
     ...[...MISSING_VALUE_FUNCTIONS].map(([name, { form }]) => (form === 'test'
-        ? { name, args: 'ANY', returns: SQL_TYPES.BOOLEAN }
-        : { name, args: form === 'replace' ? 'ANY, ANY' : 'ANY, ...', returns: 'ANY' })),
-    ...[...CLOCK_FUNCTIONS].map(([name, type]) => ({ name, args: '', returns: type.name }))
+        ? { name, args: 'ANY', returns: SQL_TYPES.BOOLEAN, aliases: [] }
+        : { name, args: form === 'replace' ? 'ANY, ANY' : 'ANY, ...', returns: 'ANY', aliases: [] })),
+    ...[...CLOCK_FUNCTIONS].map(([name, { type }]) => ({ name, args: '', returns: type.name, aliases: [] })),
+    ...[...UNIT_FUNCTION_SIGNATURES].map(([name, signature]) => ({ name, ...signature }))
 ]);
 
 const COMPARISON_OPERATORS = new Set(['=', '<>', '<', '<=', '>', '>=']);
@@ -492,13 +510,156 @@ export function bindSelect(statement, environment) {
 
     /**
      * Puts the value of a function that reads the clock in the place of the function.
-     * @param {SqlType} type The type of the value, which is DATE or TIMESTAMP WITH TIME ZONE.
+     * @param {{type: SqlType, days: number}} definition The type is DATE or TIMESTAMP WITH TIME ZONE.
      * @returns {BoundExpression}
      */
-    const clockValue = (type) => {
+    const clockValue = ({ type, days }) => {
         const instant = environment.now();
-        const value = type.name === SQL_TYPES.DATE ? Math.floor(environment.timeZone.toLocal(instant) / MICROS_PER_DAY) : instant;
-        return { kind: 'constant', value, type };
+        if (type.name !== SQL_TYPES.DATE) {
+            return { kind: 'constant', value: instant, type };
+        }
+        const today = Math.floor(environment.timeZone.toLocal(instant) / MICROS_PER_DAY);
+        return { kind: 'constant', value: days === 0 ? today : checkDays(today + days), type };
+    };
+
+    /* ### Date arithmetic ### */
+
+    /**
+     * Writes a call of a function that was made for one place in the statement.
+     * @param {import('../core/functions.js').FunctionEntry} entry
+     * @param {Array<BoundExpression>} args
+     * @returns {BoundExpression}
+     */
+    const callOf = (entry, args) => ({ kind: 'call', entry, args, type: typeNamed(entry.signature.returns ?? SQL_TYPES.NULL) });
+
+    /**
+     * @param {SqlType} type
+     * @returns {boolean} True for a DATE, a TIMESTAMP, or an instant, which are the types that name a day.
+     */
+    const namesDay = (type) => isTemporal(type) && type.name !== SQL_TYPES.TIME;
+
+    /** @param {BoundExpression} expression @returns {boolean} True for a whole number, and for a NULL without a type. */
+    const isCount = (expression) => isNullType(expression.type) || expression.type.name === SQL_TYPES.INTEGER || expression.type.name === SQL_TYPES.BIGINT;
+
+    /**
+     * Adds an interval to a date or subtracts it.
+     * @param {import('../sql/syntax.js').BinaryExpression} node An addition or a subtraction with an interval on one side.
+     * @param {BindContext} context
+     * @returns {BoundExpression}
+     */
+    const bindIntervalSum = (node, context) => {
+        const literal = node.right.kind === 'interval' ? node.right : /** @type {import('../sql/syntax.js').IntervalLiteral} */ (node.left);
+        const other = literal === node.right ? node.left : node.right;
+        if (other.kind === 'interval' || (literal === node.left && node.operator === '-')) {
+            throw typeMismatch('An interval can be added to a date or a time, and it can be subtracted from one.', node.position,
+                'Write the date first, as in visit_day - INTERVAL \'3\' MONTH. To add two intervals, write one text, as in INTERVAL \'1 month 3 days\'.');
+        }
+        const interval = readInterval(literal.value, literal.unit);
+        if (interval === undefined) {
+            throw new TallykeetError(ERROR_CODES.INVALID_CAST, 'The text after INTERVAL cannot be read as an interval.', {
+                position: literal.position,
+                suggestion: `Write whole numbers with units, as in INTERVAL '3' MONTH or INTERVAL '1 day 12 hours'. The units are ${UNIT_NAMES}. Hours, minutes, and seconds can have a fraction.`
+            });
+        }
+        const value = bindExpression(other, context);
+        if (isNullType(value.type)) {
+            return value;
+        }
+        if (value.type.name === SQL_TYPES.TIME) {
+            throw notImplemented('add an interval to a TIME', { position: node.position });
+        }
+        if (!namesDay(value.type)) {
+            throw typeMismatch(`An interval cannot be added to a value of the type ${value.type.name}.`, node.position,
+                value.type.name === SQL_TYPES.TEXT ? 'Convert the text first, such as with CAST(column_name AS DATE).' : undefined);
+        }
+        const sign = node.operator === '-' ? -1 : 1;
+        const { entry, label } = intervalFunction(value.type.name, { months: sign * interval.months, days: sign * interval.days, micros: sign * interval.micros, timed: interval.timed }, environment.timeZone);
+        return callOf(entry, [value, { kind: 'constant', value: label, type: TEXT }]);
+    };
+
+    /**
+     * Binds an addition or a subtraction in which one value is a date or a time.
+     * @param {import('../sql/syntax.js').BinaryExpression} node
+     * @param {BoundExpression} left
+     * @param {BoundExpression} right
+     * @returns {BoundExpression}
+     */
+    const bindDateSum = (node, left, right) => {
+        const isDate = (/** @type {BoundExpression} */ expression) => expression.type.name === SQL_TYPES.DATE;
+        if (node.operator === '-') {
+            [left, right] = readTexts([left, right], [node.left, node.right]);
+            if (isDate(left) && isDate(right)) {
+                return callOf(daysBetween, [left, right]);
+            }
+            if (isTemporal(left.type) && isTemporal(right.type)) {
+                throw notImplemented('subtract two values unless both are dates', {
+                    position: node.position, suggestion: 'Use TIME_BETWEEN(HOUR, start, end) for elapsed time, or DATEDIFF(DAY, start, end) for a count of days.'
+                });
+            }
+        }
+        if (isDate(left) && isCount(right)) {
+            return callOf(dayFunction(node.operator === '-' ? -1 : 1), [left, right]);
+        }
+        if (isDate(right) && isCount(left) && node.operator === '+') {
+            return callOf(dayFunction(1), [right, left]);
+        }
+        throw typeMismatch(`The operator ${node.operator} cannot combine values of the types ${left.type.name} and ${right.type.name}.`, node.position,
+            adviceForText([left.type, right.type]) ?? 'A whole number of days can be added to a DATE. For other units, use an interval or DATEADD.');
+    };
+
+    /**
+     * Binds a function whose first value names a unit of dates.
+     * @param {string} name A key of UNIT_FUNCTION_SIGNATURES.
+     * @param {import('../sql/syntax.js').FunctionCall} node
+     * @param {BindContext} context
+     * @returns {BoundExpression}
+     */
+    const bindUnitFunction = (name, node, context) => {
+        const [unitNode, ...valueNodes] = node.args;
+        const wanted = name === 'DATE_TRUNC' ? 1 : 2;
+        const form = { DATEADD: 'DATEADD(unit, count, date)', DATE_TRUNC: 'DATE_TRUNC(unit, date)' }[name] ?? `${name}(unit, start, end)`;
+        if (valueNodes.length !== wanted) {
+            throw typeMismatch(`${name} needs ${wanted + 1} values.`, node.position, `Write ${form}, with a unit such as DAY first.`);
+        }
+        const unit = unitNode.kind === 'text' ? unitNamed(unitNode.value) : undefined;
+        if (unit === undefined) {
+            throw typeMismatch(`The first value of ${name} has to name a unit of dates.`, unitNode.position, `Write ${form} with one of these units: ${UNIT_NAMES}.`);
+        }
+        const values = valueNodes.map((value) => bindExpression(value, context));
+        const label = /** @type {BoundExpression} */ ({ kind: 'constant', value: unit.name, type: TEXT });
+        const { timeZone, weekStart } = environment;
+        const checkDate = (/** @type {SqlType} */ type) => {
+            if (!namesDay(type)) {
+                throw typeMismatch(`${name} needs a date or a timestamp, and it was given a value of the type ${type.name}.`, node.position,
+                    type.name === SQL_TYPES.TEXT ? 'Convert the text first, such as with CAST(column_name AS DATE).' : undefined);
+            }
+        };
+        if (name === 'DATEADD' || name === 'DATE_TRUNC') {
+            const date = values[wanted - 1];
+            if (isNullType(date.type)) {
+                return date;
+            }
+            checkDate(date.type);
+            if (name === 'DATE_TRUNC') {
+                return callOf(truncateFunction(unit, date.type.name, timeZone, weekStart), [label, date]);
+            }
+            if (!isCount(values[0])) {
+                throw typeMismatch(`DATEADD needs a whole number as its second value, and it was given a value of the type ${values[0].type.name}.`, node.position);
+            }
+            return callOf(addFunction(unit, date.type.name, timeZone), [label, values[0], date]);
+        }
+        const { expressions, type } = withCommonType(values, valueNodes, name, node.position);
+        if (isNullType(type)) {
+            return { kind: 'constant', value: null, type: name === 'DATEDIFF' ? BIGINT : DOUBLE };
+        }
+        checkDate(type);
+        if (name === 'DATEDIFF') {
+            return callOf(boundaryFunction(unit, type.name, timeZone, weekStart), [label, ...expressions]);
+        }
+        if (unit.months !== 0) {
+            throw typeMismatch(`TIME_BETWEEN cannot use the unit ${unit.name}, because its length changes.`, unitNode.position, 'Use DATEDIFF to count months, quarters, or years.');
+        }
+        return callOf(elapsedFunction(unit, type.name), [label, ...expressions]);
     };
 
     /**
@@ -535,6 +696,9 @@ export function bindSelect(statement, environment) {
      */
     const bindBinary = (node, context) => {
         const operator = node.operator;
+        if ((operator === '+' || operator === '-') && (node.left.kind === 'interval' || node.right.kind === 'interval')) {
+            return bindIntervalSum(node, context);
+        }
         let left = bindExpression(node.left, context);
         let right = bindExpression(node.right, context);
         if (COMPARISON_OPERATORS.has(operator)) {
@@ -560,7 +724,7 @@ export function bindSelect(statement, environment) {
         }
         if (operator === '+' || operator === '-' || operator === '*' || operator === '/') {
             if ((operator === '+' || operator === '-') && (isTemporal(left.type) || isTemporal(right.type))) {
-                throw notImplemented('add or subtract dates and times', { position: node.position });
+                return bindDateSum(node, left, right);
             }
             const type = commonType(left.type, right.type);
             if (type === null || !(isNumeric(type) || isNullType(type))) {
@@ -673,6 +837,10 @@ export function bindSelect(statement, environment) {
         if (node.star) {
             throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `An asterisk cannot be the argument of ${name}.`, { position: node.position, suggestion: 'Only COUNT(*) takes an asterisk.' });
         }
+        const unitFunction = UNIT_FUNCTION_ALIASES.get(name) ?? name;
+        if (UNIT_FUNCTION_SIGNATURES.has(unitFunction)) {
+            return bindUnitFunction(unitFunction, node, context);
+        }
         const missingValueFunction = MISSING_VALUE_FUNCTIONS.get(name);
         // Such a function becomes two parts, one inside the other, so it counts twice toward the nesting limit.
         nesting += missingValueFunction === undefined ? 0 : 1;
@@ -697,12 +865,12 @@ export function bindSelect(statement, environment) {
         if (missingValueFunction !== undefined) {
             return bindMissingValueFunction(name, missingValueFunction, args, node.args, node.position);
         }
-        const clockType = CLOCK_FUNCTIONS.get(name);
-        if (clockType !== undefined) {
+        const clockFunction = CLOCK_FUNCTIONS.get(name);
+        if (clockFunction !== undefined) {
             if (args.length > 0) {
                 throw typeMismatch(`${name} takes no value.`, node.position);
             }
-            return clockValue(clockType);
+            return clockValue(clockFunction);
         }
         const entry = environment.functions.resolve(node.name.name, args.map((arg) => arg.type), node.position);
         if (entry.kind !== FUNCTION_KINDS.SCALAR) {
@@ -784,6 +952,10 @@ export function bindSelect(statement, environment) {
                 return { kind: 'constant', value: node.value, type: TEXT };
             case 'typedText':
                 return bindTypedText(node);
+            case 'interval':
+                throw notImplemented('use an interval other than in an addition or a subtraction with a date', {
+                    position: node.position, suggestion: 'To add a number of units that a column holds, use DATEADD(DAY, column_name, date).'
+                });
             case 'boolean':
                 return { kind: 'constant', value: node.value, type: BOOLEAN };
             case 'null':

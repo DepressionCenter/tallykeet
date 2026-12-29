@@ -100,11 +100,13 @@ A change that adds an aggregate, a form of expression, or a clause adds it to th
 
 ### Fixture files for functions
 
-The folder `tests/fixtures` holds one fixture file for each statistical or mathematical function, with expected values from R or SciPy. The file `dates-and-times.json` holds dates and times with expected values from DuckDB. `npm test` runs every file in it. [Add a mathematical function](add-a-mathematical-function.md) describes the format and the comparison.
+The folder `tests/fixtures` holds one fixture file for each statistical or mathematical function, with expected values from R or SciPy. The file `dates-and-times.json` holds dates and times with expected values from DuckDB, and `date-arithmetic.json` holds calculations with dates, with expected values from PostgreSQL. `npm test` runs every file in it. [Add a mathematical function](add-a-mathematical-function.md) describes the format and the comparison.
 
 ### Check the known answers
 
-The expected rows came from DuckDB, a database that is not part of this package. To compare them with DuckDB again, install it for this one use and run the check:
+The expected rows of the probes came from DuckDB, a database that is not part of this package. New probes can take their rows from any database that suits the question, as [section 22 of the specification](../spec/22-testing-and-conformance.md) describes. No database runs in `npm run check` or in the job that checks a pull request.
+
+To compare the rows with DuckDB again, install it for this one use and run the check:
 
 ```text
 npm install --no-save @duckdb/node-api@2.0.1-r.2

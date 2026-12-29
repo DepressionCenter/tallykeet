@@ -21,19 +21,31 @@ This page is section 22 of the Tallykeet technical specification. It covers how 
 
 ### 22.1 Differential tests
 
-Each test case is a set of tables and a query. The harness runs it on the engine and on one or more reference databases, then compares types, rows, values, and whether an error occurred.
+A test case is a set of tables, a query, and the answer of at least one reference. A person or an agent runs the reference during development, and the repository keeps the answer. The tests compare the engine with the saved answer: types, rows, values, and whether an error occurred.
 
-| Reference | Used for | Runs in |
+No single database is the standard. The author picks the reference that suits the question, and uses more than one where the systems are known to disagree.
+
+| Reference | Suited to | Runs in |
 |---|---|---|
-| DuckDB native | Native profile and analytics functions | Node.js |
-| SQLite through sql.js | Native profile, second opinion | Node.js |
-| Minnow | PostgreSQL-style answers, second opinion | Node.js |
-| PGlite | PostgreSQL profile | Node.js |
-| SQL Server container | SQL Server profile | Continuous integration |
-| Oracle Database Free container | Oracle profile | Continuous integration |
-| R and SciPy | Statistics fixtures, generated ahead of time | Development machines |
+| PostgreSQL | The PostgreSQL profile, standard SQL, dates, and time zones | A container, or Node.js through PGlite |
+| SQL Server | The SQL Server profile, and functions that come from it, such as `DATEDIFF` | A container |
+| Oracle Database Free | The Oracle profile, and functions that come from it, such as `LAST_DAY` | A container |
+| Snowflake | Analytical SQL, such as `QUALIFY` | The vendor's service, which needs an account |
+| DuckDB | Analytical SQL, and short forms such as `GROUP BY ALL` | Node.js |
+| SQLite through sql.js, or Minnow | A second opinion | Node.js |
+| R and SciPy | Statistics | A development machine |
 
-The probe suite in `sql-engine-probe.zip` is the seed. Its 59 queries, the second draft's 16 queries, and the harness that compares nine engines already work. Vendor credentials, vendor software, and private data stay out of the repository. Recorded reference answers are replayed in ordinary continuous integration.
+These rules apply to every reference:
+
+- The maintainer decided on 2026-12-29 that the database containers are an optional part of continuous integration, or are used only during development and testing.
+- In continuous integration, the containers run in a separate workflow that a person starts by hand. That workflow is never a required check. `npm run check` and the job that runs on each pull request start no database, and they use the saved answers.
+- No database engine is a dependency of the package, not even for development.
+- The file with the answers names the reference, its version, and the exact call.
+- When a database cannot be run, an example with its result in the vendor's manual counts as a reference. The test links the page.
+- When references disagree, the decision record names the rule that the engine follows and the reason. That another system does the same is no reason by itself.
+- A reference only receives synthetic data. Credentials, addresses of servers, and vendor software stay out of the repository.
+
+The probe suite in `sql-engine-probe.zip` is the seed. Its 59 queries, the second draft's 16 queries, and the harness that compares nine engines already work.
 
 ### 22.2 Test corpora
 
@@ -46,7 +58,7 @@ The probe suite in `sql-engine-probe.zip` is the seed. Its 59 queries, the secon
 
 - Plan equivalence. Small generated queries run with the optimizer on and off, with predicates, aliases, input order, batch boundaries, and legal join orders permuted, and against the slow interpreter of section 7.7. Without `ORDER BY`, results are compared as multisets.
 - A filter is rewritten into three parts, for true, false, and unknown, and the parts must add up to the unfiltered result. This check needs no reference database.
-- Random data for joins, grouping, and windows is compared with DuckDB.
+- Random data for joins, grouping, and windows is compared with a reference of section 22.1 during development, or in the optional workflow of that section.
 - The parser must parse, print, and parse again to the same tree.
 
 ### 22.4 Stress, faults, and browsers

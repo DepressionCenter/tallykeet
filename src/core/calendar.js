@@ -64,7 +64,7 @@ function isLeapYear(year) {
  * @param {number} month From 1 to 12.
  * @returns {number}
  */
-function daysInMonth(year, month) {
+export function daysInMonth(year, month) {
     return month === 2 ? (isLeapYear(year) ? 29 : 28) : month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
 }
 

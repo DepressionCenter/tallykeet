@@ -212,6 +212,8 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - `IS NULL`, `IS NOT NULL`, `IN` and `NOT IN` with a list of values, and `CASE WHEN`
 - Dates and times such as `DATE '2026-12-31'`, and `CAST`, `TRY_CAST`, and `::` between text and the types for dates and times
 - `CURRENT_DATE`, `CURRENT_TIMESTAMP`, `TODAY()`, and `NOW()`
+- Adding to a date with `INTERVAL '3' MONTH`, `DATEADD`, or a whole number of days, and one date minus another
+- `DATEDIFF`, `TIME_BETWEEN`, `DATE_TRUNC`, and `EOMONTH`
 - The functions `YEAR`, `QUARTER`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, and `SECOND`, and `EXTRACT` with one of these parts
 - The functions `COALESCE`, `NULLIF`, `UPPER`, and `LOWER`
 - The functions for empty and blank values in "Clean empty and blank values" below, and `STARTSWITH`, `ENDSWITH`, `STARTSWITH_BLANK`, and `ENDSWITH_BLANK`
@@ -221,7 +223,7 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - Parameters, in place of a value and after `LIMIT` and `OFFSET`
 - `SHOW TABLES`, `SHOW FUNCTIONS`, `DESCRIBE`, and `EXPLAIN`
 
-Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Joins, subqueries, window functions, `DISTINCT`, `LIKE`, intervals, and `CAST` between numbers and text are among the parts that are not built.
+Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Joins, subqueries, window functions, `DISTINCT`, `LIKE`, columns of intervals, and `CAST` between numbers and text are among the parts that are not built.
 
 ### Work with dates and times
 
@@ -262,7 +264,48 @@ console.log(database.querySync("SELECT id FROM visits WHERE visited_at >= '2026-
 - `TODAY()` and `CURRENT_DATE` give the day in the time zone of the session. `NOW()` and `CURRENT_TIMESTAMP` give the instant at which the statement started. Pass the option `clock` to make a report repeatable.
 - To get the rows of one day, write `visited_at >= DATE '2026-12-27' AND visited_at < DATE '2026-12-28'`. A condition with an inclusive last day, such as `visited_at <= '2026-12-27'`, leaves out everything after midnight of that day.
 
-Adding and subtracting dates, `DATEDIFF`, and periods such as "this fiscal year" are planned and not built. [Decision 0013](decisions/0013-dates-and-times.md) has the full rules.
+Periods such as "this fiscal year" are planned and not built. [Decision 0013](decisions/0013-dates-and-times.md) has the full rules.
+
+### Calculate with dates
+
+The examples below use visits with a start and an end.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database({ timeZone: 'America/Detroit' });
+database.register('visits', [
+    { id: 1, enrolled: '2026-01-31', started: new Date('2026-03-02T14:00:00Z'), ended: new Date('2026-03-02T15:30:00Z') }
+]);
+const result = database.querySync(`
+    SELECT CAST(enrolled AS DATE) + INTERVAL '1' MONTH AS follow_up,
+           DATEDIFF(DAY, CAST(enrolled AS DATE), started) AS days_since,
+           TIME_BETWEEN(HOUR, started, ended) AS hours,
+           CAST(DATE_TRUNC(MONTH, started) AS DATE) AS month_start
+    FROM visits
+`);
+console.log(result.toRows());
+// [ { follow_up: '2026-02-28', days_since: 30, hours: 1.5, month_start: '2026-03-01' } ]
+```
+
+| To do this | Write |
+|---|---|
+| Add a fixed amount | `day + INTERVAL '3' MONTH`, or `day - INTERVAL '1 day 12 hours'` |
+| Add an amount from a column | `DATEADD(DAY, column_name, day)` |
+| Add days to a DATE | `day + 7` |
+| Count days between two dates | `last_day - first_day`, or `DATEDIFF(DAY, first_day, last_day)` |
+| Measure elapsed time with a fraction | `TIME_BETWEEN(HOUR, start_time, end_time)` |
+| Find the start of a period | `DATE_TRUNC(MONTH, day)` |
+| Find the last day of a month | `EOMONTH(day)`, or `LAST_DAY(day)` |
+| Get the day before or after today | `YESTERDAY()`, `TOMORROW()` |
+
+- The units are `YEAR`, `QUARTER`, `MONTH`, `WEEK`, `ISO_WEEK`, `DAY`, `HOUR`, `MINUTE`, `SECOND`, `MILLISECOND`, and `MICROSECOND`.
+- `DATEDIFF` counts how often a new unit starts. From 23:59 on December 31 to 00:01 on January 1 is one day, one month, and one year. Use `TIME_BETWEEN` for elapsed time.
+- One month after January 31 is February 28 or 29, because the engine uses the last day of a shorter month.
+- One day after an instant has the same local time, also when the clocks change. `INTERVAL '24' HOUR` adds exactly 24 hours.
+- A week starts on the day in the option `calendars.weekStart`, which is Sunday when you do not set it. `ISO_WEEK` always starts on Monday.
+
+[Decision 0014](decisions/0014-date-arithmetic.md) has the full rules.
 
 ### Clean empty and blank values
 
