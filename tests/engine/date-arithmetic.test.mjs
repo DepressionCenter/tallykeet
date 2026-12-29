@@ -187,6 +187,12 @@ test('a unit of time starts at the same place for each value in it, also where t
     }
     // In Toronto, the clocks went from 23:30 to 00:30 on 1919-03-30, so the next day started at 00:30.
     assert.equal(valueOf("DATE_TRUNC(DAY, TIMESTAMPTZ '1919-03-31 04:45:00Z')", { timeZone: 'America/Toronto' }).toISOString(), '1919-03-31T04:30:00.000Z');
+    // In Havana, the clocks showed the hour from 00:00 to 01:00 twice on 2020-11-01. The day and the month start at the first midnight.
+    for (const unit of ['DAY', 'MONTH']) {
+        for (const instant of ['04:00:00', '04:30:00', '05:30:00', '12:00:00']) {
+            assert.equal(valueOf(`DATE_TRUNC(${unit}, TIMESTAMPTZ '2020-11-01 ${instant}Z')`, { timeZone: 'America/Havana' }).toISOString(), '2020-11-01T04:00:00.000Z', `${unit} ${instant}`);
+        }
+    }
     // The half hour that the clocks show twice keeps its minutes apart.
     assert.equal(valueOf("DATEDIFF(MINUTE, DATE_TRUNC(MINUTE, TIMESTAMPTZ '2026-04-04 14:45:30Z'), DATE_TRUNC(MINUTE, TIMESTAMPTZ '2026-04-04 15:15:30Z'))", options), 30);
 });
@@ -198,6 +204,7 @@ test('a time just before the start of a unit far from 1970 is not taken for the 
     assert.equal(valueOf("DATE_TRUNC(MILLISECOND, TIMESTAMP '1969-12-31 23:59:59.999999')"), '1969-12-31 23:59:59.999');
     // The start of this millisecond, .001, has no exact number so far from 1970.
     failure("DATE_TRUNC(MILLISECOND, TIMESTAMP '9999-01-01 00:00:00.001024')", ERROR_CODES.NUMERIC_OVERFLOW, /cannot keep it exactly/);
+    failure("DATE_TRUNC(MILLISECOND, TIMESTAMPTZ '9999-01-01 00:00:00.001024Z')", ERROR_CODES.NUMERIC_OVERFLOW, /cannot keep it exactly/);
     // The local day starts before the year 1 of UTC.
     assert.throws(() => valueOf("DATE_TRUNC(DAY, TIMESTAMPTZ '0001-01-01 00:00:00Z')", { timeZone: 'Asia/Kolkata' }),
         (error) => error instanceof TallykeetError && error.code === ERROR_CODES.NUMERIC_OVERFLOW.code);

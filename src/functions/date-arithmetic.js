@@ -317,9 +317,9 @@ export function truncateFunction(unit, type, zone, weekStart) {
             const local = zone.toLocal(instant);
             const passed = sinceStart(local, unit.micros);
             // An hour that the clocks show twice stays two hours, because the time that passed is taken away from the instant.
-            const start = instant - passed;
+            const start = addMicros(instant, -passed);
             // Where the clocks changed within the hour, that is another local time, and the start of the local hour decides.
-            return checkMicros(zone.toLocal(start) === local - passed ? start : zone.toStart(local - passed));
+            return zone.toLocal(start) === local - passed ? start : checkMicros(zone.toStart(local - passed));
         };
     } else if (type === DATE) {
         truncate = (days) => checkDays(startOfUnit(unit, days, weekStart));

@@ -36,8 +36,8 @@ import { daysOf, MICROS_PER_DAY, MICROS_PER_SECOND, SECONDS_PER_DAY } from './ca
  *     twice means the second time, and one that the clocks skip is read with the offset before the change. PostgreSQL
  *     follows the same two rules.
  * @property {(local: number) => number} toStart Returns the instant at which a local hour, day, or longer unit starts.
- *     It is the instant of toInstant. For a time that the clocks skip, it is the instant of the change, because the
- *     unit then starts with the first time that the clocks show in it.
+ *     A local time that the clocks show twice means the first time here, so that no value lies before the start of its
+ *     own day. For a time that the clocks skip, it is the instant of the change.
  */
 
 /**
@@ -152,6 +152,10 @@ export function createTimeZone(name) {
 
     /** @type {TimeZone['toStart']} */
     const toStart = (local) => {
+        const early = local - offsetAt(local - MICROS_PER_DAY) * MICROS_PER_SECOND;
+        if (toLocal(early) === local) {
+            return early;
+        }
         const instant = toInstant(local);
         if (toLocal(instant) === local) {
             return instant;
