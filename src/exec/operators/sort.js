@@ -2,7 +2,7 @@
 // src/exec/operators/sort.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-29
 // Summary: The plan operator that returns its input in the order of a list of sort keys.
 // Notes: See README file for documentation and full license information.
 //
@@ -22,7 +22,7 @@
 
 
 import { NOT_READY } from '../../core/operators.js';
-import { BATCH_ROWS, concatVectors, gather, isValid, sliceBatch, vectorBytes } from '../vectors.js';
+import { BATCH_ROWS, concatVectors, gather, isValid, orderBytes, orderColumnsOf, sliceBatch, vectorBytes } from '../vectors.js';
 
 /** @typedef {import('../../core/columns.js').Batch} Batch */
 /** @typedef {import('../../core/columns.js').ColumnVector} ColumnVector */
@@ -38,7 +38,7 @@ import { BATCH_ROWS, concatVectors, gather, isValid, sliceBatch, vectorBytes } f
 /**
  * Creates the function that orders two rows by one key. Text is ordered by code unit. A
  * value that is not a number (NaN) is ordered after every number, as in a comparison.
- * @param {ColumnVector} vector The key values of every row.
+ * @param {ColumnVector} vector One of the columns that order the key values of every row. It has one array.
  * @param {SortKey} key
  * @returns {(left: number, right: number) => number} Negative when the left row comes first, positive when the right row does, zero for a tie.
  */
@@ -88,6 +88,8 @@ export function sortOperator(input, keys) {
     let output = null;
     let emitted = 0;
     let reservedBytes = 0;
+    // What the columns that are computed for the keys take for each row.
+    const keyBytes = keys.reduce((bytes, key) => bytes + orderBytes(input.schema[key.column].type), 0);
 
     /**
      * Joins the batches and puts the rows in order.
@@ -97,7 +99,7 @@ export function sortOperator(input, keys) {
         const columns = input.schema.map((column, index) => concatVectors(column.type, batches.map((batch) => batch.columns[index])));
         const length = batches.reduce((total, batch) => total + batch.length, 0);
         batches = [];
-        const comparators = keys.map((key) => comparatorOf(columns[key.column], key));
+        const comparators = keys.flatMap((key) => orderColumnsOf(columns[key.column]).map((vector) => comparatorOf(vector, key)));
         const order = new Int32Array(length);
         for (let row = 0; row < length; row += 1) {
             order[row] = row;
@@ -138,7 +140,7 @@ export function sortOperator(input, keys) {
                 if (batch !== null) {
                     // The sorted copy needs as much memory again as the input, so each batch counts twice.
                     // The list of row numbers that is sorted needs four bytes for each row.
-                    const bytes = 2 * batch.columns.reduce((total, column) => total + vectorBytes(column), 0) + 4 * batch.length;
+                    const bytes = 2 * batch.columns.reduce((total, column) => total + vectorBytes(column), 0) + (4 + keyBytes) * batch.length;
                     context.reserve(bytes);
                     reservedBytes += bytes;
                     batches.push(batch);

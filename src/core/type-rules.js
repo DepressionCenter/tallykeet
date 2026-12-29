@@ -2,7 +2,7 @@
 // src/core/type-rules.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Holds the rules that decide which SQL types fit together and how each type is stored.
 // Notes: See README file for documentation and full license information.
 //
@@ -21,8 +21,8 @@
 // limitations under the License.
 
 
-import { notImplemented } from './errors.js';
-import { SQL_TYPES } from './types.js';
+import { ERROR_CODES, notImplemented, TallykeetError } from './errors.js';
+import { MAX_DECIMAL_PRECISION, MAX_FLOAT_DECIMAL_PRECISION, SQL_TYPES } from './types.js';
 
 /** @typedef {import('./types.js').SqlType} SqlType */
 
@@ -36,6 +36,7 @@ export const DATE = Object.freeze({ name: SQL_TYPES.DATE });
 export const TIME = Object.freeze({ name: SQL_TYPES.TIME });
 export const TIMESTAMP = Object.freeze({ name: SQL_TYPES.TIMESTAMP });
 export const TIMESTAMP_WITH_TIME_ZONE = Object.freeze({ name: SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE });
+export const INTERVAL = Object.freeze({ name: SQL_TYPES.INTERVAL });
 export const NULL_TYPE = Object.freeze({ name: SQL_TYPES.NULL });
 
 // The largest and smallest values of an INTEGER.
@@ -48,7 +49,11 @@ export const MAX_EXACT_BIGINT = Number.MAX_SAFE_INTEGER;
 
 // The numeric types from the narrowest to the widest. A narrower value becomes a wider one without a cast.
 /** @type {ReadonlyArray<string>} */
-const NUMERIC_ORDER = Object.freeze([SQL_TYPES.INTEGER, SQL_TYPES.BIGINT, SQL_TYPES.DOUBLE]);
+const NUMERIC_ORDER = Object.freeze([SQL_TYPES.INTEGER, SQL_TYPES.BIGINT, SQL_TYPES.DECIMAL, SQL_TYPES.DOUBLE]);
+
+// The digits that a whole number can have when it stands next to a DECIMAL.
+/** @type {ReadonlyMap<string, number>} */
+const WHOLE_NUMBER_DIGITS = new Map([[SQL_TYPES.INTEGER, 10], [SQL_TYPES.BIGINT, 16]]);
 
 // The types that name a point in time, from the narrowest to the widest. A date stands for its midnight,
 // and a timestamp stands for the instant at which the clocks of the session show it. A TIME names no day,
@@ -57,7 +62,7 @@ const NUMERIC_ORDER = Object.freeze([SQL_TYPES.INTEGER, SQL_TYPES.BIGINT, SQL_TY
 const POINT_IN_TIME_ORDER = Object.freeze([SQL_TYPES.DATE, SQL_TYPES.TIMESTAMP, SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE]);
 
 /** @type {Map<string, SqlType>} */
-const TYPES_BY_NAME = new Map([BOOLEAN, INTEGER, BIGINT, DOUBLE, TEXT, DATE, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, NULL_TYPE].map((type) => [type.name, type]));
+const TYPES_BY_NAME = new Map([BOOLEAN, INTEGER, BIGINT, DOUBLE, TEXT, DATE, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, INTERVAL, NULL_TYPE].map((type) => [type.name, type]));
 
 /**
  * Finds the shared object of a type name that the engine can compute with.
@@ -75,8 +80,44 @@ export function typeNamed(name, details) {
 }
 
 /**
+ * Creates the type DECIMAL with its number of digits.
+ * @param {number} precision Digits in all.
+ * @param {number} scale Digits after the decimal point.
+ * @param {import('./errors.js').ErrorDetails} [details] Details for an error.
+ * @returns {SqlType}
+ * @throws {TallykeetError} With the code PARSE_ERROR for digits that no DECIMAL has, and NOT_IMPLEMENTED for more digits than the engine can store yet.
+ */
+export function decimalType(precision, scale, details) {
+    if (precision < 1 || precision > MAX_DECIMAL_PRECISION || scale > precision) {
+        throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `A DECIMAL has 1 to ${MAX_DECIMAL_PRECISION} digits in all, and no more digits after the decimal point than in all.`,
+            { suggestion: 'Write the digits in all first, as in DECIMAL(9, 2) for amounts up to 9999999.99.', ...details });
+    }
+    if (precision > MAX_FLOAT_DECIMAL_PRECISION) {
+        throw notImplemented(`compute with a DECIMAL of more than ${MAX_FLOAT_DECIMAL_PRECISION} digits`, details);
+    }
+    return Object.freeze({ name: SQL_TYPES.DECIMAL, precision, scale });
+}
+
+/**
+ * Writes a type with its parameters, such as "DECIMAL(9, 2)".
  * @param {SqlType} type
- * @returns {boolean} True for INTEGER, BIGINT, and DOUBLE.
+ * @returns {string}
+ */
+export function typeText(type) {
+    return isDecimal(type) ? `${type.name}(${type.precision}, ${type.scale})` : type.name;
+}
+
+/**
+ * @param {SqlType} type
+ * @returns {boolean} True for DECIMAL.
+ */
+export function isDecimal(type) {
+    return type.name === SQL_TYPES.DECIMAL;
+}
+
+/**
+ * @param {SqlType} type
+ * @returns {boolean} True for INTEGER, BIGINT, DECIMAL, and DOUBLE.
  */
 export function isNumeric(type) {
     return NUMERIC_ORDER.includes(type.name);
@@ -99,8 +140,37 @@ export function isNullType(type) {
 }
 
 /**
+ * Finds the DECIMAL that holds the values of two types. It has as many digits on each side of the decimal point as the type that
+ * has more of them there. When that is more than the engine can store, the digits before the point are fewer, and a value that
+ * needs them is an error when it is converted.
+ * @param {SqlType} left DECIMAL, INTEGER, or BIGINT.
+ * @param {SqlType} right
+ * @param {number} [more] Digits to add before the point, for a sum.
+ * @returns {SqlType}
+ */
+export function commonDecimal(left, right, more = 0) {
+    const [leftScale, rightScale] = [left.scale ?? 0, right.scale ?? 0];
+    const [leftDigits, rightDigits] = [left, right].map((type) => type.precision ?? WHOLE_NUMBER_DIGITS.get(type.name) ?? 0);
+    const scale = Math.max(leftScale, rightScale);
+    return decimalType(Math.min(Math.max(leftDigits - leftScale, rightDigits - rightScale) + scale + more, MAX_FLOAT_DECIMAL_PRECISION), scale);
+}
+
+/**
+ * Says whether the values of a type are held as the same numbers in a wider type, so that no value has to be converted.
+ * @param {SqlType} from
+ * @param {SqlType} to The type of from, or a wider one that commonType found.
+ * @returns {boolean}
+ */
+export function sharesNumbers(from, to) {
+    if (isDecimal(from) || isDecimal(to)) {
+        return from.name === to.name && from.scale === to.scale;
+    }
+    return from.name === to.name || !isTemporal(to);
+}
+
+/**
  * Finds the one type that two values can both take without a cast in the statement.
- * Two numbers take the wider numeric type, two points in time take the wider of their types, and an untyped
+ * Two numbers take the wider numeric type, where two DECIMAL types take one that has room for the digits of both. Two points in time take the wider of their types, and an untyped
  * NULL takes the type of the other value. A number and a text value have no common type.
  * @param {SqlType} left
  * @param {SqlType} right
@@ -110,7 +180,13 @@ export function commonType(left, right) {
     if (isNullType(left)) {
         return right;
     }
-    if (isNullType(right) || left.name === right.name) {
+    if (isNullType(right)) {
+        return left;
+    }
+    if ((isDecimal(left) || isDecimal(right)) && isNumeric(left) && isNumeric(right) && left.name !== SQL_TYPES.DOUBLE && right.name !== SQL_TYPES.DOUBLE) {
+        return commonDecimal(left, right);
+    }
+    if (left.name === right.name) {
         return left;
     }
     for (const order of [NUMERIC_ORDER, POINT_IN_TIME_ORDER]) {
@@ -132,6 +208,10 @@ export function commonType(left, right) {
 export function wideningDistance(from, to) {
     if (from.name === to || to === SQL_TYPES.ANY || isNullType(from)) {
         return 0;
+    }
+    if (isDecimal(from)) {
+        // A function that takes a DOUBLE would get the scaled whole number, and a value that is converted without notice can round differently.
+        return -1;
     }
     const order = isNumeric(from) ? NUMERIC_ORDER : POINT_IN_TIME_ORDER;
     const fromRank = order.indexOf(from.name);
@@ -155,12 +235,15 @@ export function storageOf(type) {
             return 'int32';
         case SQL_TYPES.BIGINT:
         case SQL_TYPES.DOUBLE:
+        case SQL_TYPES.DECIMAL:
         case SQL_TYPES.TIME:
         case SQL_TYPES.TIMESTAMP:
         case SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE:
             return 'float64';
         case SQL_TYPES.TEXT:
             return 'strings';
+        case SQL_TYPES.INTERVAL:
+            return 'interval';
         default:
             throw notImplemented(`compute with the type ${type.name}`);
     }

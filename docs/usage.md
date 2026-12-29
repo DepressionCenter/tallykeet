@@ -211,9 +211,11 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` with `ASC`, `DESC`, `NULLS FIRST`, and `NULLS LAST`, `LIMIT`, and `OFFSET`
 - The operators `+`, `-`, `*`, `/`, `||`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, and `NOT`
 - `IS NULL`, `IS NOT NULL`, `IN` and `NOT IN` with a list of values, and `CASE WHEN`
+- Numbers with a decimal point such as `12.50`, and `CAST`, `TRY_CAST`, and `::` between `DECIMAL(9, 2)` and `INTEGER`, `DOUBLE`, or `TEXT`
 - Dates and times such as `DATE '2026-12-31'`, and `CAST`, `TRY_CAST`, and `::` between text and the types for dates and times
 - `CURRENT_DATE`, `CURRENT_TIMESTAMP`, `TODAY()`, and `NOW()`
-- Adding to a date with `INTERVAL '3' MONTH`, `DATEADD`, or a whole number of days, and one date minus another
+- Adding to a date with `INTERVAL '3' MONTH`, `DATEADD`, or a whole number of days, and one date or timestamp minus another
+- An interval as a value of its own, in a column, a condition, a sort, or a group
 - `DATEDIFF`, `TIME_BETWEEN`, `DATE_TRUNC`, and `EOMONTH`
 - The functions `YEAR`, `QUARTER`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, and `SECOND`, and `EXTRACT` with one of these parts
 - The functions `COALESCE`, `NULLIF`, `UPPER`, and `LOWER`
@@ -224,7 +226,7 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - Parameters, in place of a value and after `LIMIT` and `OFFSET`
 - `SHOW TABLES`, `SHOW FUNCTIONS`, `DESCRIBE`, and `EXPLAIN`
 
-Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Subqueries outside `FROM`, `UNION`, window functions, `DISTINCT`, `LIKE`, columns of intervals, and `CAST` between numbers and text are among the parts that are not built.
+Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Subqueries outside `FROM`, `UNION`, window functions, `DISTINCT`, `LIKE`, the multiplication of DECIMAL values, and `CAST` between a DOUBLE and text are among the parts that are not built.
 
 ### Combine tables
 
@@ -325,6 +327,7 @@ console.log(result.toRows());
 | Add an amount from a column | `DATEADD(DAY, column_name, day)` |
 | Add days to a DATE | `day + 7` |
 | Count days between two dates | `last_day - first_day`, or `DATEDIFF(DAY, first_day, last_day)` |
+| Get the length of a stay as an interval, such as `P2DT3H` | `end_time - start_time`, for two TIMESTAMP values |
 | Measure elapsed time with a fraction | `TIME_BETWEEN(HOUR, start_time, end_time)` |
 | Find the start of a period | `DATE_TRUNC(MONTH, day)` |
 | Find the last day of a month | `EOMONTH(day)`, or `LAST_DAY(day)` |
@@ -334,9 +337,39 @@ console.log(result.toRows());
 - `DATEDIFF` counts how often a new unit starts. From 23:59 on December 31 to 00:01 on January 1 is one day, one month, and one year. Use `TIME_BETWEEN` for elapsed time.
 - One month after January 31 is February 28 or 29, because the engine uses the last day of a shorter month.
 - One day after an instant has the same local time, also when the clocks change. `INTERVAL '24' HOUR` adds exactly 24 hours.
+- An interval in a result is text in the form of ISO 8601. `P1M-2DT3H` is one month, minus two days, plus three hours.
+- When two intervals are compared, sorted, or grouped, a month counts as 30 days and a day as 24 hours.
 - A week starts on the day in the option `calendars.weekStart`, which is Sunday when you do not set it. `ISO_WEEK` always starts on Monday.
 
-[Decision 0014](decisions/0014-date-arithmetic.md) has the full rules.
+[Decision 0014](decisions/0014-date-arithmetic.md) has the full rules, and [decision 0016](decisions/0016-storage-of-intervals-and-decimals.md) has those for intervals in a column.
+
+### Compute with exact amounts
+
+A DOUBLE cannot hold most fractions exactly, so `0.1e0 + 0.2e0` is 0.30000000000000004. A DECIMAL holds every digit that you write. `DECIMAL(9, 2)` has up to 9 digits, and 2 of them stand after the decimal point.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+database.register('payments', [
+    { id: 1, amount: '12.50', fee: 1 },
+    { id: 2, amount: '0.10', fee: 0 },
+    { id: 3, amount: 'unknown', fee: 2 }
+]);
+const result = database.querySync(
+    'SELECT id, TRY_CAST(amount AS DECIMAL(9, 2)) + fee + 0.20 AS total FROM payments ORDER BY id'
+);
+console.log(result.toRows());
+// [ { id: 1, total: '13.70' }, { id: 2, total: '0.30' }, { id: 3, total: null } ]
+```
+
+- A DECIMAL in a result is text, so that no digit is lost. Use `CAST(x AS DOUBLE)` to get a JavaScript number.
+- You can add, subtract, compare, sort, and group DECIMAL values. To multiply or divide them, or to use `SUM` or `AVG`, convert them to DOUBLE first.
+- A DECIMAL can have up to 15 digits. A result that needs more is an error with the code `TK4003`.
+- A conversion does not drop digits. `CAST(1.005 AS DECIMAL(9, 2))` is an error. To round, write `CAST(CAST(x AS DOUBLE) AS DECIMAL(9, 2))`.
+- A number that you pass as a parameter is a whole number or a DOUBLE, and never a DECIMAL.
+
+[Decision 0016](decisions/0016-storage-of-intervals-and-decimals.md) has the full rules.
 
 ### Clean empty and blank values
 
@@ -410,7 +443,7 @@ These rules come from the [decision records](decisions/README.md).
 - A division by zero gives NULL and the diagnostic `division_by_zero`.
 - `AND` and `OR` work from left to right. When the left side decides the answer for a row, the right side is not computed for that row. `n <> 0 AND 100 / n > 1` therefore never divides by zero, and the same conditions in the other order do.
 - NULL sorts last in both directions unless the statement says `NULLS FIRST`.
-- Write a number with a fraction with an exponent, such as `1.5e0`. A number with a decimal point, such as `1.5`, is not built yet.
+- A number with a decimal point, such as `1.5`, is a DECIMAL, and a number with an exponent, such as `1.5e0`, is a DOUBLE. Multiplying a whole number by `1.5` is not built yet, so write `1.5e0` there.
 - Adding or multiplying two INTEGER values is an error when the result does not fit 32 bits. Multiply one side by `1e0` to compute with DOUBLE.
 - The engine never reads the time zone of the computer. The day of an instant follows the option `timeZone`, and the default is UTC.
 - Text plus text joins the two. Text plus a number is an error.

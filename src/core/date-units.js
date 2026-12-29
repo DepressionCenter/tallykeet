@@ -2,7 +2,7 @@
 // src/core/date-units.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Names the units of dates and times and reads the text of an interval.
 // Notes: See README file for documentation and full license information.
 //
@@ -19,6 +19,11 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+
+import { MICROS_PER_SECOND } from './calendar.js';
+
+const MICROS_PER_MINUTE = 60 * MICROS_PER_SECOND;
+const MINUTES_PER_HOUR = 60;
 
 /**
  * A unit of dates and times. A month has no fixed number of days, and a day has no fixed number of hours
@@ -38,6 +43,14 @@
  * @property {number} micros
  * @property {boolean} timed True when a unit below a day was written, also with an amount of 0.
  */
+
+/**
+ * One value of the type INTERVAL.
+ * @typedef {Pick<Interval, 'months'|'days'|'micros'>} IntervalValue
+ */
+
+// The number of days for which a month counts when two intervals are compared, sorted, or grouped.
+export const DAYS_PER_COMPARED_MONTH = 30;
 
 /** @type {(name: string, months: number, days: number, micros: number) => [string, DateUnit]} */
 const unit = (name, months, days, micros) => [name, Object.freeze({ name, months, days, micros })];
@@ -118,4 +131,26 @@ export function readInterval(written, unitName) {
         interval.timed ||= named.micros !== 0;
     }
     return interval;
+}
+
+/**
+ * Writes an interval as text in the form of ISO 8601, such as "P1Y2M3DT4H5M6.7S". Each part has its own sign, so one month
+ * less one day is "P1M-1D". An interval of no length is "PT0S".
+ * @param {IntervalValue} interval
+ * @returns {string}
+ */
+export function writeInterval({ months, days, micros }) {
+    const amount = (/** @type {number} */ count, /** @type {string} */ letter) => (count === 0 ? '' : `${count}${letter}`);
+    const date = amount(Math.trunc(months / 12), 'Y') + amount(months % 12, 'M') + amount(days, 'D');
+    // The operator % is exact, and each number that is divided is a multiple of the divisor.
+    const seconds = micros % MICROS_PER_MINUTE;
+    const minutes = ((micros - seconds) / MICROS_PER_MINUTE) % MINUTES_PER_HOUR;
+    const hours = ((micros - seconds) / MICROS_PER_MINUTE - minutes) / MINUTES_PER_HOUR;
+    let time = amount(hours, 'H') + amount(minutes, 'M');
+    if (seconds !== 0) {
+        const size = Math.abs(seconds);
+        const fraction = String(size % MICROS_PER_SECOND).padStart(6, '0').replace(/0+$/, '');
+        time += `${seconds < 0 ? '-' : ''}${Math.trunc(size / MICROS_PER_SECOND)}${fraction === '' ? '' : `.${fraction}`}S`;
+    }
+    return date === '' && time === '' ? 'PT0S' : `P${date}${time === '' ? '' : `T${time}`}`;
 }

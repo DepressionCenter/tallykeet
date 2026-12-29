@@ -71,10 +71,16 @@ import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
 /** @typedef {import('../../../src/core/types.js').SqlType} SqlType */
 
 /**
+ * An interval as its three counts, which stay apart.
+ * @typedef {{readonly months: number, readonly days: number, readonly micros: number}} IntervalValue
+ */
+
+/**
  * One value of a row. NULL is null, a number of any numeric type is a JavaScript number,
  * and a BOOLEAN is true or false. A date is a count of days since 1970-01-01, and a time, a
- * timestamp, or an instant is a count of microseconds.
- * @typedef {number|string|boolean|null} Value
+ * timestamp, or an instant is a count of microseconds. An INTERVAL is an object with its counts. A DECIMAL is
+ * the whole number that is left when its decimal point is taken away.
+ * @typedef {number|string|boolean|IntervalValue|null} Value
  */
 
 /**
@@ -82,7 +88,7 @@ import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
  * @typedef {object} SlowResult
  * @property {Array<{name: string, type: string}>} columns The label and the SQL type name of each column.
  * @property {Array<Array<Value|Date>>} rows The rows in order. Each row lists its values in the order of the columns. An
- *     instant is a JavaScript Date, and a date, a time, or a timestamp is text, as in a result of the engine.
+ *     instant is a JavaScript Date, and a date, a time, a timestamp, an interval, or a DECIMAL is text, as in a result of the engine.
  * @property {Array<{code: string, count: number}>} diagnostics The code of each diagnostic and the number of rows it counts.
  * @property {boolean} ordered True when the statement has ORDER BY, so that the order of the rows is part of the result.
  */
@@ -107,10 +113,10 @@ function isNullType(type) {
 
 /**
  * @param {SqlType} type
- * @returns {boolean} True for INTEGER and BIGINT, the two types that hold whole numbers only.
+ * @returns {boolean} True for INTEGER, BIGINT, and DECIMAL, the types that compute exactly with whole numbers.
  */
 function isWhole(type) {
-    return type.name === SQL_TYPES.INTEGER || type.name === SQL_TYPES.BIGINT;
+    return type.name === SQL_TYPES.INTEGER || type.name === SQL_TYPES.BIGINT || type.name === SQL_TYPES.DECIMAL;
 }
 
 /**
@@ -124,12 +130,13 @@ function overflow() {
 /**
  * Checks an exact whole number against the range of its type.
  * @param {bigint} exact
- * @param {SqlType} type INTEGER or BIGINT.
+ * @param {SqlType} type INTEGER, BIGINT, or DECIMAL. The range of a DECIMAL ends at a nine for each of its digits.
  * @returns {number} The same number as a JavaScript number.
  * @throws {TallykeetError} With the code NUMERIC_OVERFLOW when the number is outside the range.
  */
 function wholeResult(exact, type) {
-    const range = type.name === SQL_TYPES.INTEGER ? INTEGER_RANGE : BIGINT_RANGE;
+    const nines = 10n ** BigInt(type.precision ?? 0) - 1n;
+    const range = type.name === SQL_TYPES.DECIMAL ? { lowest: -nines, highest: nines } : type.name === SQL_TYPES.INTEGER ? INTEGER_RANGE : BIGINT_RANGE;
     if (exact < range.lowest || exact > range.highest) {
         throw overflow();
     }
@@ -137,11 +144,20 @@ function wholeResult(exact, type) {
 }
 
 /**
- * Orders two values of one kind: two numbers, two texts, or two BOOLEAN values. Text is
+ * Counts the microseconds for which an interval stands in a comparison. A month counts as 30 days, and a day as 24 hours.
+ * @param {IntervalValue} interval
+ * @returns {bigint}
+ */
+function comparedLength({ months, days, micros }) {
+    return (BigInt(months) * 30n + BigInt(days)) * 24n * 3600n * 1000000n + BigInt(micros);
+}
+
+/**
+ * Orders two values of one kind: two numbers, two texts, two BOOLEAN values, or two intervals. Text is
  * ordered by code unit. FALSE comes before TRUE. A value that is not a number (NaN) is
  * equal to itself and comes after every number.
- * @param {number|string|boolean} left
- * @param {number|string|boolean} right
+ * @param {number|string|boolean|IntervalValue} left
+ * @param {number|string|boolean|IntervalValue} right
  * @returns {number} Negative when the left value comes first, positive when the right one does, zero when they are equal.
  */
 function order(left, right) {
@@ -152,7 +168,8 @@ function order(left, right) {
             return leftIsNaN === rightIsNaN ? 0 : leftIsNaN ? 1 : -1;
         }
     }
-    return left < right ? -1 : left > right ? 1 : 0;
+    const [a, b] = typeof left === 'object' && typeof right === 'object' ? [comparedLength(left), comparedLength(right)] : [left, right];
+    return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
@@ -205,12 +222,34 @@ function and(left, right) {
 }
 
 /**
+ * Writes an interval in the form of ISO 8601. Years come from the months, and hours, minutes, and seconds from the microseconds. Each count has its own sign.
+ * @param {IntervalValue} interval
+ * @returns {string}
+ */
+function intervalText({ months, days, micros }) {
+    // Divides toward zero, so that the parts of a negative count are all negative.
+    const exact = BigInt(micros);
+    const counted = (/** @type {Array<[bigint, string]>} */ parts) => parts.filter(([count]) => count !== 0n).map(([count, letter]) => `${count}${letter}`).join('');
+    const date = counted([[BigInt(months) / 12n, 'Y'], [BigInt(months) % 12n, 'M'], [BigInt(days), 'D']]);
+    let time = counted([[exact / 3600000000n, 'H'], [(exact % 3600000000n) / 60000000n, 'M']]);
+    const second = exact % 60000000n;
+    if (second !== 0n) {
+        const digits = String(second < 0n ? -second : second).padStart(7, '0');
+        time += `${second < 0n ? '-' : ''}${digits.slice(0, -6)}.${digits.slice(-6)}`.replace(/\.?0+$/, '') + 'S';
+    }
+    return date + time === '' ? 'PT0S' : `P${date}${time === '' ? '' : 'T'}${time}`;
+}
+
+/**
  * Gives a value of a result the form in which the engine gives it to the host.
  * @param {Value} value
  * @param {SqlType} type
  * @returns {Value|Date}
  */
 function hostValue(value, type) {
+    if (value !== null && typeof value === 'object') {
+        return intervalText(value);
+    }
     if (typeof value !== 'number') {
         return value;
     }
@@ -222,6 +261,13 @@ function hostValue(value, type) {
         return { date: text.slice(0, 10), time: text.slice(11, 19) + (fraction === '' ? '' : `.${fraction}`) };
     };
     switch (type.name) {
+        case SQL_TYPES.DECIMAL: {
+            // The digits before the point are the whole part of the division by 10 to the power of the scale, and the rest follows it.
+            const unit = 10n ** BigInt(type.scale ?? 0);
+            const size = BigInt(value) < 0n ? -BigInt(value) : BigInt(value);
+            const rest = unit === 1n ? '' : `.${String(unit + (size % unit)).slice(1)}`;
+            return `${value < 0 ? '-' : ''}${size / unit}${rest}`;
+        }
         case SQL_TYPES.DATE:
             return isoText(value * 86400000000).date;
         case SQL_TYPES.TIME:
@@ -243,7 +289,7 @@ function hostValue(value, type) {
  * @param {ReadonlyArray<Value>} row The values that a column of the expression reads, by position.
  * @param {{zeroDivisors: number}} notes Counts what the diagnostics of the statement report.
  * @returns {Value}
- * @throws {TallykeetError} With the code NUMERIC_OVERFLOW for a whole number outside the range of its type, and
+ * @throws {TallykeetError} With the code NUMERIC_OVERFLOW for a number outside the range of its type, and
  *     INVALID_CAST for a text that CAST cannot convert.
  */
 function evaluate(expression, row, notes) {
@@ -355,11 +401,12 @@ function evaluate(expression, row, notes) {
             return blank ? null : value;
         }
         case 'cast': {
-            // A conversion has one definition, as a scalar function has. The fixtures of the date types judge it.
+            // A conversion has one definition, as a scalar function has. The fixtures of the date types and of DECIMAL judge it.
             const value = compute(expression.operand);
             const converted = value === null ? null : expression.convert(value);
             if (converted === undefined && !expression.lenient) {
-                throw new TallykeetError(ERROR_CODES.INVALID_CAST, 'The slow interpreter met a text that names no value of the type.');
+                const code = expression.operand.type.name === SQL_TYPES.TEXT ? ERROR_CODES.INVALID_CAST : ERROR_CODES.NUMERIC_OVERFLOW;
+                throw new TallykeetError(code, 'The slow interpreter met a value that has no counterpart in the type.');
             }
             return converted ?? null;
         }
@@ -424,7 +471,7 @@ function aggregate(call, argumentRows) {
                 return null;
             }
             const direction = call.entry.name === 'MAX' ? 1 : -1;
-            return /** @type {Array<number|string|boolean>} */ (values).reduce((best, value) => (order(value, best) * direction > 0 ? value : best));
+            return /** @type {Array<number|string|boolean|IntervalValue>} */ (values).reduce((best, value) => (order(value, best) * direction > 0 ? value : best));
         }
         default:
             throw new Error(`The slow interpreter has no definition of the aggregate ${call.entry.name}. Add one to tests/harness/reference/slow-interpreter.mjs.`);
@@ -446,6 +493,9 @@ function groupName(keys) {
         if (typeof key === 'string') {
             // The length in front keeps two lists of texts apart when a text holds the separator.
             return `text ${key.length} ${key}`;
+        }
+        if (typeof key === 'object') {
+            return `interval ${comparedLength(key)}`;
         }
         return typeof key === 'number' ? `number ${key === 0 ? 0 : key}` : `boolean ${key}`;
     }).join('|');

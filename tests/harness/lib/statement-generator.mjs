@@ -143,16 +143,64 @@ export function createStatementGenerator(seed, options = {}) {
     const momentLeaf = () => pick(['at', readsSide ? 'sat' : 'at', "DATE '2026-03-08'", "TIMESTAMP '2026-11-01 01:30:00'", "TIMESTAMP WITH TIME ZONE '2026-12-28 03:00:00+00'",
         'TRY_CAST(written AS DATE)', 'TRY_CAST(written AS TIMESTAMP)', 'TRY_CAST(written AS TIMESTAMP WITH TIME ZONE)']);
 
+    // The intervals hold months, days, and hours with different signs, and some of them count as equal, such as 1 day and 24 hours.
+    const spanLeaf = () => (chance(0.5) ? `(CAST(${momentLeaf()} AS TIMESTAMP) - CAST(${momentLeaf()} AS TIMESTAMP))`
+        : `INTERVAL '${pick(['1 day', '24 hours', '30 days', '1 month', '-1 month', '0 hours', '1 month -1 day 24 hours', '0.000001 seconds', '-90 minutes', '14 months -3 days 5.25 seconds', '0 days'])}'`);
+
+    /** @param {number} depth @returns {string} An expression that gives an interval. */
+    const span = (depth) => {
+        if (depth <= 0 || chance(0.4)) {
+            return spanLeaf();
+        }
+        switch (pick(['case', 'coalesce', 'nullif'])) {
+            case 'case':
+                return `CASE WHEN ${condition(depth - 1)} THEN ${span(depth - 1)}${chance(0.7) ? ` ELSE ${span(depth - 1)}` : ''} END`;
+            case 'coalesce':
+                return `${replacement()}(${span(depth - 1)}, ${span(depth - 1)})`;
+            default:
+                return `NULLIF(${span(depth - 1)}, ${span(depth - 1)})`;
+        }
+    };
+
+    // The amounts differ in their digits before and after the decimal point. A DOUBLE and a text are converted with TRY_CAST only.
+    const amountLeaf = () => pick(['1.5', '0.25', '.50', '2.00', '0.0', '100.', '99999.999', 'CAST(n AS DECIMAL(12, 2))', 'CAST(id AS DECIMAL(9))', 'CAST(n AS DECIMAL(13, 1))',
+        'TRY_CAST(n AS DECIMAL(3, 1))', 'TRY_CAST(x AS DECIMAL(9, 2))', 'TRY_CAST(x AS DECIMAL(6, 3))', 'TRY_CAST(big AS DECIMAL(15))', "TRY_CAST(' -2.50' AS DECIMAL(4, 1))", 'TRY_CAST(label AS DECIMAL(4, 1))']);
+
+    /** @param {number} depth @returns {string} An expression that gives a DECIMAL. */
+    const amount = (depth) => {
+        if (depth <= 0 || chance(0.3)) {
+            return amountLeaf();
+        }
+        switch (pick(['operator', 'operator', 'withInteger', 'negate', 'case', 'coalesce', 'nullif', 'cast'])) {
+            case 'operator':
+                return `(${amount(depth - 1)} ${pick(['+', '-'])} ${amount(depth - 1)})`;
+            case 'withInteger':
+                return `(${pick(['n', 'id', '3'])} ${pick(['+', '-'])} ${amount(depth - 1)})`;
+            case 'negate':
+                return `(-${amount(depth - 1)})`;
+            case 'case':
+                return `CASE WHEN ${condition(depth - 1)} THEN ${amount(depth - 1)}${chance(0.7) ? ` ELSE ${pick([amount, () => 'n'])(depth - 1)}` : ''} END`;
+            case 'coalesce':
+                return `${replacement()}(${amount(depth - 1)}, ${amount(depth - 1)})`;
+            case 'nullif':
+                return `NULLIF(${amount(depth - 1)}, ${pick(['n', '0', '2'])})`;
+            default:
+                return `TRY_CAST(${pick([amount, () => `CAST(${amount(depth - 1)} AS DOUBLE)`, () => `CAST(${amount(depth - 1)} AS TEXT)`])(depth - 1)} AS DECIMAL(${pick(['9, 2', '6, 3', '15, 5', '4', '2, 2'])}))`;
+        }
+    };
+
     /** @param {number} depth @returns {string} An expression that gives a date, a timestamp, or an instant. */
     const moment = (depth) => {
         if (depth <= 0 || chance(0.4)) {
             return momentLeaf();
         }
-        switch (pick(['cast', 'cast', 'case', 'coalesce', 'nullif', 'add', 'sum', 'truncate', 'monthEnd'])) {
+        switch (pick(['cast', 'cast', 'case', 'coalesce', 'nullif', 'add', 'sum', 'addSpan', 'truncate', 'monthEnd'])) {
             case 'add':
                 return `DATEADD(${pick(DATE_UNITS)}, ${pick(['n', String(Math.floor(random() * 60) - 30)])}, ${moment(depth - 1)})`;
             case 'sum':
                 return chance(0.7) ? `(${moment(depth - 1)}) ${pick(['+', '-'])} INTERVAL '${Math.floor(random() * 30)}' ${pick(DATE_UNITS)}` : `CAST(${moment(depth - 1)} AS DATE) ${pick(['+', '-'])} ${Math.floor(random() * 400)}`;
+            case 'addSpan':
+                return `((${moment(depth - 1)}) ${pick(['+', '-'])} ${span(depth - 1)})`;
             case 'truncate':
                 return `DATE_TRUNC('${pick(DATE_UNITS)}', ${moment(depth - 1)})`;
             case 'monthEnd':
@@ -228,9 +276,17 @@ export function createStatementGenerator(seed, options = {}) {
                 () => pick(['TRUE', 'FALSE'])
             ])();
         }
-        switch (pick(['and', 'or', 'guard', 'guard', 'not', 'compare', 'compareText', 'in', 'inText', 'isNull', 'isMissing', 'startOrEnd', 'null', 'compareMoment', 'inMoment'])) {
+        switch (pick(['and', 'or', 'guard', 'guard', 'not', 'compare', 'compareText', 'in', 'inText', 'isNull', 'isMissing', 'startOrEnd', 'null', 'compareMoment', 'inMoment', 'compareSpan', 'inSpan', 'compareAmount', 'compareAmount', 'inAmount'])) {
+            case 'compareAmount':
+                return `${amount(depth - 1)} ${comparison()} ${pick([amount, amount, numberLeaf])(depth - 1)}`;
+            case 'inAmount':
+                return `${pick([amount, numberLeaf])(depth - 1)} ${chance(0.3) ? 'NOT ' : ''}IN (${amount(depth - 1)}, ${amountLeaf()}${chance(0.3) ? ', NULL' : ''})`;
             case 'compareMoment':
                 return `${moment(depth - 1)} ${comparison()} ${pick([moment, moment, () => "'2026-03-08'"])(depth - 1)}`;
+            case 'compareSpan':
+                return `${span(depth - 1)} ${comparison()} ${span(depth - 1)}`;
+            case 'inSpan':
+                return `${span(depth - 1)} ${chance(0.3) ? 'NOT ' : ''}IN (${span(depth - 1)}, ${spanLeaf()}${chance(0.3) ? ', NULL' : ''})`;
             case 'inMoment':
                 return `${moment(depth - 1)} ${chance(0.3) ? 'NOT ' : ''}IN (${moment(depth - 1)}, '2026-12-27'${chance(0.3) ? ', NULL' : ''})`;
             case 'guard': {
@@ -258,9 +314,9 @@ export function createStatementGenerator(seed, options = {}) {
             case 'inText':
                 return `${text(depth - 1)} ${chance(0.3) ? 'NOT ' : ''}IN (${textLeaf()}, ${textLeaf()}${chance(0.3) ? ', NULL' : ''})`;
             case 'isNull':
-                return `(${pick([number, text, moment])(depth - 1)}) IS ${chance(0.5) ? 'NOT ' : ''}NULL`;
+                return `(${pick([number, text, moment, span, amount])(depth - 1)}) IS ${chance(0.5) ? 'NOT ' : ''}NULL`;
             case 'isMissing':
-                return `${pick(['ISEMPTY', 'ISBLANK'])}(${pick([number, text, text, condition, moment])(depth - 1)})`;
+                return `${pick(['ISEMPTY', 'ISBLANK'])}(${pick([number, text, text, condition, moment, span, amount])(depth - 1)})`;
             case 'startOrEnd':
                 return chance(0.5)
                     ? `${pick(['STARTSWITH', 'ENDSWITH'])}(${text(depth - 1)}, ${textLeaf()})`
@@ -270,7 +326,9 @@ export function createStatementGenerator(seed, options = {}) {
         }
     }
 
-    const anyValue = (/** @type {number} */ depth) => pick([number, number, text, condition, moment])(depth);
+    // The values of which MIN and MAX exist, and then every value.
+    const orderedValue = (/** @type {number} */ depth) => pick([number, number, text, condition, moment])(depth);
+    const anyValue = (/** @type {number} */ depth) => (chance(0.3) ? pick([span, amount])(depth) : orderedValue(depth));
     const direction = () => `${chance(0.4) ? ' DESC' : ''}${chance(0.4) ? pick([' NULLS FIRST', ' NULLS LAST']) : ''}`;
     const limit = () => (chance(0.3) ? ` LIMIT ${pick([0, 1, 3, 10])}${chance(0.4) ? ` OFFSET ${pick([0, 1, 5])}` : ''}` : '');
 
@@ -289,7 +347,7 @@ export function createStatementGenerator(seed, options = {}) {
             return { from: `FROM (${chance(0.3) ? `WITH m AS (${inner}) SELECT * FROM m` : inner}) AS q`, identifiers: ['id'] };
         }
         const join = () => pick(['JOIN', 'INNER JOIN', 'LEFT JOIN', 'LEFT OUTER JOIN', 'RIGHT JOIN', 'FULL JOIN']);
-        const equality = () => pick(['m.grp = sgrp', 'sn = m.n', 'x = sx', 'm.n = sx', 'big = sn', 'at = sat', 'CAST(at AS DATE) = CAST(sat AS DATE)', 'm.n + 1 = sn * 2', 'UPPER(m.grp) = sgrp', "COALESCE(sgrp, 'a') = label", 'id = sid']);
+        const equality = () => pick(['m.grp = sgrp', 'sn = m.n', 'x = sx', 'm.n = sx', 'big = sn', 'at = sat', 'CAST(at AS DATE) = CAST(sat AS DATE)', 'm.n + 1 = sn * 2', 'UPPER(m.grp) = sgrp', "COALESCE(sgrp, 'a') = label", 'id = sid', 'CAST(n AS DECIMAL(12, 1)) = sn', 'TRY_CAST(x AS DECIMAL(9, 2)) = TRY_CAST(sx AS DECIMAL(5, 1))', "CASE WHEN n > 0 THEN INTERVAL '1 day' WHEN n < 0 THEN INTERVAL '30 days' END = CASE WHEN sn > 5 THEN INTERVAL '24 hours' WHEN sn < 5 THEN INTERVAL '1 month' END"]);
         if (chance(0.25)) {
             // USING needs a column of the same name on both sides.
             const [names, columns] = pick([['grp', 'sgrp AS grp'], ['n', 'sn AS n'], ['x', 'sx AS x'], ['grp, n', 'sgrp AS grp, sn AS n']]);
@@ -332,14 +390,14 @@ export function createStatementGenerator(seed, options = {}) {
     const grouped = () => {
         const { from } = relations();
         const sideKeys = readsSide ? ['sgrp', 'sn', 'sx', 'sat', 'COALESCE(sn, n)'] : [];
-        const keys = Array.from({ length: Math.floor(random() * 3) }, () => pick([...sideKeys, 'grp', 'flag', 'label', 'n', 'x', 'UPPER(grp)', 'COALESCE(n, 0)', "IFBLANK(label, 'none')", 'COALESCE_EMPTY(grp, label)', '(n > 0)', '(x * 0)', '(grp || label)', 'at', 'CAST(at AS DATE)', 'TRY_CAST(written AS DATE)', 'TRY_CAST(written AS TIMESTAMP)', 'MONTH(at)']));
+        const keys = Array.from({ length: Math.floor(random() * 3) }, () => pick([...sideKeys, 'grp', 'flag', 'label', 'n', 'x', 'UPPER(grp)', 'COALESCE(n, 0)', "IFBLANK(label, 'none')", 'COALESCE_EMPTY(grp, label)', '(n > 0)', '(x * 0)', '(grp || label)', 'at', 'CAST(at AS DATE)', 'TRY_CAST(written AS DATE)', 'TRY_CAST(written AS TIMESTAMP)', 'MONTH(at)', '(CAST(at AS TIMESTAMP) - TRY_CAST(written AS TIMESTAMP))', 'TRY_CAST(x AS DECIMAL(5, 1))', '(CAST(n AS DECIMAL(12, 1)) - 0.50)', "CASE WHEN n > 0 THEN INTERVAL '1 day' WHEN x > 0 THEN INTERVAL '24 hours' WHEN flag THEN INTERVAL '-1 month' END"]));
         const distinctKeys = [...new Set(keys)];
         const aggregate = () => pick([
             () => 'COUNT(*)',
             () => `COUNT(${anyValue(1)})`,
             () => `SUM(${number(1)})`,
             () => `AVG(${number(1)})`,
-            () => `${pick(['MIN', 'MAX'])}(${anyValue(1)})`
+            () => `${pick(['MIN', 'MAX'])}(${orderedValue(1)})`
         ])();
         const aggregates = Array.from({ length: 1 + Math.floor(random() * 3) }, aggregate);
         const items = [...distinctKeys.map((key, index) => `${key} AS k${index}`), ...aggregates.map((call, index) => `${call} AS a${index}`)];
@@ -361,6 +419,7 @@ export function createStatementGenerator(seed, options = {}) {
  * Replaces every number and every text value of a generated statement by a parameter. Equal values share
  * one parameter, so that an expression in GROUP BY still matches the same expression in the SELECT list.
  * The text of a date such as DATE '2026-03-08', of an interval, and of a unit stays too, because it is a part of the date and no value of its own.
+ * A number with a decimal point stays, because a parameter would be a DOUBLE, and so do the digits of a DECIMAL, because they are a part of the type.
  * A number such as 2e0 stays as it is, because JavaScript cannot tell it from the whole number 2 and SQL can.
  * @param {string} sql A statement of createStatementGenerator, which writes no comment and no quoted name.
  * @returns {{sql: string, params: Array<number|string>}} The statement with $1, $2, and so on, and the values in their order.
@@ -370,8 +429,8 @@ export function withParameters(sql) {
     const numbers = new Map();
     /** @type {Array<number|string>} */
     const params = [];
-    const written = sql.replace(/\b(?:DATE|TIMESTAMP|ZONE|INTERVAL) '[^']*'|DATE_TRUNC\('[^']*'|'(?:[^']|'')*'|\b[0-9]+(?:e-?[0-9]+)?\b/g, (literal) => {
-        if (/^[A-Z]/.test(literal)) {
+    const written = sql.replace(/\b(?:DATE|TIMESTAMP|ZONE|INTERVAL) '[^']*'|DATE_TRUNC\('[^']*'|DECIMAL\([^)]*\)|[0-9]*\.[0-9]*|'(?:[^']|'')*'|\b[0-9]+(?:e-?[0-9]+)?\b/g, (literal) => {
+        if (/^[A-Z]|^[0-9]*\./.test(literal)) {
             return literal;
         }
         if (/e/.test(literal) && literal[0] !== "'" && Number.isSafeInteger(Number(literal))) {

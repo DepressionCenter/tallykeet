@@ -421,7 +421,7 @@ export function parseStatement(sql) {
             // Each conversion wraps the one before it, so a chain counts toward the depth.
             descend(operator);
             links += 1;
-            operand = { kind: 'cast', operand, typeName: parseTypeName(), lenient: false, position: positionOf(operator) };
+            operand = { kind: 'cast', operand, ...parseType(), lenient: false, position: positionOf(operator) };
         }
         depth -= links;
         return operand;
@@ -435,8 +435,27 @@ export function parseStatement(sql) {
     const zoneWordsAt = (distance) => ((isWord(peekAt(distance), 'WITH') || isWord(peekAt(distance), 'WITHOUT')) &&
         isWord(peekAt(distance + 1), 'TIME') && isWord(peekAt(distance + 2), 'ZONE') ? 3 : 0);
 
-    /** @returns {SqlTypeName} */
-    const parseTypeName = () => {
+    /**
+     * Reads the numbers in parentheses after the name of a type, as in DECIMAL(9, 2).
+     * @returns {Array<number>} One or two whole numbers.
+     */
+    const parseTypeDigits = () => {
+        const digits = [];
+        do {
+            index += 1;
+            const token = peek();
+            if (token.kind !== TOKEN_KINDS.NUMBER || !/^[0-9]+$/.test(token.text)) {
+                throw unexpected(token, 'a number of digits, as in DECIMAL(9, 2)');
+            }
+            digits.push(Number(token.text));
+            index += 1;
+        } while (digits.length < 2 && isOperator(peek(), ','));
+        expectOperator(')', 'a closing parenthesis');
+        return digits;
+    };
+
+    /** @returns {{typeName: SqlTypeName, typeDigits?: Array<number>}} */
+    const parseType = () => {
         const token = peek();
         const typeName = token.kind === TOKEN_KINDS.WORD ? TYPE_WORDS.get(token.upper) : undefined;
         if (typeName === undefined) {
@@ -447,17 +466,20 @@ export function parseStatement(sql) {
             acceptWord('PRECISION');
         }
         if (isOperator(peek(), '(')) {
+            if (typeName === SQL_TYPES.DECIMAL) {
+                return { typeName, typeDigits: parseTypeDigits() };
+            }
             throw unbuilt('give a type a length or a precision', peek());
         }
         if ((token.upper !== 'TIME' && token.upper !== 'TIMESTAMP') || zoneWordsAt(0) === 0) {
-            return typeName;
+            return { typeName };
         }
         const withZone = isWord(peek(), 'WITH');
         if (withZone && token.upper === 'TIME') {
             throw unbuilt('compute with the type TIME WITH TIME ZONE', token);
         }
         index += 3;
-        return withZone ? SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE : typeName;
+        return { typeName: withZone ? SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE : typeName };
     };
 
     /** @returns {Expression} */
@@ -466,9 +488,9 @@ export function parseStatement(sql) {
         index += 1;
         const operand = parseExpression();
         expectWord('AS');
-        const typeName = parseTypeName();
+        const type = parseType();
         expectOperator(')', 'a closing parenthesis');
-        return { kind: 'cast', operand, typeName, lenient: token.upper === 'TRY_CAST', position: positionOf(token) };
+        return { kind: 'cast', operand, ...type, lenient: token.upper === 'TRY_CAST', position: positionOf(token) };
     };
 
     /** @param {string} name @returns {boolean} True for a function that takes the name of a part of a date as its first value. */
@@ -546,7 +568,7 @@ export function parseStatement(sql) {
                 return parseCase();
             }
             if (TYPED_LITERAL_WORDS.has(token.upper) && peekAt(1 + zoneWordsAt(1)).kind === TOKEN_KINDS.TEXT) {
-                return { kind: 'typedText', typeName: parseTypeName(), value: advance().text, position };
+                return { kind: 'typedText', typeName: parseType().typeName, value: advance().text, position };
             }
             if (token.upper === 'INTERVAL' && (following.kind === TOKEN_KINDS.TEXT || following.kind === TOKEN_KINDS.NUMBER)) {
                 index += 1;

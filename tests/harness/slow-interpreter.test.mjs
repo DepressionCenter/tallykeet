@@ -212,14 +212,14 @@ test('a statement gives the same outcome with its values as parameters and with 
     const rows = createEdgeRows(21, 40);
     const database = databaseOf({ m: rows });
     let replaced = 0;
-    for (const sql of take(500, createStatementGenerator(21))) {
+    for (const sql of take(550, createStatementGenerator(21))) {
         const { sql: parameterized, params } = withParameters(sql);
         replaced += params.length > 0 ? 1 : 0;
         const expected = runOnInterpreter({ m: rows }, sql);
         assert.deepEqual(differencesBetween(runOnEngine(database, parameterized, params), expected), [], parameterized);
         assert.deepEqual(differencesBetween(runOnInterpreter({ m: rows }, parameterized, params), expected), [], parameterized);
     }
-    assert.ok(replaced >= 400, `Only ${replaced} of the 500 statements had a value to replace.`);
+    assert.ok(replaced >= 400, `Only ${replaced} of the 550 statements had a value to replace.`);
 });
 
 test('the engine and the slow interpreter agree on tables that end at a batch, just past a batch, and after several batches', async () => {

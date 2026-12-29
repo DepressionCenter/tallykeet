@@ -2,7 +2,7 @@
 // src/core/columns.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-29
 // Summary: Describes a column of values and a batch of columns, the two shapes in which data moves through the engine.
 // Notes: See README file for documentation and full license information.
 //
@@ -34,13 +34,16 @@
  * @property {number} length Number of rows.
  * @property {Uint8Array|Int32Array|Float32Array|Float64Array|BigInt64Array|Array<bigint>|Array<string>|Array<unknown>} values
  *     The values, one slot per row. For dictionary storage these are codes into the dictionary.
+ *     Empty for a type that has several parts, whose values are in the children.
  * @property {Uint8Array|null} validity The validity bitmap, or null when no row is NULL.
  * @property {Array<string>} [dictionary] The distinct text values of a dictionary column.
  *     Codes from two different dictionaries must never be compared with each other.
  * @property {Int32Array} [offsets] For a LIST: the start of each row's elements in the
  *     child column, with one more entry than rows.
  * @property {Array<ColumnVector>} [children] The element column of a LIST, the field columns of
- *     a STRUCT, or the months, days, and microseconds columns of an INTERVAL.
+ *     a STRUCT, or the months, days, and microseconds columns of an INTERVAL. Absent for every
+ *     other type. The columns of an INTERVAL have no bitmap, because the bitmap of the INTERVAL
+ *     says which rows are NULL.
  */
 
 /**

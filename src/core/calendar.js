@@ -2,7 +2,7 @@
 // src/core/calendar.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Computes with dates, times of day, and timestamps as whole numbers, and reads and writes them as text.
 // Notes: See README file for documentation and full license information.
 //
@@ -251,7 +251,7 @@ function offsetAt(text, start) {
  * @param {string} text
  * @returns {string} The text itself when it has no such space.
  */
-function withoutSpaces(text) {
+export function withoutSpaces(text) {
     let start = 0;
     let end = text.length;
     while (start < end && text.charCodeAt(start) === CODE_SPACE) {

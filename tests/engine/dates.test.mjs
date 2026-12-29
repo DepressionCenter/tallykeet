@@ -2,7 +2,7 @@
 // tests/engine/dates.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Tests dates, times, timestamps, and instants: reading, converting, comparing, the clock, and the values that a host gives and gets.
 // Notes: See README file for documentation and full license information.
 //
@@ -264,9 +264,9 @@ test('types that do not fit are errors, and a text column next to a date gets ad
         ["SELECT CAST(DATE '2026-12-31' AS TIME) AS v", TYPE_MISMATCH, /type DATE cannot be converted to the type TIME/],
         ['SELECT CAST(n AS DATE) AS v FROM t', TYPE_MISMATCH, /type INTEGER cannot be converted to the type DATE/],
         ['SELECT CAST(n AS TEXT) AS v FROM t', NOT_IMPLEMENTED, /convert a value of the type INTEGER to the type TEXT/],
-        ['SELECT CAST(n AS DECIMAL) AS v FROM t', NOT_IMPLEMENTED, /compute with the type DECIMAL/],
+        ['SELECT CAST(n AS DECIMAL) AS v FROM t', NOT_IMPLEMENTED, /use the type DECIMAL without its number of digits/],
         ['SELECT at + 1 AS v FROM t', TYPE_MISMATCH, /cannot combine values of the types/, /DATEADD/],
-        ['SELECT at - at AS v FROM t', NOT_IMPLEMENTED, /subtract two values unless both are dates/],
+        ['SELECT at - at AS v FROM t', NOT_IMPLEMENTED, /subtract two values when one of them is a TIMESTAMP WITH TIME ZONE/],
         ['SELECT CAST(day AS DAY) AS v FROM t', ERROR_CODES.PARSE_ERROR, /expected the name of a type/]
     ];
     for (const [sql, definition, pattern, suggestion] of cases) {

@@ -2,7 +2,7 @@
 // src/functions/date-arithmetic.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Creates the functions that add to a date, count between two dates, and cut a date to the start of a unit.
 // Notes: See README file for documentation and full license information.
 //
@@ -32,10 +32,11 @@ import { scalarFunction } from './text.js';
 
 /** @typedef {import('../core/date-units.js').DateUnit} DateUnit */
 /** @typedef {import('../core/date-units.js').Interval} Interval */
+/** @typedef {import('../core/date-units.js').IntervalValue} IntervalValue */
 /** @typedef {import('../core/functions.js').FunctionEntry} FunctionEntry */
 /** @typedef {import('../core/time-zones.js').TimeZone} TimeZone */
 
-const { BIGINT, DATE, DOUBLE, INTEGER, TEXT, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE } = SQL_TYPES;
+const { BIGINT, DATE, DOUBLE, INTEGER, INTERVAL, TEXT, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE } = SQL_TYPES;
 
 // 1970-01-01 was a Thursday, which is day 4 of a week that counts from Sunday as day 0.
 const FIRST_WEEK_DAY = 4;
@@ -187,6 +188,33 @@ export function intervalFunction(type, interval, zone) {
         add(returns === type ? value : value * MICROS_PER_DAY, returns, interval, zone));
     return { entry, label: `${interval.months} months ${interval.days} days ${interval.micros} microseconds${interval.timed ? ' with a time' : ''}` };
 }
+
+/**
+ * Creates the function that adds an interval from a column, or subtracts it. The units of such an interval are not known when
+ * the statement is bound, so a DATE becomes a TIMESTAMP at midnight, whatever the interval holds.
+ * @param {string} type The type of the first argument: DATE, TIMESTAMP, or TIMESTAMP WITH TIME ZONE.
+ * @param {1|-1} sign -1 for a subtraction.
+ * @param {TimeZone} zone
+ * @returns {FunctionEntry} A function of the date and the interval.
+ */
+export function intervalColumnFunction(type, sign, zone) {
+    const returns = typeOfSum(type, true);
+    return scalarFunction(sign === 1 ? 'adding an interval' : 'subtracting an interval', [type, INTERVAL], returns,
+        (/** @type {number} */ value, /** @type {IntervalValue} */ { months, days, micros }) =>
+            add(returns === type ? value : value * MICROS_PER_DAY, returns, { months: sign * months, days: sign * days, micros: sign * micros }, zone));
+}
+
+// The function behind one TIMESTAMP minus another. The result is a number of days of 24 hours, which every day of a TIMESTAMP
+// has, and the rest of the time. Both have the same sign, and the months are 0, because a month has no fixed length.
+export const timestampDifference = scalarFunction('time between timestamps', [TIMESTAMP, TIMESTAMP], INTERVAL, (/** @type {number} */ left, /** @type {number} */ right) => {
+    // A difference that was rounded does not lead back to the two values.
+    const difference = left - right;
+    if (right + difference !== left || left - difference !== right) {
+        throw outOfRange();
+    }
+    const micros = difference % MICROS_PER_DAY;
+    return { months: 0, days: (difference - micros) / MICROS_PER_DAY, micros };
+});
 
 /**
  * Creates the function that adds a whole number of days to a date.

@@ -173,6 +173,7 @@
  * @property {'cast'} kind
  * @property {Expression} operand
  * @property {import('../core/types.js').SqlTypeName} typeName
+ * @property {Array<number>} [typeDigits] The numbers in parentheses after the name DECIMAL. Absent when the statement writes none.
  * @property {boolean} lenient True for TRY_CAST, which gives NULL for a value that cannot be converted.
  * @property {SourcePosition} position
  */

@@ -1,0 +1,443 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright \u00a9 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Inputs and expected results for DECIMAL values of up to 15 digits. All data is synthetic. A result of the type DECIMAL is text with every digit of its scale. A case with \"referenceSql\" asks the reference the same question in its own words, because PostgreSQL drops the precision and the scale of a DECIMAL in some expressions.",
+  "feature": "The type DECIMAL(p, s) with up to 15 digits",
+  "specification": "docs/decisions/0016-storage-of-intervals-and-decimals.md",
+  "expectedValuesFrom": {
+    "reference": "PostgreSQL",
+    "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+    "call": "Each statement ran through psql in a database with the locale C. A DECIMAL is the text of CAST(x AS TEXT).",
+    "date": "2026-12-29",
+    "preparedBy": "The foundation author ran the reference before writing the code. No expected value was typed or changed by hand."
+  },
+  "tables": {
+    "prices": {
+      "grain": "One row per price, written as text, with a whole number and a DOUBLE. The DOUBLE values lie halfway between two cents, or next to such a place, in rows 1 to 5.",
+      "columns": ["id","price","n","x"],
+      "rows": [
+        [1,"1.50",1,1.005],
+        [2,"1.5",2,2.675],
+        [3," -0.05 ",-3,-1.005],
+        [4,"100",100,0.145],
+        [5,"0",0,0.045],
+        [6,"-1234567.89",2147483647,1e-7],
+        [7,"+7.",-2147483648,123456.789],
+        [8,".25",0,-0.004],
+        [9,null,null,null],
+        [10,"0.10",5,0.1]
+      ]
+    },
+    "measures": {
+      "grain": "One row per DOUBLE. Rows 1 to 4 lie in the middle between two whole numbers, and rows 5 to 9 next to a DECIMAL that a DOUBLE cannot hold.",
+      "columns": ["id","x"],
+      "rows": [
+        [1,0.5],
+        [2,-0.5],
+        [3,2.5],
+        [4,-2.5],
+        [5,1.4999999999999998],
+        [6,0.30000000000000004],
+        [7,0.3],
+        [8,1.1],
+        [9,-1.15],
+        [10,4.35],
+        [11,0],
+        [12,1e-20]
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "written",
+      "title": "A number with a decimal point keeps the digits that the statement writes.",
+      "profile": "native",
+      "sql": "SELECT 1.5 AS a, .5 AS b, 1.50 AS c, 007.250 AS d, 0.00 AS e, -1.5 AS f, 123456789012.345 AS g, -0.000000000000001 AS h",
+      "columns": ["a","b","c","d","e","f","g","h"],
+      "expected": [
+        ["1.5","0.5","1.50","7.250","0.00","-1.5","123456789012.345","-0.000000000000001"]
+      ]
+    },
+    {
+      "id": "add",
+      "title": "A sum and a difference have the larger number of digits after the point.",
+      "profile": "native",
+      "sql": "SELECT 0.1 + 0.2 AS a, 1.5 + 2.25 AS b, 10 - 0.01 AS c, 1 - 1.00 AS d, 0.3 - 0.1 - 0.2 AS e, 99.99 + 0.01 AS f, 12345678.12345 - 0.00001 AS g",
+      "columns": ["a","b","c","d","e","f","g"],
+      "expected": [
+        ["0.3","3.75","9.99","0.00","0.0","100.00","12345678.12344"]
+      ]
+    },
+    {
+      "id": "add-column",
+      "title": "A column of whole numbers and one of DECIMAL values in a sum.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(price AS DECIMAL(9, 2)) + n AS a, n - 0.5 AS b, -CAST(price AS DECIMAL(9, 2)) AS c FROM prices ORDER BY id",
+      "columns": ["id","a","b","c"],
+      "expected": [
+        [1,"2.50","0.5","-1.50"],
+        [2,"3.50","1.5","-1.50"],
+        [3,"-3.05","-3.5","0.05"],
+        [4,"200.00","99.5","-100.00"],
+        [5,"0.00","-0.5","0.00"],
+        [6,"2146249079.11","2147483646.5","1234567.89"],
+        [7,"-2147483641.00","-2147483648.5","-7.00"],
+        [8,"0.25","-0.5","-0.25"],
+        [9,null,null,null],
+        [10,"5.10","4.5","-0.10"]
+      ]
+    },
+    {
+      "id": "from-text",
+      "title": "A text becomes a DECIMAL.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(price AS DECIMAL(9, 2)) AS a, price::NUMERIC(12, 4) AS b FROM prices ORDER BY id",
+      "columns": ["id","a","b"],
+      "expected": [
+        [1,"1.50","1.5000"],
+        [2,"1.50","1.5000"],
+        [3,"-0.05","-0.0500"],
+        [4,"100.00","100.0000"],
+        [5,"0.00","0.0000"],
+        [6,"-1234567.89","-1234567.8900"],
+        [7,"7.00","7.0000"],
+        [8,"0.25","0.2500"],
+        [9,null,null],
+        [10,"0.10","0.1000"]
+      ]
+    },
+    {
+      "id": "from-integer",
+      "title": "A whole number becomes a DECIMAL.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(n AS DECIMAL(13, 3)) AS a, CAST(n AS DECIMAL(10)) AS b FROM prices ORDER BY id",
+      "columns": ["id","a","b"],
+      "expected": [
+        [1,"1.000","1"],
+        [2,"2.000","2"],
+        [3,"-3.000","-3"],
+        [4,"100.000","100"],
+        [5,"0.000","0"],
+        [6,"2147483647.000","2147483647"],
+        [7,"-2147483648.000","-2147483648"],
+        [8,"0.000","0"],
+        [9,null,null],
+        [10,"5.000","5"]
+      ]
+    },
+    {
+      "id": "from-double",
+      "title": "A DOUBLE is rounded to the scale, and a value in the middle moves away from zero.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(x AS DECIMAL(9, 2)) AS a, CAST(x AS DECIMAL(12, 5)) AS b, CAST(x AS DECIMAL(6, 0)) AS c FROM prices ORDER BY id",
+      "columns": ["id","a","b","c"],
+      "expected": [
+        [1,"1.01","1.00500","1"],
+        [2,"2.68","2.67500","3"],
+        [3,"-1.01","-1.00500","-1"],
+        [4,"0.15","0.14500","0"],
+        [5,"0.05","0.04500","0"],
+        [6,"0.00","0.00000","0"],
+        [7,"123456.79","123456.78900","123457"],
+        [8,"0.00","-0.00400","0"],
+        [9,null,null,null],
+        [10,"0.10","0.10000","0"]
+      ]
+    },
+    {
+      "id": "from-double-middle",
+      "title": "A DOUBLE is read with 15 digits before it is rounded.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(x AS DECIMAL(5, 0)) AS a, CAST(x AS DECIMAL(5, 1)) AS b, CAST(x AS DECIMAL(15, 14)) AS c FROM measures ORDER BY id",
+      "columns": ["id","a","b","c"],
+      "expected": [
+        [1,"1","0.5","0.50000000000000"],
+        [2,"-1","-0.5","-0.50000000000000"],
+        [3,"3","2.5","2.50000000000000"],
+        [4,"-3","-2.5","-2.50000000000000"],
+        [5,"2","1.5","1.50000000000000"],
+        [6,"0","0.3","0.30000000000000"],
+        [7,"0","0.3","0.30000000000000"],
+        [8,"1","1.1","1.10000000000000"],
+        [9,"-1","-1.2","-1.15000000000000"],
+        [10,"4","4.4","4.35000000000000"],
+        [11,"0","0.0","0.00000000000000"],
+        [12,"0","0.0","0.00000000000000"]
+      ]
+    },
+    {
+      "id": "with-double",
+      "title": "A DECIMAL next to a DOUBLE becomes a DOUBLE.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(price AS DECIMAL(9, 2)) + x AS a, x - 1.25 AS b, x * 1.5 AS c, 1.5 / (x + 10.0) AS d, COALESCE(x, 0.75) AS e FROM prices ORDER BY id",
+      "columns": ["id","a","b","c","d","e"],
+      "expected": [
+        [1,2.505,-0.2450000000000001,1.5074999999999998,0.13630168105406634,1.005],
+        [2,4.175,1.4249999999999998,4.012499999999999,0.11834319526627218,2.675],
+        [3,-1.055,-2.255,-1.5074999999999998,0.16675931072818231,-1.005],
+        [4,100.145,-1.105,0.21749999999999997,0.14785608674223757,0.145],
+        [5,0.045,-1.205,0.0675,0.1493280238924838,0.045],
+        [6,-1234567.8899999,-1.2499999,1.5e-7,0.14999999850000004,1e-7],
+        [7,123463.789,123455.539,185185.1835,0.000012149016040256785,123456.789],
+        [8,0.246,-1.254,-0.006,0.15006002400960383,-0.004],
+        [9,null,null,null,null,0.75],
+        [10,0.2,-1.15,0.15000000000000002,0.1485148514851485,0.1]
+      ]
+    },
+    {
+      "id": "compare-double",
+      "title": "A DECIMAL and a DOUBLE are compared as DOUBLE values.",
+      "profile": "native",
+      "sql": "SELECT id, x > 1.1 AS a, x = 0.3 AS b, x IN (1.1, 4.35, 0) AS c FROM measures ORDER BY id",
+      "columns": ["id","a","b","c"],
+      "expected": [
+        [1,false,false,false],
+        [2,false,false,false],
+        [3,true,false,false],
+        [4,false,false,false],
+        [5,true,false,false],
+        [6,false,false,false],
+        [7,false,true,false],
+        [8,false,false,true],
+        [9,false,false,false],
+        [10,true,false,true],
+        [11,false,false,true],
+        [12,false,false,false]
+      ]
+    },
+    {
+      "id": "to-double",
+      "title": "A DECIMAL becomes the nearest DOUBLE.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(CAST(price AS DECIMAL(9, 2)) AS DOUBLE PRECISION) AS a FROM prices ORDER BY id",
+      "columns": ["id","a"],
+      "expected": [
+        [1,1.5],
+        [2,1.5],
+        [3,-0.05],
+        [4,100],
+        [5,0],
+        [6,-1234567.89],
+        [7,7],
+        [8,0.25],
+        [9,null],
+        [10,0.1]
+      ]
+    },
+    {
+      "id": "to-text",
+      "title": "A DECIMAL becomes text with every digit of its scale.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(CAST(price AS DECIMAL(10, 3)) AS TEXT) AS a FROM prices ORDER BY id",
+      "columns": ["id","a"],
+      "expected": [
+        [1,"1.500"],
+        [2,"1.500"],
+        [3,"-0.050"],
+        [4,"100.000"],
+        [5,"0.000"],
+        [6,"-1234567.890"],
+        [7,"7.000"],
+        [8,"0.250"],
+        [9,null],
+        [10,"0.100"]
+      ]
+    },
+    {
+      "id": "to-integer",
+      "title": "A DECIMAL without a fraction becomes a whole number.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(CAST(n AS DECIMAL(12, 2)) AS INTEGER) AS a FROM prices ORDER BY id",
+      "columns": ["id","a"],
+      "expected": [
+        [1,1],
+        [2,2],
+        [3,-3],
+        [4,100],
+        [5,0],
+        [6,2147483647],
+        [7,-2147483648],
+        [8,0],
+        [9,null],
+        [10,5]
+      ]
+    },
+    {
+      "id": "more-digits",
+      "title": "A DECIMAL takes a larger scale.",
+      "profile": "native",
+      "sql": "SELECT CAST(1.5 AS DECIMAL(6, 4)) AS a, CAST(-12.30 AS DECIMAL(10, 3)) AS b",
+      "columns": ["a","b"],
+      "expected": [
+        ["1.5000","-12.300"]
+      ]
+    },
+    {
+      "id": "compare",
+      "title": "Values of different scales are compared as numbers.",
+      "profile": "native",
+      "sql": "SELECT 1.50 = 1.5 AS a, 1.5 < 1.51 AS b, 2 = 2.00 AS c, 0.1 + 0.2 = 0.3 AS d, 0.0 = -0.00 AS e, 3 > 2.999999 AS f, -1.5 <= -1.50 AS g",
+      "columns": ["a","b","c","d","e","f","g"],
+      "expected": [
+        [true,true,true,true,true,true,true]
+      ]
+    },
+    {
+      "id": "compare-column",
+      "title": "A column compared with whole numbers and with DECIMAL values.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(price AS DECIMAL(9, 2)) > 1 AS a, n >= 1.5 AS b, CAST(price AS DECIMAL(9, 2)) = n AS c, CAST(price AS DECIMAL(9, 2)) = 1.500 AS d FROM prices ORDER BY id",
+      "columns": ["id","a","b","c","d"],
+      "expected": [
+        [1,true,false,false,true],
+        [2,true,true,false,true],
+        [3,false,false,false,false],
+        [4,true,true,true,false],
+        [5,false,false,true,false],
+        [6,false,true,false,false],
+        [7,true,false,false,false],
+        [8,false,false,false,false],
+        [9,null,null,null,null],
+        [10,false,true,false,false]
+      ]
+    },
+    {
+      "id": "filter",
+      "title": "WHERE keeps the rows whose DECIMAL is in a list.",
+      "profile": "native",
+      "sql": "SELECT id FROM prices WHERE CAST(price AS DECIMAL(9, 2)) IN (1.5, 100, 0.1) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [1],
+        [2],
+        [4],
+        [10]
+      ]
+    },
+    {
+      "id": "not-in",
+      "title": "NOT IN with NULL in the list.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(price AS DECIMAL(9, 2)) NOT IN (1.5, NULL) AS a FROM prices ORDER BY id",
+      "columns": ["id","a"],
+      "expected": [
+        [1,false],
+        [2,false],
+        [3,null],
+        [4,null],
+        [5,null],
+        [6,null],
+        [7,null],
+        [8,null],
+        [9,null],
+        [10,null]
+      ]
+    },
+    {
+      "id": "group",
+      "title": "Equal amounts fall into one group.",
+      "profile": "native",
+      "sql": "SELECT CAST(price AS DECIMAL(9, 2)) AS amount, COUNT(*) AS n, MIN(id) AS first FROM prices GROUP BY CAST(price AS DECIMAL(9, 2)) ORDER BY amount",
+      "columns": ["amount","n","first"],
+      "expected": [
+        ["-1234567.89",1,6],
+        ["-0.05",1,3],
+        ["0.00",1,5],
+        ["0.10",1,10],
+        ["0.25",1,8],
+        ["1.50",2,1],
+        ["7.00",1,7],
+        ["100.00",1,4],
+        [null,1,9]
+      ]
+    },
+    {
+      "id": "sort-down",
+      "title": "DECIMAL values from the largest to the smallest.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(price AS DECIMAL(9, 2)) AS amount FROM prices ORDER BY amount DESC NULLS LAST, id",
+      "columns": ["id","amount"],
+      "expected": [
+        [4,"100.00"],
+        [7,"7.00"],
+        [1,"1.50"],
+        [2,"1.50"],
+        [8,"0.25"],
+        [10,"0.10"],
+        [5,"0.00"],
+        [3,"-0.05"],
+        [6,"-1234567.89"],
+        [9,null]
+      ]
+    },
+    {
+      "id": "mixed-results",
+      "title": "CASE and COALESCE give whole numbers and DECIMAL values one scale.",
+      "profile": "native",
+      "sql": "SELECT id, COALESCE(CAST(price AS DECIMAL(9, 2)), 0) AS a, CASE WHEN id < 3 THEN 1.5 WHEN id < 5 THEN n ELSE 0.125 END AS b FROM prices ORDER BY id",
+      "referenceSql": "SELECT id, CAST(COALESCE(CAST(price AS DECIMAL(9, 2)), 0) AS DECIMAL(9, 2)) AS a, CAST(CASE WHEN id < 3 THEN 1.5 WHEN id < 5 THEN n ELSE 0.125 END AS DECIMAL(13, 3)) AS b FROM prices ORDER BY id",
+      "columns": ["id","a","b"],
+      "expected": [
+        [1,"1.50","1.500"],
+        [2,"1.50","1.500"],
+        [3,"-0.05","-3.000"],
+        [4,"100.00","100.000"],
+        [5,"0.00","0.125"],
+        [6,"-1234567.89","0.125"],
+        [7,"7.00","0.125"],
+        [8,"0.25","0.125"],
+        [9,"0.00","0.125"],
+        [10,"0.10","0.125"]
+      ]
+    },
+    {
+      "id": "nullif",
+      "title": "NULLIF compares two scales.",
+      "profile": "native",
+      "sql": "SELECT id, NULLIF(CAST(price AS DECIMAL(9, 2)), 1.5) AS a FROM prices ORDER BY id",
+      "columns": ["id","a"],
+      "expected": [
+        [1,null],
+        [2,null],
+        [3,"-0.05"],
+        [4,"100.00"],
+        [5,"0.00"],
+        [6,"-1234567.89"],
+        [7,"7.00"],
+        [8,"0.25"],
+        [9,null],
+        [10,"0.10"]
+      ]
+    },
+    {
+      "id": "join",
+      "title": "A join on a DECIMAL and a whole number.",
+      "profile": "native",
+      "sql": "SELECT p.id AS a, q.id AS b FROM (SELECT id, CAST(price AS DECIMAL(9, 2)) AS amount FROM prices) AS p JOIN prices AS q ON p.amount = q.n ORDER BY a, b",
+      "columns": ["a","b"],
+      "expected": [
+        [4,4],
+        [5,5],
+        [5,8]
+      ]
+    },
+    {
+      "id": "join-scales",
+      "title": "A left join on two DECIMAL columns of different scales.",
+      "profile": "native",
+      "sql": "SELECT p.id AS a, q.id AS b, q.amount AS amount FROM (SELECT id, CAST(price AS DECIMAL(9, 2)) AS amount FROM prices) AS p LEFT JOIN (SELECT id, CAST(x AS DECIMAL(9, 3)) AS amount FROM prices) AS q ON p.amount = q.amount ORDER BY a, b",
+      "columns": ["a","b","amount"],
+      "expected": [
+        [1,null,null],
+        [2,null,null],
+        [3,null,null],
+        [4,null,null],
+        [5,6,"0.000"],
+        [6,null,null],
+        [7,null,null],
+        [8,null,null],
+        [9,null,null],
+        [10,10,"0.100"]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,490 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright \u00a9 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Inputs and expected results for columns of intervals, in the time zone America/Detroit. All data is synthetic. A result of the type INTERVAL is text in the form of ISO 8601. An instant is written as an object with one key, such as {\"instant\": \"2026-03-08T07:00:00.000Z\"}. A case with \"referenceSql\" asks the reference the same question in its own words.",
+  "feature": "Columns of the type INTERVAL",
+  "specification": "docs/decisions/0016-storage-of-intervals-and-decimals.md",
+  "expectedValuesFrom": {
+    "reference": "PostgreSQL",
+    "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+    "call": "Each statement ran through psql in a database with the locale C, after SET IntervalStyle = 'iso_8601' and SET TimeZone = 'America/Detroit'. An interval, a TIMESTAMP, and a DATE are the text of CAST(x AS TEXT), and an instant is to_char(x AT TIME ZONE 'UTC', ...) with milliseconds.",
+    "date": "2026-12-29",
+    "preparedBy": "The foundation author ran the reference before writing the code. No expected value was typed or changed by hand."
+  },
+  "timeZone": "America/Detroit",
+  "tables": {
+    "numbers": {
+      "grain": "One row per number from 1 to 12.",
+      "columns": ["id"],
+      "rows": [
+        [1],
+        [2],
+        [3],
+        [4],
+        [5],
+        [6],
+        [7],
+        [8],
+        [9],
+        [10],
+        [11],
+        [12]
+      ]
+    },
+    "stays": {
+      "grain": "One row per stay, with its start and its end as local text. Stay 1 lasts exactly two days, stay 2 crosses the end of a month, stay 3 runs backward, stay 4 crosses the clock change of 2026-03-08, stay 5 lasts one microsecond, and stay 6 crosses centuries. Two stays have no end or no start.",
+      "columns": ["id","site","started","ended","at"],
+      "rows": [
+        [1,"north","2026-01-01 08:00:00","2026-01-03 08:00:00",null],
+        [2,"north","2026-01-31 22:15:00","2026-02-02 03:45:30.25",null],
+        [3,"south","2026-05-10 08:45:00","2026-05-08 09:00:00",null],
+        [4,"south","2026-03-07 12:00:00","2026-03-09 12:00:00",null],
+        [5,"south","2026-06-01 00:00:00","2026-06-01 00:00:00.000001",null],
+        [6,"west","1900-01-01 00:00:00","2199-12-31 23:59:59",null],
+        [7,"west","2026-07-01 10:00:00",null,null],
+        [8,null,null,"2026-07-01 10:00:00",null]
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "written",
+      "title": "Each part of an interval keeps its own sign and is written in the form of ISO 8601.",
+      "profile": "native",
+      "sql": "SELECT INTERVAL '14 months -3 days 4 hours 5 minutes 6.7 seconds' AS a, INTERVAL '-90' MINUTE AS b, INTERVAL '0' DAY AS c, INTERVAL '-1 month 2 days' AS d, INTERVAL '-0.5' SECOND AS e, INTERVAL '100' HOUR AS f, INTERVAL '-13' MONTH AS g, INTERVAL '-3600.000001' SECOND AS h",
+      "columns": ["a","b","c","d","e","f","g","h"],
+      "expected": [
+        ["P1Y2M-3DT4H5M6.7S","PT-1H-30M","PT0S","P-1M2D","PT-0.5S","PT100H","P-1Y-1M","PT-1H-0.000001S"]
+      ]
+    },
+    {
+      "id": "largest",
+      "title": "The largest counts of months and days.",
+      "profile": "native",
+      "sql": "SELECT INTERVAL '2147483647' MONTH AS a, INTERVAL '-2147483648' DAY AS b, INTERVAL '9007199254' SECOND AS c",
+      "columns": ["a","b","c"],
+      "expected": [
+        ["P178956970Y7M","P-2147483648D","PT2501999H47M34S"]
+      ]
+    },
+    {
+      "id": "column-of-subquery",
+      "title": "A subquery returns a column of intervals.",
+      "profile": "native",
+      "sql": "SELECT id, span FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY id",
+      "columns": ["id","span"],
+      "expected": [
+        [1,"P1M"],
+        [2,"P30D"],
+        [3,"PT720H"],
+        [4,"P1D"],
+        [5,"PT24H"],
+        [6,"P1M-1DT24H"],
+        [7,"PT-1H-30M"],
+        [8,"PT0.000001S"],
+        [9,"PT0S"],
+        [10,"P-1DT24H"],
+        [11,null],
+        [12,"P-1M"]
+      ]
+    },
+    {
+      "id": "difference",
+      "title": "One timestamp minus another gives days of 24 hours and the rest of the time.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(ended AS TIMESTAMP) - CAST(started AS TIMESTAMP) AS length FROM stays ORDER BY id",
+      "columns": ["id","length"],
+      "expected": [
+        [1,"P2D"],
+        [2,"P1DT5H30M30.25S"],
+        [3,"P-1DT-23H-45M"],
+        [4,"P2D"],
+        [5,"PT0.000001S"],
+        [6,"P109572DT23H59M59S"],
+        [7,null],
+        [8,null]
+      ]
+    },
+    {
+      "id": "difference-with-date",
+      "title": "A date in a difference stands for its midnight.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(ended AS TIMESTAMP) - CAST(CAST(started AS TIMESTAMP) AS DATE) AS a, CAST(CAST(started AS TIMESTAMP) AS DATE) - CAST(ended AS TIMESTAMP) AS b FROM stays ORDER BY id",
+      "columns": ["id","a","b"],
+      "expected": [
+        [1,"P2DT8H","P-2DT-8H"],
+        [2,"P2DT3H45M30.25S","P-2DT-3H-45M-30.25S"],
+        [3,"P-1DT-15H","P1DT15H"],
+        [4,"P2DT12H","P-2DT-12H"],
+        [5,"PT0.000001S","PT-0.000001S"],
+        [6,"P109572DT23H59M59S","P-109572DT-23H-59M-59S"],
+        [7,null,null],
+        [8,null,null]
+      ]
+    },
+    {
+      "id": "difference-with-text",
+      "title": "A text next to a timestamp is read as a timestamp.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(ended AS TIMESTAMP) - '2026-01-01 08:00:00' AS length FROM stays ORDER BY id",
+      "columns": ["id","length"],
+      "expected": [
+        [1,"P2D"],
+        [2,"P31DT19H45M30.25S"],
+        [3,"P127DT1H"],
+        [4,"P67DT4H"],
+        [5,"P150DT16H0.000001S"],
+        [6,"P63551DT15H59M59S"],
+        [7,null],
+        [8,"P181DT2H"]
+      ]
+    },
+    {
+      "id": "compare",
+      "title": "In a comparison a month counts as 30 days and a day as 24 hours.",
+      "profile": "native",
+      "sql": "SELECT id, span = INTERVAL '30' DAY AS e30d, span < INTERVAL '1' DAY AS lt1d, span <= INTERVAL '24' HOUR AS le24h, INTERVAL '0' DAY > span AS gt, span <> INTERVAL '0' HOUR AS ne0 FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY id",
+      "columns": ["id","e30d","lt1d","le24h","gt","ne0"],
+      "expected": [
+        [1,true,false,false,false,true],
+        [2,true,false,false,false,true],
+        [3,true,false,false,false,true],
+        [4,false,false,true,false,true],
+        [5,false,false,true,false,true],
+        [6,true,false,false,false,true],
+        [7,false,true,true,true,true],
+        [8,false,true,true,false,true],
+        [9,false,true,true,false,false],
+        [10,false,true,true,false,false],
+        [11,null,null,null,null,null],
+        [12,false,true,true,true,true]
+      ]
+    },
+    {
+      "id": "compare-large",
+      "title": "Two large intervals that differ by one microsecond are different.",
+      "profile": "native",
+      "sql": "SELECT INTERVAL '2147483647 months 0.000001 seconds' > INTERVAL '2147483647' MONTH AS a, INTERVAL '2147483647 months 0.000002 seconds' = INTERVAL '2147483647 months 0.000001 seconds' AS b, INTERVAL '-2147483647 months -0.000001 seconds' < INTERVAL '-2147483647' MONTH AS c, INTERVAL '100000 days -0.000001 seconds' < INTERVAL '2400000' HOUR AS d",
+      "columns": ["a","b","c","d"],
+      "expected": [
+        [true,false,true,true]
+      ]
+    },
+    {
+      "id": "filter",
+      "title": "WHERE compares a difference with an interval.",
+      "profile": "native",
+      "sql": "SELECT id FROM stays WHERE CAST(ended AS TIMESTAMP) - CAST(started AS TIMESTAMP) <= INTERVAL '48' HOUR ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [1],
+        [2],
+        [3],
+        [4],
+        [5]
+      ]
+    },
+    {
+      "id": "nulls",
+      "title": "IS NULL and IS NOT NULL.",
+      "profile": "native",
+      "sql": "SELECT id, length IS NULL AS a, length IS NOT NULL AS b FROM (SELECT id, CAST(ended AS TIMESTAMP) - CAST(started AS TIMESTAMP) AS length FROM stays) AS q ORDER BY id",
+      "columns": ["id","a","b"],
+      "expected": [
+        [1,false,true],
+        [2,false,true],
+        [3,false,true],
+        [4,false,true],
+        [5,false,true],
+        [6,false,true],
+        [7,true,false],
+        [8,true,false]
+      ]
+    },
+    {
+      "id": "group",
+      "title": "Equal intervals fall into one group, and the rows with NULL form a group.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS n, MIN(id) AS first, MAX(id) AS last FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q GROUP BY span ORDER BY first",
+      "columns": ["n","first","last"],
+      "expected": [
+        [4,1,6],
+        [2,4,5],
+        [1,7,7],
+        [1,8,8],
+        [2,9,10],
+        [1,11,11],
+        [1,12,12]
+      ]
+    },
+    {
+      "id": "group-with-value",
+      "title": "A group of intervals that are written alike shows its interval.",
+      "profile": "native",
+      "sql": "SELECT length, site, COUNT(*) AS n FROM (SELECT site, CAST(ended AS TIMESTAMP) - CAST(started AS TIMESTAMP) AS length FROM stays) AS q GROUP BY length, site ORDER BY length, site",
+      "columns": ["length","site","n"],
+      "expected": [
+        ["P-1DT-23H-45M","south",1],
+        ["PT0.000001S","south",1],
+        ["P1DT5H30M30.25S","north",1],
+        ["P2D","north",1],
+        ["P2D","south",1],
+        ["P109572DT23H59M59S","west",1],
+        [null,"west",1],
+        [null,null,1]
+      ]
+    },
+    {
+      "id": "count",
+      "title": "COUNT skips an interval that is NULL.",
+      "profile": "native",
+      "sql": "SELECT COUNT(span) AS n FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q",
+      "columns": ["n"],
+      "expected": [
+        [11]
+      ]
+    },
+    {
+      "id": "sort",
+      "title": "Intervals sorted from the shortest to the longest.",
+      "profile": "native",
+      "sql": "SELECT id, span FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY span, id",
+      "columns": ["id","span"],
+      "expected": [
+        [12,"P-1M"],
+        [7,"PT-1H-30M"],
+        [9,"PT0S"],
+        [10,"P-1DT24H"],
+        [8,"PT0.000001S"],
+        [4,"P1D"],
+        [5,"PT24H"],
+        [1,"P1M"],
+        [2,"P30D"],
+        [3,"PT720H"],
+        [6,"P1M-1DT24H"],
+        [11,null]
+      ]
+    },
+    {
+      "id": "sort-down",
+      "title": "Intervals sorted from the longest to the shortest, with NULL first.",
+      "profile": "native",
+      "sql": "SELECT id, span FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY span DESC NULLS FIRST, id DESC",
+      "columns": ["id","span"],
+      "expected": [
+        [11,null],
+        [6,"P1M-1DT24H"],
+        [3,"PT720H"],
+        [2,"P30D"],
+        [1,"P1M"],
+        [5,"PT24H"],
+        [4,"P1D"],
+        [8,"PT0.000001S"],
+        [10,"P-1DT24H"],
+        [9,"PT0S"],
+        [7,"PT-1H-30M"],
+        [12,"P-1M"]
+      ]
+    },
+    {
+      "id": "coalesce",
+      "title": "COALESCE and NULLIF.",
+      "profile": "native",
+      "sql": "SELECT id, COALESCE(span, INTERVAL '7' DAY) AS a, NULLIF(span, INTERVAL '24' HOUR) AS b FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY id",
+      "columns": ["id","a","b"],
+      "expected": [
+        [1,"P1M","P1M"],
+        [2,"P30D","P30D"],
+        [3,"PT720H","PT720H"],
+        [4,"P1D",null],
+        [5,"PT24H",null],
+        [6,"P1M-1DT24H","P1M-1DT24H"],
+        [7,"PT-1H-30M","PT-1H-30M"],
+        [8,"PT0.000001S","PT0.000001S"],
+        [9,"PT0S","PT0S"],
+        [10,"P-1DT24H","P-1DT24H"],
+        [11,"P7D",null],
+        [12,"P-1M","P-1M"]
+      ]
+    },
+    {
+      "id": "case",
+      "title": "CASE takes an interval from a column and one that the statement writes.",
+      "profile": "native",
+      "sql": "SELECT id, CASE WHEN id < 3 THEN span WHEN id < 5 THEN INTERVAL '1 day 1 hour' WHEN id < 7 THEN NULL ELSE span END AS a FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY id",
+      "columns": ["id","a"],
+      "expected": [
+        [1,"P1M"],
+        [2,"P30D"],
+        [3,"P1DT1H"],
+        [4,"P1DT1H"],
+        [5,null],
+        [6,null],
+        [7,"PT-1H-30M"],
+        [8,"PT0.000001S"],
+        [9,"PT0S"],
+        [10,"P-1DT24H"],
+        [11,null],
+        [12,"P-1M"]
+      ]
+    },
+    {
+      "id": "in-list",
+      "title": "IN compares as the equals sign does.",
+      "profile": "native",
+      "sql": "SELECT id, span IN (INTERVAL '1' DAY, INTERVAL '1' MONTH) AS a, span NOT IN (INTERVAL '1' DAY, NULL) AS b FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY id",
+      "columns": ["id","a","b"],
+      "expected": [
+        [1,true,null],
+        [2,true,null],
+        [3,true,null],
+        [4,true,false],
+        [5,true,false],
+        [6,true,null],
+        [7,false,null],
+        [8,false,null],
+        [9,false,null],
+        [10,false,null],
+        [11,null,null],
+        [12,false,null]
+      ]
+    },
+    {
+      "id": "add-to-date",
+      "title": "An interval from a column is added to a date and subtracted from one, and the result is a TIMESTAMP.",
+      "profile": "native",
+      "sql": "SELECT id, DATE '2026-03-31' + span AS a, DATE '2026-03-31' - span AS b, span + DATE '2024-01-31' AS c FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY id",
+      "columns": ["id","a","b","c"],
+      "expected": [
+        [1,"2026-04-30 00:00:00","2026-02-28 00:00:00","2024-02-29 00:00:00"],
+        [2,"2026-04-30 00:00:00","2026-03-01 00:00:00","2024-03-01 00:00:00"],
+        [3,"2026-04-30 00:00:00","2026-03-01 00:00:00","2024-03-01 00:00:00"],
+        [4,"2026-04-01 00:00:00","2026-03-30 00:00:00","2024-02-01 00:00:00"],
+        [5,"2026-04-01 00:00:00","2026-03-30 00:00:00","2024-02-01 00:00:00"],
+        [6,"2026-04-30 00:00:00","2026-02-28 00:00:00","2024-02-29 00:00:00"],
+        [7,"2026-03-30 22:30:00","2026-03-31 01:30:00","2024-01-30 22:30:00"],
+        [8,"2026-03-31 00:00:00.000001","2026-03-30 23:59:59.999999","2024-01-31 00:00:00.000001"],
+        [9,"2026-03-31 00:00:00","2026-03-31 00:00:00","2024-01-31 00:00:00"],
+        [10,"2026-03-31 00:00:00","2026-03-31 00:00:00","2024-01-31 00:00:00"],
+        [11,null,null,null],
+        [12,"2026-02-28 00:00:00","2026-04-30 00:00:00","2023-12-31 00:00:00"]
+      ]
+    },
+    {
+      "id": "add-to-timestamp",
+      "title": "An interval from a column is added to a timestamp.",
+      "profile": "native",
+      "sql": "SELECT id, TIMESTAMP '2026-03-31 10:20:30.5' + span AS a, TIMESTAMP '2026-03-31 10:20:30.5' - span AS b FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY id",
+      "columns": ["id","a","b"],
+      "expected": [
+        [1,"2026-04-30 10:20:30.5","2026-02-28 10:20:30.5"],
+        [2,"2026-04-30 10:20:30.5","2026-03-01 10:20:30.5"],
+        [3,"2026-04-30 10:20:30.5","2026-03-01 10:20:30.5"],
+        [4,"2026-04-01 10:20:30.5","2026-03-30 10:20:30.5"],
+        [5,"2026-04-01 10:20:30.5","2026-03-30 10:20:30.5"],
+        [6,"2026-04-30 10:20:30.5","2026-02-28 10:20:30.5"],
+        [7,"2026-03-31 08:50:30.5","2026-03-31 11:50:30.5"],
+        [8,"2026-03-31 10:20:30.500001","2026-03-31 10:20:30.499999"],
+        [9,"2026-03-31 10:20:30.5","2026-03-31 10:20:30.5"],
+        [10,"2026-03-31 10:20:30.5","2026-03-31 10:20:30.5"],
+        [11,null,null],
+        [12,"2026-02-28 10:20:30.5","2026-04-30 10:20:30.5"]
+      ]
+    },
+    {
+      "id": "add-to-instant",
+      "title": "Added to an instant, a month and a day belong to the local calendar, and hours are elapsed time.",
+      "profile": "native",
+      "sql": "SELECT id, TIMESTAMPTZ '2026-03-07 12:00:00' + span AS a, TIMESTAMPTZ '2026-11-01 12:00:00' - span AS b FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q WHERE id <> 8 ORDER BY id",
+      "columns": ["id","a","b"],
+      "expected": [
+        [1,{"instant":"2026-04-07T16:00:00.000Z"},{"instant":"2026-10-01T16:00:00.000Z"}],
+        [2,{"instant":"2026-04-06T16:00:00.000Z"},{"instant":"2026-10-02T16:00:00.000Z"}],
+        [3,{"instant":"2026-04-06T17:00:00.000Z"},{"instant":"2026-10-02T17:00:00.000Z"}],
+        [4,{"instant":"2026-03-08T16:00:00.000Z"},{"instant":"2026-10-31T16:00:00.000Z"}],
+        [5,{"instant":"2026-03-08T17:00:00.000Z"},{"instant":"2026-10-31T17:00:00.000Z"}],
+        [6,{"instant":"2026-04-07T16:00:00.000Z"},{"instant":"2026-10-01T16:00:00.000Z"}],
+        [7,{"instant":"2026-03-07T15:30:00.000Z"},{"instant":"2026-11-01T18:30:00.000Z"}],
+        [9,{"instant":"2026-03-07T17:00:00.000Z"},{"instant":"2026-11-01T17:00:00.000Z"}],
+        [10,{"instant":"2026-03-07T17:00:00.000Z"},{"instant":"2026-11-01T17:00:00.000Z"}],
+        [11,null,null],
+        [12,{"instant":"2026-02-07T17:00:00.000Z"},{"instant":"2026-12-01T17:00:00.000Z"}]
+      ]
+    },
+    {
+      "id": "difference-added-back",
+      "title": "The start plus the difference is the end.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(started AS TIMESTAMP) + (CAST(ended AS TIMESTAMP) - CAST(started AS TIMESTAMP)) = CAST(ended AS TIMESTAMP) AS same FROM stays ORDER BY id",
+      "columns": ["id","same"],
+      "expected": [
+        [1,true],
+        [2,true],
+        [3,true],
+        [4,true],
+        [5,true],
+        [6,true],
+        [7,null],
+        [8,null]
+      ]
+    },
+    {
+      "id": "join-key",
+      "title": "Two subqueries joined on equal intervals.",
+      "profile": "native",
+      "sql": "SELECT x.id AS a, y.id AS b FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS x JOIN (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS y ON x.span = y.span AND x.id < y.id ORDER BY a, b",
+      "columns": ["a","b"],
+      "expected": [
+        [1,2],
+        [1,3],
+        [1,6],
+        [2,3],
+        [2,6],
+        [3,6],
+        [4,5],
+        [9,10]
+      ]
+    },
+    {
+      "id": "join-value",
+      "title": "A left join gives NULL for the interval of a row without a partner.",
+      "profile": "native",
+      "sql": "SELECT n.id AS id, q.span AS span, q.id AS other FROM numbers AS n LEFT JOIN (SELECT id, span FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS p WHERE id < 4) AS q ON q.id = n.id - 1 ORDER BY id",
+      "columns": ["id","span","other"],
+      "expected": [
+        [1,null,null],
+        [2,"P1M",1],
+        [3,"P30D",2],
+        [4,"PT720H",3],
+        [5,null,null],
+        [6,null,null],
+        [7,null,null],
+        [8,null,null],
+        [9,null,null],
+        [10,null,null],
+        [11,null,null],
+        [12,null,null]
+      ]
+    },
+    {
+      "id": "join-full",
+      "title": "A full join keeps the rows of both sides.",
+      "profile": "native",
+      "sql": "SELECT x.id AS a, y.id AS b, x.span AS x, y.span AS y FROM (SELECT id, span FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS p WHERE id < 5) AS x FULL JOIN (SELECT id, span FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS p WHERE id > 3) AS y ON x.id = y.id ORDER BY a, b",
+      "columns": ["a","b","x","y"],
+      "expected": [
+        [1,null,"P1M",null],
+        [2,null,"P30D",null],
+        [3,null,"PT720H",null],
+        [4,4,"P1D","P1D"],
+        [null,5,null,"PT24H"],
+        [null,6,null,"P1M-1DT24H"],
+        [null,7,null,"PT-1H-30M"],
+        [null,8,null,"PT0.000001S"],
+        [null,9,null,"PT0S"],
+        [null,10,null,"P-1DT24H"],
+        [null,11,null,null],
+        [null,12,null,"P-1M"]
+      ]
+    }
+  ]
+}

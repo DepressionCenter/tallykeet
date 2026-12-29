@@ -2,7 +2,7 @@
 // src/exec/expressions.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Compiles a bound expression into a function that computes a whole batch of rows at a time.
 // Notes: See README file for documentation and full license information.
 //
@@ -25,13 +25,13 @@
 // so the work for each row happens inside those loops and no source text is generated.
 
 import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js';
-import { unreadableText } from '../core/conversions.js';
+import { conversionCanFail, conversionError } from '../core/conversions.js';
 import { internalError } from '../core/errors.js';
 import { NULL_HANDLING } from '../core/functions.js';
 import { isNullType } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
-import { arithmetic, compare, concatenate, divide, isNull, logic, negate, not, nullIfMissing, splitByTruth } from './kernels.js';
-import { allocateValues, constantVector, copyBytes, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, numbersOf, scatter, setNull, slotBytes, valueAt, vectorBytes } from './vectors.js';
+import { arithmetic, compare, compareParts, concatenate, divide, isNull, logic, negate, not, nullIfMissing, splitByTruth } from './kernels.js';
+import { allocateValues, constantVector, copyBytes, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, numbersOf, orderBytes, scatter, setNull, setValue, slotBytes, valueAt, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
@@ -48,6 +48,22 @@ import { allocateValues, constantVector, copyBytes, createValidity, gather, gath
  * @property {(batch: Batch, context: ExecutionContext) => ColumnVector} evaluate Returns one value for each row of the
  *     batch. The caller must not change the vector, because it can be shared.
  */
+
+/**
+ * Compares two vectors of one type or of two types whose values are stored as comparable numbers.
+ * @param {'='|'<>'|'<'|'<='|'>'|'>='} operator
+ * @param {ColumnVector} left
+ * @param {ColumnVector} right
+ * @param {ExecutionContext} context Counts the columns that a type with several parts needs for its comparison.
+ * @returns {ColumnVector}
+ */
+function compareVectors(operator, left, right, context) {
+    if (left.children === undefined) {
+        return compare(operator, left, right);
+    }
+    context.reserveTemporary(2 * left.length * orderBytes(left.type));
+    return compareParts(operator, left, right);
+}
 
 /**
  * Computes an expression for some rows of a batch.
@@ -110,8 +126,7 @@ function compileCase(expression) {
         total: branches.every((branch) => branch.when.total && branch.then.total) && (otherwise === null || otherwise.total),
         evaluate(batch, context) {
             const length = batch.length;
-            const values = allocateValues(type, length);
-            const validity = createValidity(length, false);
+            const result = constantVector(type, null, length);
             /** @type {Int32Array|null} */
             let rows = null;
             let count = length;
@@ -119,7 +134,7 @@ function compileCase(expression) {
                 const split = splitByTruth(evaluateRows(branch.when, batch, context, rows, count));
                 if (split.trueCount > 0) {
                     const taken = split.trueCount === length ? null : rowsAt(rows, split.trueRows, split.trueCount);
-                    scatter(values, validity, taken, evaluateRows(branch.then, batch, context, taken, split.trueCount));
+                    scatter(result, taken, evaluateRows(branch.then, batch, context, taken, split.trueCount));
                 }
                 rows = split.otherCount === length ? null : rowsAt(rows, split.otherRows, split.otherCount);
                 count = split.otherCount;
@@ -128,9 +143,9 @@ function compileCase(expression) {
                 }
             }
             if (count > 0 && otherwise !== null) {
-                scatter(values, validity, rows, evaluateRows(otherwise, batch, context, rows, count));
+                scatter(result, rows, evaluateRows(otherwise, batch, context, rows, count));
             }
-            return makeVector(type, values, validity, length);
+            return result;
         }
     };
 }
@@ -178,11 +193,10 @@ function compileLogic(expression) {
             const rows = open.subarray(0, openCount);
             // The right side gets a place in every row. A row that the left side decided stays NULL there,
             // and the answer of such a row does not depend on the right side.
-            const secondValues = new Uint8Array(length);
-            const secondValidity = createValidity(length, false);
-            context.reserveTemporary(secondValues.byteLength + secondValidity.byteLength);
-            scatter(secondValues, secondValidity, rows, evaluateRows(right, batch, context, rows, openCount));
-            return logic(operator, first, makeVector(type, secondValues, secondValidity, length));
+            const second = constantVector(type, null, length);
+            context.reserveTemporary(vectorBytes(second));
+            scatter(second, rows, evaluateRows(right, batch, context, rows, openCount));
+            return logic(operator, first, second);
         }
     };
 }
@@ -204,9 +218,8 @@ function compileCoalesce(expression) {
             if (first.validity === null && first.type.name === type.name) {
                 return first;
             }
-            const values = allocateValues(type, length);
-            const validity = createValidity(length, false);
-            scatter(values, validity, null, first);
+            const result = constantVector(type, null, length);
+            scatter(result, null, first);
             /** @type {Int32Array|null} */
             let rows = null;
             let count = length;
@@ -225,10 +238,10 @@ function compileCoalesce(expression) {
                 count = missingCount;
                 if (count > 0) {
                     latest = evaluateRows(args[index], batch, context, rows, count);
-                    scatter(values, validity, rows, latest);
+                    scatter(result, rows, latest);
                 }
             }
-            return makeVector(type, values, validity, length);
+            return result;
         }
     };
 }
@@ -246,7 +259,7 @@ function compileCast(expression) {
         const length = source.length;
         const from = /** @type {ArrayLike<number|string>} */ (source.values);
         const values = /** @type {Array<number|string>} */ (/** @type {unknown} */ (allocateValues(type, length)));
-        // A bitmap of the result's own, which exists once a text that cannot be converted becomes NULL.
+        // A bitmap of the result's own, which exists once a value that cannot be converted becomes NULL.
         /** @type {Uint8Array|null} */
         let ownValidity = null;
         for (let row = 0; row < length; row += 1) {
@@ -259,15 +272,14 @@ function compileCast(expression) {
                 continue;
             }
             if (!lenient) {
-                throw unreadableText(type);
+                throw conversionError(operand.type, type);
             }
             ownValidity = ownValidity ?? (source.validity === null ? createValidity(length, true) : source.validity.slice());
             setNull(ownValidity, row);
         }
         return makeVector(type, /** @type {any} */ (values), ownValidity ?? source.validity, length);
     };
-    // Only a text can fail to convert.
-    const total = operand.total && (lenient || operand.type.name !== SQL_TYPES.TEXT);
+    const total = operand.total && (lenient || !conversionCanFail(operand.type, type));
     if (expression.operand.kind !== 'constant') {
         return { type, total, evaluate: (batch, context) => convertVector(operand.evaluate(batch, context)) };
     }
@@ -298,7 +310,6 @@ function compileCall(expression) {
     const type = expression.type;
     const implementation = /** @type {(...values: Array<unknown>) => unknown} */ (expression.entry.implementation);
     const callsOnNull = expression.entry.signature.onNull === NULL_HANDLING.CALL;
-    const returnsBoolean = type.name === SQL_TYPES.BOOLEAN;
     return {
         type,
         total: false,
@@ -310,25 +321,21 @@ function compileCall(expression) {
             for (const vector of vectors) {
                 argumentValidity = intersectValidity(argumentValidity, vector.validity, length);
             }
-            const values = /** @type {Array<unknown>} */ (/** @type {unknown} */ (allocateValues(type, length)));
-            const validity = createValidity(length, true);
+            const results = constantVector(type, null, length);
             const row = new Array(vectors.length);
             for (let index = 0; index < length; index += 1) {
                 if (!callsOnNull && !isValid(argumentValidity, index)) {
-                    setNull(validity, index);
                     continue;
                 }
                 for (let position = 0; position < vectors.length; position += 1) {
                     row[position] = valueAt(vectors[position], index);
                 }
                 const result = implementation(...row);
-                if (result === null || result === undefined) {
-                    setNull(validity, index);
-                } else {
-                    values[index] = returnsBoolean ? (result === true ? 1 : 0) : result;
+                if (result !== null && result !== undefined) {
+                    setValue(results, index, result);
                 }
             }
-            return makeVector(type, /** @type {any} */ (values), validity, length);
+            return results;
         }
     };
 }
@@ -420,7 +427,7 @@ function compilePart(expression) {
             }
             if (expression.kind === 'compare') {
                 const operator = expression.operator;
-                return { type, total: left.total && right.total, evaluate: (batch, context) => compare(operator, left.evaluate(batch, context), right.evaluate(batch, context)) };
+                return { type, total: left.total && right.total, evaluate: (batch, context) => compareVectors(operator, left.evaluate(batch, context), right.evaluate(batch, context), context) };
             }
             const operator = expression.operator;
             if (operator === '/') {
@@ -462,7 +469,7 @@ function compilePart(expression) {
                     let found = null;
                     for (const item of list) {
                         const candidate = item.evaluate(batch, context);
-                        const equal = isNullType(value.type) || isNullType(candidate.type) ? constantVector(type, null, batch.length) : compare('=', value, candidate);
+                        const equal = isNullType(value.type) || isNullType(candidate.type) ? constantVector(type, null, batch.length) : compareVectors('=', value, candidate, context);
                         found = found === null ? equal : logic('OR', found, equal);
                     }
                     const result = /** @type {ColumnVector} */ (found);
@@ -487,7 +494,7 @@ function compilePart(expression) {
                     if (isNullType(value.type) || isNullType(other.type)) {
                         return value;
                     }
-                    const equal = splitByTruth(compare('=', value, other));
+                    const equal = splitByTruth(compareVectors('=', value, other, context));
                     if (equal.trueCount === 0) {
                         return value;
                     }

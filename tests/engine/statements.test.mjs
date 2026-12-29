@@ -2,7 +2,7 @@
 // tests/engine/statements.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Tests for running statements: the result object, the rules of the native profile, diagnostics, lineage, errors, limits, and cancellation.
 // Notes: See README file for documentation and full license information.
 //
@@ -271,7 +271,8 @@ test('numbers in a statement have the type their form gives them', () => {
     const typeOf = (/** @type {string} */ expression) => database.querySync(`SELECT ${expression} AS v`).columns[0].type.name;
     assert.deepEqual(['1', '2147483647', '2147483648', '-2147483648', '1e0', '1.5e0', '5 / 2', '2 * 3', 'NULL', "'x'", 'TRUE', '1 = 1', 'COALESCE(NULL, 1, 2e0)'].map(typeOf),
         ['INTEGER', 'INTEGER', 'BIGINT', 'INTEGER', 'DOUBLE', 'DOUBLE', 'DOUBLE', 'INTEGER', 'NULL', 'TEXT', 'BOOLEAN', 'BOOLEAN', 'DOUBLE']);
-    const decimal = statementError(database, 'SELECT 1.5 AS v', ERROR_CODES.NOT_IMPLEMENTED, /number with a decimal point/);
+    assert.deepEqual(database.querySync('SELECT 1.50 AS v').columns[0].type, { name: 'DECIMAL', precision: 3, scale: 2 });
+    const decimal = statementError(database, 'SELECT 1234567890.123456 AS v', ERROR_CODES.NOT_IMPLEMENTED, /number with a decimal point and more than 15 digits/);
     assert.match(String(decimal.suggestion), /1\.5e0/);
     statementError(database, 'SELECT 99999999999999999999 AS v', ERROR_CODES.NOT_IMPLEMENTED, /whole number above 9007199254740991/);
     statementError(database, 'SELECT 1e999 AS v', ERROR_CODES.NUMERIC_OVERFLOW, /too large for the type DOUBLE/);
