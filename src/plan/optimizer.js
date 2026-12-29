@@ -182,6 +182,14 @@ function mapExpressions(select, replace) {
             calls: select.aggregate.calls.map((call) => ({ ...call, args: call.args.map(replace) }))
         },
         having: select.having === null ? null : replace(select.having),
+        window: select.window === null ? null : {
+            ...select.window,
+            windows: select.window.windows.map(({ partitionBy, orderBy }) => ({
+                partitionBy: partitionBy.map(replace),
+                orderBy: orderBy.map((key) => ({ ...key, expression: replace(key.expression) }))
+            })),
+            calls: select.window.calls.map((call) => ({ ...call, args: call.args.map(replace) }))
+        },
         outputs: select.outputs.map((output) => ({ ...output, expression: replace(output.expression) })),
         order: select.order.map((entry) => ({ ...entry, expression: entry.expression === null ? null : replace(entry.expression) }))
     };
