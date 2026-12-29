@@ -20,6 +20,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { shownName } from './core/catalog.js';
 import { ERROR_CODES, TallykeetError } from './core/errors.js';
 import { matchKey } from './core/names.js';
 import { planChange } from './catalog/changes.js';
@@ -48,6 +49,7 @@ import { CALL_WORDS, parseStatement } from './sql/parser.js';
  * @property {Array<string>} relations The names of the tables and views that the statement reads at every level, sorted.
  * @property {Array<string>} baseSources The names of the tables among them, sorted.
  * @property {import('./catalog/changes.js').PlannedChange|null} change What the statement changes in the session, or null for a statement that returns rows.
+ * @property {Array<string>} asynchronous The names of the relations that the statement reads from an asynchronous source, sorted.
  */
 
 // The names that the function registry does not hold and that a function of the host cannot have, because the parser or the binder gives each one its meaning.
@@ -87,12 +89,8 @@ function byName(left, right) {
  * @returns {import('./core/catalog.js').RelationEntry}
  */
 function listTables(environment) {
-    const rows = environment.catalog.list().sort((left, right) => byName(left.name, right.name)).map((entry) => {
-        // A source that answers later cannot say here how many rows it has.
-        const description = entry.source === undefined ? undefined : entry.source.describe();
-        const estimate = description !== undefined && 'schema' in description ? description.estimatedRows : undefined;
-        return [entry.name, entry.kind, entry.columns.length, estimate ?? null, entry.revision];
-    });
+    const rows = environment.catalog.list().sort((left, right) => byName(shownName(left), shownName(right))).map((entry) =>
+        [shownName(entry), entry.kind, entry.columns.length, entry.source?.describe().estimatedRows ?? null, entry.revision]);
     return createListing('SHOW TABLES', [
         { name: 'name', type: TEXT, nullable: false },
         { name: 'kind', type: TEXT, nullable: false },
@@ -163,15 +161,28 @@ function selectAll(relation) {
 }
 
 /**
+ * The names of what a statement reads, each list sorted.
+ * @typedef {object} ReadNames
+ * @property {Array<string>} relations The tables and views at every level.
+ * @property {Array<string>} baseSources The tables among them.
+ * @property {Array<string>} asynchronous The tables among them whose source answers asynchronously.
+ */
+
+/**
  * Lists what a statement reads.
  * @param {BoundQuery} bound
- * @returns {{relations: Array<string>, baseSources: Array<string>}}
+ * @returns {ReadNames}
  */
 function relationsOf(bound) {
     /** @type {Set<string>} */
     const views = new Set();
-    const tables = tablesRead(bound, views);
-    return { relations: [...tables, ...views].sort(byName), baseSources: [...tables].sort(byName) };
+    const tables = [...tablesRead(bound, views)];
+    const names = tables.map(shownName);
+    return {
+        relations: [...names, ...views].sort(byName),
+        baseSources: names.sort(byName),
+        asynchronous: tables.filter(({ source }) => source !== undefined && 'asynchronous' in source).map(shownName).sort(byName)
+    };
 }
 
 /**
@@ -179,10 +190,10 @@ function relationsOf(bound) {
  * @param {Exclude<import('./sql/syntax.js').Statement, import('./sql/syntax.js').CreateStatement|import('./sql/syntax.js').DropStatement>} statement
  * @param {BindEnvironment} environment
  * @param {ReadonlyArray<import('./plan/optimizer.js').RewriteRule>|undefined} rules The rules of the optimizer, for the plan that EXPLAIN shows.
- * @returns {{bound: BoundQuery, relations: Array<string>, baseSources: Array<string>}} The statement, and the names of what it reads.
+ * @returns {{bound: BoundQuery} & ReadNames} The statement, and the names of what it reads.
  */
 function bindStatement(statement, environment, rules) {
-    const listed = (/** @type {import('./core/catalog.js').RelationEntry} */ listing) => ({ bound: selectAll(listing), relations: [], baseSources: [] });
+    const listed = (/** @type {import('./core/catalog.js').RelationEntry} */ listing) => ({ bound: selectAll(listing), relations: [], baseSources: [], asynchronous: [] });
     switch (statement.kind) {
         case 'select':
         case 'setOperation': {
@@ -228,11 +239,13 @@ export function prepareStatement(sql, params, environment, rules) {
             columns: [],
             diagnostics: change.query === null ? [] : change.query.diagnostics,
             tree: { step: change.step, detail: `"${change.name}"`, inputs: plan === null ? [] : [plan.tree] },
-            ...(change.query === null ? { relations: [], baseSources: [] } : relationsOf(change.query)),
+            ...(change.query === null ? { relations: [], baseSources: [], asynchronous: [] } : relationsOf(change.query)),
+            // The query of a view is not run when the view is created, so its sources are not read.
+            ...(change.columns === null ? { asynchronous: [] } : {}),
             change
         };
     }
-    const { bound, relations, baseSources } = bindStatement(statement, bindEnvironment, rules);
+    const { bound, relations, baseSources, asynchronous } = bindStatement(statement, bindEnvironment, rules);
     const { root, tree } = planStatement(optimizeQuery(bound, rules));
     const columns = bound.outputs.map((output, index) => ({
         position: index + 1,
@@ -241,5 +254,5 @@ export function prepareStatement(sql, params, environment, rules) {
         nullable: output.nullable,
         lineage: output.lineage
     }));
-    return { root, columns, diagnostics: bound.diagnostics, tree, relations, baseSources, change: null };
+    return { root, columns, diagnostics: bound.diagnostics, tree, relations, baseSources, asynchronous, change: null };
 }

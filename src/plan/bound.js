@@ -414,18 +414,18 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
- * Lists the tables whose rows a statement reads.
+ * Lists the relations whose rows a statement reads.
  * @param {BoundQuery} statement
  * @param {Set<string>} [views] Receives the names of the views that the statement reads, at every level.
- * @returns {Set<string>} The names, also of the tables that only a subquery or a view reads.
+ * @returns {Set<import('../core/catalog.js').RelationEntry>} The relations, also those that only a subquery or a view reads.
  */
 export function tablesRead(statement, views) {
-    /** @type {Set<string>} */
-    const names = new Set();
+    /** @type {Set<import('../core/catalog.js').RelationEntry>} */
+    const entries = new Set();
     /** @param {BoundRelation} relation */
     const visit = (relation) => {
         if (relation.kind === 'table') {
-            names.add(relation.entry.name);
+            entries.add(relation.entry);
         } else if (relation.kind === 'join') {
             visit(relation.left);
             visit(relation.right);
@@ -455,7 +455,7 @@ export function tablesRead(statement, views) {
         query.subqueries.forEach((subquery) => visitQuery(subquery.input.query));
     };
     visitQuery(statement);
-    return names;
+    return entries;
 }
 
 /**

@@ -22,11 +22,13 @@
 
 
 import { internalError } from '../core/errors.js';
+import { shownName } from '../core/catalog.js';
 import { compileExpression } from '../exec/expressions.js';
 import { withSubqueryRuns } from '../exec/subqueries.js';
 import { aggregateOperator } from '../exec/operators/aggregate.js';
 import { appendOperator } from '../exec/operators/append.js';
 import { distinctOperator } from '../exec/operators/distinct.js';
+import { asyncScanOperator } from '../exec/operators/async-scan.js';
 import { filterOperator } from '../exec/operators/filter.js';
 import { joinOperator } from '../exec/operators/join.js';
 import { limitOperator } from '../exec/operators/limit.js';
@@ -107,13 +109,13 @@ function planRelation(relation, used, plans) {
         if (entry.source === undefined) {
             throw internalError(`The table "${entry.name}" has no source.`);
         }
-        // TODO: plan a source that answers asynchronously. Every source is read on the calling thread today.
-        const source = /** @type {import('../core/sources.js').Source} */ (entry.source);
+        const { source } = entry;
         const definitions = usedHere.map((column) => entry.columns[column - offset]);
         const names = definitions.map((definition) => `"${definition.name}"`).join(', ');
+        const columns = definitions.map(({ name, type, nullable }) => ({ name, type, nullable }));
         return {
-            root: scanOperator(source, definitions.map(({ name, type, nullable }) => ({ name, type, nullable }))),
-            tree: { step: 'Scan', detail: `"${entry.name}", ${names === '' ? 'no columns' : `${definitions.length === 1 ? 'column' : 'columns'} ${names}`}`, inputs: [] },
+            root: 'asynchronous' in source ? asyncScanOperator(source, columns) : scanOperator(source, columns),
+            tree: { step: 'Scan', detail: `"${shownName(entry)}", ${names === '' ? 'no columns' : `${definitions.length === 1 ? 'column' : 'columns'} ${names}`}${'asynchronous' in source ? ', asynchronous' : ''}`, inputs: [] },
             positions: new Map(usedHere.map((column, position) => [column, position]))
         };
     }

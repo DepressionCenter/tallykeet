@@ -22,7 +22,7 @@
 
 
 import { MICROS_PER_DAY } from '../core/calendar.js';
-import { DEFAULT_SCHEMA, RELATION_KINDS } from '../core/catalog.js';
+import { DEFAULT_SCHEMA, RELATION_KINDS, shownName } from '../core/catalog.js';
 import { converterBetween, readWritten, unreadableText } from '../core/conversions.js';
 import { readInterval, UNIT_NAMES, unitNamed } from '../core/date-units.js';
 import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js';
@@ -217,7 +217,7 @@ export function findRelation(reference, catalog) {
                 'Register the table with the register method before you query it.'
         });
     }
-    if (found.kind !== RELATION_KINDS.TABLE && found.kind !== RELATION_KINDS.VIEW) {
+    if (found.kind !== RELATION_KINDS.TABLE && found.kind !== RELATION_KINDS.VIEW && found.kind !== RELATION_KINDS.REMOTE) {
         throw notImplemented(`read a ${found.kind}`, { position });
     }
     return found;
@@ -1362,7 +1362,7 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
             }
             countRelations(1, node.position);
             entry.columns.forEach((column) => {
-                fromColumns.push({ name: column.name, sources: [{ relation: entry.name, column: column.name, role: LINEAGE_ROLES.VALUE, kind: LINEAGE_KINDS.COPY, hop: 1, via: [] }] });
+                fromColumns.push({ name: column.name, sources: [{ relation: shownName(entry), column: column.name, role: LINEAGE_ROLES.VALUE, kind: LINEAGE_KINDS.COPY, hop: 1, via: [] }] });
             });
             const alias = node.alias === null ? null : node.alias.name;
             return {

@@ -3,7 +3,7 @@
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
 // Last Modified: 2026-12-29
-// Summary: Installs add-ins for one session and keeps the importers that they supply.
+// Summary: Installs add-ins for one session and keeps the importers, exporters, connectors, and functions that they supply.
 // Notes: See README file for documentation and full license information.
 //
 // Copyright © 2026-2027 The Regents of the University of Michigan
@@ -26,11 +26,15 @@
 // the shape of every part that it supplies. See section 14.8 of the specification.
 
 import { ADDIN_INTERFACE_VERSION, CAPABILITIES } from '../core/addins.js';
+import { DEFAULT_SCHEMA } from '../core/catalog.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { FUNCTION_KINDS } from '../core/functions.js';
 import { createHostFunction } from '../functions/host-functions.js';
+import { createLease } from '../sources/checked-source.js';
 
 /** @typedef {import('../core/addins.js').Addin} Addin */
+/** @typedef {import('../core/addins.js').Connector} Connector */
+/** @typedef {import('../core/addins.js').Exporter} Exporter */
 /** @typedef {import('../core/addins.js').Importer} Importer */
 
 /**
@@ -44,16 +48,43 @@ import { createHostFunction } from '../functions/host-functions.js';
  */
 
 /**
+ * An exporter together with the add-in that supplied it. Its properties are read once, as for an importer.
+ * @typedef {object} InstalledExporter
+ * @property {Exporter} exporter The object that the add-in supplied.
+ * @property {string} name The name of the format.
+ * @property {Exporter['write']} write
+ * @property {string} addinName The name of the add-in, for error messages.
+ * @property {boolean} builtIn True for an exporter that ships with the engine. Its error messages are shown as they are.
+ */
+
+/**
+ * A connector together with the add-in that supplied it. Its properties are read once, as for an importer.
+ * @typedef {object} InstalledConnector
+ * @property {Connector} connector The object that the add-in supplied.
+ * @property {string} name The name of the schema that holds its relations.
+ * @property {Connector['describe']} describe
+ * @property {Connector['scan']} scan
+ * @property {string} addinName The name of the add-in, for error messages.
+ * @property {ReadonlySet<string>} grants The capabilities that the host granted to the add-in.
+ * @property {import('../sources/checked-source.js').Lease} lease Counts the scans that use the connector, and closes it.
+ */
+
+/**
  * The add-ins of one session.
  * @typedef {object} AddinStore
  * @property {(addin: Addin, grants: ReadonlyArray<string>, builtIn?: boolean) => void} install Checks an add-in and installs it.
  *     Nothing of an add-in is kept when any check fails.
  * @property {(format: string) => InstalledImporter|undefined} importer Finds an importer by the name of its format.
  * @property {() => Array<string>} formats Lists the names of the formats that can be imported, in order.
+ * @property {(format: string) => InstalledExporter|undefined} exporter Finds an exporter by the name of its format.
+ * @property {() => Array<string>} exportFormats Lists the names of the formats that can be exported, in order.
+ * @property {(name: string) => InstalledConnector|undefined} connector Finds a connector by its name.
+ * @property {() => void} close Closes every connector as soon as no scan uses it.
  */
 
-// An importer's name becomes part of the name of a table function, so it is limited to a plain lower-case word.
-const IMPORTER_NAME = /^[a-z][a-z0-9_]{0,31}$/;
+// An importer's name becomes part of the name of a table function, and a connector's name is a schema in SQL, so
+// the name of every part is limited to a plain lower-case word.
+const PART_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 
 // The errors that this file creates. Only these are shown as they are. The class of an error proves nothing,
 // because the code of an add-in can create a TallykeetError with any message.
@@ -169,6 +200,10 @@ export function createAddinStore(functions, hostCode) {
     const addinNames = new Set();
     /** @type {Map<string, InstalledImporter>} */
     const importers = new Map();
+    /** @type {Map<string, InstalledExporter>} */
+    const exporters = new Map();
+    /** @type {Map<string, InstalledConnector>} */
+    const connectors = new Map();
 
     return {
         install(addin, grants, builtIn = false) {
@@ -181,7 +216,11 @@ export function createAddinStore(functions, hostCode) {
             }
         },
         importer: (format) => importers.get(format),
-        formats: () => [...importers.keys()].sort()
+        formats: () => [...importers.keys()].sort(),
+        exporter: (format) => exporters.get(format),
+        exportFormats: () => [...exporters.keys()].sort(),
+        connector: (name) => connectors.get(name),
+        close: () => connectors.forEach((entry) => entry.lease.retire())
     };
 
     /**
@@ -204,6 +243,32 @@ export function createAddinStore(functions, hostCode) {
             const pending = new Map();
             /** @type {Map<string, import('../core/functions.js').FunctionEntry>} */
             const pendingFunctions = new Map();
+            /** @type {Map<string, InstalledExporter>} */
+            const pendingExporters = new Map();
+            /** @type {Map<string, InstalledConnector>} */
+            const pendingConnectors = new Map();
+            /**
+             * Reads the two properties that every part of an add-in has. Each one is read once, so that a getter cannot give
+             * another value or fail later.
+             * @param {unknown} part What the add-in supplied.
+             * @param {string} kind The kind of the part with its article, such as "an importer".
+             * @param {string} functionName The function that a part of this kind must have.
+             * @param {ReadonlyMap<string, unknown>} installed The parts of this kind in the session.
+             * @param {ReadonlyMap<string, unknown>} waiting The parts of this kind that the add-in has supplied already.
+             * @returns {{name: string, work: Function}}
+             */
+            const readPart = (part, kind, functionName, installed, waiting) => {
+                const given = /** @type {Record<string, unknown>} */ (part === null || typeof part !== 'object' ? {} : part);
+                const partName = given.name;
+                const work = given[functionName];
+                if (typeof partName !== 'string' || !PART_NAME.test(partName) || typeof work !== 'function') {
+                    throw rejected(`${label} supplied ${kind} that the engine cannot use. ${kind[0].toUpperCase()}${kind.slice(1)} needs a function named ${functionName} and a name of lower-case letters, digits, and underscores that starts with a letter.`);
+                }
+                if (installed.has(partName) || waiting.has(partName)) {
+                    throw rejected(`${label} supplied ${kind} named "${partName}", and ${kind} with that name is installed already.`);
+                }
+                return { name: partName, work };
+            };
             let installing = true;
             const checkInstalling = () => {
                 if (!installing) {
@@ -214,24 +279,31 @@ export function createAddinStore(functions, hostCode) {
             const registry = Object.freeze({
                 importer(importer) {
                     checkInstalling();
-                    // Each property is read once, so that a getter cannot give another value or fail later.
-                    const format = importer === null || typeof importer !== 'object' ? undefined : importer.name;
-                    const open = importer === null || typeof importer !== 'object' ? undefined : importer.open;
-                    if (typeof format !== 'string' || !IMPORTER_NAME.test(format) || typeof open !== 'function') {
-                        throw rejected(`${label} supplied an importer that the engine cannot use. An importer needs a function named open and a name of lower-case letters, digits, and underscores that starts with a letter.`);
-                    }
-                    if (importers.has(format) || pending.has(format)) {
-                        throw rejected(`${label} supplied an importer named "${format}", and an importer with that name is installed already.`);
-                    }
-                    pending.set(format, { importer, name: format, open, addinName: name, builtIn });
+                    const { name: format, work } = readPart(importer, 'an importer', 'open', importers, pending);
+                    pending.set(format, { importer, name: format, open: /** @type {Importer['open']} */ (work), addinName: name, builtIn });
                 },
-                exporter() {
+                exporter(exporter) {
                     checkInstalling();
-                    throw engineMade(notImplemented('install an exporter from an add-in'));
+                    const { name: format, work } = readPart(exporter, 'an exporter', 'write', exporters, pendingExporters);
+                    pendingExporters.set(format, { exporter, name: format, write: /** @type {Exporter['write']} */ (work), addinName: name, builtIn });
                 },
-                connector() {
+                connector(connector) {
                     checkInstalling();
-                    throw engineMade(notImplemented('install a connector from an add-in'));
+                    const { name: schema, work } = readPart(connector, 'a connector', 'scan', connectors, pendingConnectors);
+                    if (schema === DEFAULT_SCHEMA) {
+                        throw rejected(`${label} supplied a connector named "${schema}", which is the name of the schema for the tables of the host.`);
+                    }
+                    const { describe, close } = connector;
+                    pendingConnectors.set(schema, {
+                        connector,
+                        name: schema,
+                        describe: typeof describe === 'function' ? describe : undefined,
+                        scan: /** @type {Connector['scan']} */ (work),
+                        addinName: name,
+                        // A copy, so that nobody can add a grant to the list later.
+                        grants: new Set(grants),
+                        lease: createLease(() => (typeof close === 'function' ? close.call(connector) : undefined))
+                    });
                 },
                 function(given) {
                     checkInstalling();
@@ -260,5 +332,7 @@ export function createAddinStore(functions, hostCode) {
             addinNames.add(name);
             pending.forEach((entry, format) => importers.set(format, entry));
             pendingFunctions.forEach((entry) => functions.add(entry));
+            pendingExporters.forEach((entry, format) => exporters.set(format, entry));
+            pendingConnectors.forEach((entry, schema) => connectors.set(schema, entry));
     }
 }

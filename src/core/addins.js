@@ -49,15 +49,15 @@ export const CAPABILITIES = Object.freeze({
 });
 
 /**
- * What the engine gives an importer for one import, so that the import keeps to the limits of the session.
+ * What the engine gives an importer for one import, or an exporter for one export, so that the work keeps to the limits of the session.
  * @typedef {object} ImportContext
- * @property {(bytes: number) => void} reserve Counts memory that the importer holds while it works, such as decoded
- *     text or parsed rows. It throws an error with the code RESOURCE_LIMIT when the import would pass its memory limit,
- *     and the importer lets that error pass. The engine counts the input and the stored columns itself.
- * @property {() => void} check Throws when the import was cancelled or ran past its time limit.
- * @property {() => Promise<void>} pause Lets other work of the page run when the importer has worked for a while, and then
+ * @property {(bytes: number) => void} reserve Counts memory that the add-in holds while it works, such as decoded
+ *     text, parsed rows, or finished lines. It throws an error with the code RESOURCE_LIMIT when the work would pass its memory limit,
+ *     and the add-in lets that error pass. The engine counts the input, the stored columns, and the output itself.
+ * @property {() => void} check Throws when the work was cancelled or ran past its time limit.
+ * @property {() => Promise<void>} pause Lets other work of the page run when the add-in has worked for a while, and then
  *     checks as check does. A request to cancel can arrive only during such a pause, so an importer that works through
- *     a large input awaits it at intervals and lets the error pass.
+ *     a large input awaits it at intervals and lets the error pass. The engine pauses between the batches that it gives to an exporter.
  */
 
 /**
@@ -76,13 +76,14 @@ export const CAPABILITIES = Object.freeze({
  * @typedef {object} Exporter
  * @property {string} name Short name of the format, such as "csv".
  * @property {string} [mediaType] The media type of the output, such as "text/csv".
- * @property {(result: {schema: Array<import('./columns.js').ColumnSchema>, batches: AsyncIterable<import('./columns.js').Batch>}, options: Record<string, unknown>) => Promise<string|Uint8Array>} write
- *     Returns the result as text or bytes.
+ * @property {(result: {schema: Array<import('./columns.js').ColumnSchema>, batches: AsyncIterable<import('./columns.js').Batch>}, options: Record<string, unknown>, context: ImportContext) => Promise<string|Uint8Array>} write
+ *     Returns the result as text or bytes. The batches are copies, so the exporter cannot change the result. An exporter may leave the third argument out.
  */
 
 /**
  * Reaches a remote database through code and credentials that the host supplies.
- * Only scan is required.
+ * Only scan is required by the interface. The engine reads only relations that describe can state the columns of, and it
+ * calls describe, scan, and close today. Each call needs the capability NETWORK, which the host grants.
  * @typedef {object} Connector
  * @property {string} name The schema name under which the connector's relations appear in SQL.
  * @property {() => Promise<{filters: Array<string>, order: boolean, limit: boolean, passThroughDialect?: string}>} [capabilities]

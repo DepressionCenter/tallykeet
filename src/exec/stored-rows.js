@@ -113,10 +113,11 @@ export function noRowsOperator() {
  * @param {import('../catalog/changes.js').PlannedChange} change
  * @param {import('../core/operators.js').ExecutionContext} context The context of the statement, for its limits.
  * @param {() => void} checkSession Throws when the session was closed while the statement ran.
+ * @param {import('./result.js').ExportTable} exportTable Runs an exporter over the result, which has no rows.
  * @returns {{add: (batch: Batch) => void, finish: (diagnostics: Array<import('../core/diagnostics.js').Diagnostic>) => import('../database.js').QueryResult}}
  *     finish applies the change and returns a result without columns and without rows. When it throws, nothing has changed.
  */
-export function createChangeCollector(change, context, checkSession) {
+export function createChangeCollector(change, context, checkSession, exportTable) {
     const store = change.columns === null ? null : createRowStore(change.columns, context);
     return {
         add(batch) {
@@ -132,7 +133,15 @@ export function createChangeCollector(change, context, checkSession) {
                 checkSession();
             };
             check();
-            return { columns: [], rowCount: 0, diagnostics, change: change.apply(stored, check), toRows: () => [], toColumns: () => ({}) };
+            return {
+                columns: [],
+                rowCount: 0,
+                diagnostics,
+                change: change.apply(stored, check),
+                export: (format, options, settings) => exportTable({ schema: [], vectors: [], rowCount: 0 }, format, options, settings),
+                toRows: () => [],
+                toColumns: () => ({})
+            };
         }
     };
 }

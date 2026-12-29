@@ -2,7 +2,7 @@
 // src/addins/json-lines.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: The built-in importer for JSON Lines, a text format with one JSON object for each line.
 // Notes: See README file for documentation and full license information.
 //
@@ -30,6 +30,7 @@
 import { ADDIN_INTERFACE_VERSION } from '../core/addins.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { createObjectRowsSource } from '../sources/object-rows.js';
+import { jsonLinesExporter } from './json-lines-export.js';
 
 const platform = /** @type {import('../core/platform.js').PlatformGlobals} */ (/** @type {unknown} */ (globalThis));
 
@@ -250,7 +251,7 @@ const jsonLinesImporter = {
 };
 
 /**
- * Creates the add-in that supplies the JSON Lines importer. Every Database installs it.
+ * Creates the add-in that supplies the importer and the exporter for JSON Lines. Every Database installs it.
  * @returns {import('../core/addins.js').Addin}
  */
 export function jsonLinesAddin() {
@@ -261,6 +262,7 @@ export function jsonLinesAddin() {
         needs: [],
         install(registry) {
             registry.importer(jsonLinesImporter);
+            registry.exporter(jsonLinesExporter);
         }
     };
 }

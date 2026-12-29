@@ -94,8 +94,8 @@ test('an add-in is checked before it is installed, and a refused add-in leaves n
         [addinWith('Bad Name', open), ERROR_CODES.ADDIN_REJECTED, /supplied an importer that the engine cannot use/],
         [addinWith('jsonl', open), ERROR_CODES.ADDIN_REJECTED, /an importer with that name is installed already/],
         [addinWith('a', open, { install: () => { throw new Error(SECRET); } }), ERROR_CODES.ADDIN_REJECTED, /The add-in "test-a" failed while it was installed/],
-        [addinWith('a', open, { install: (registry) => registry.exporter(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install an exporter/],
-        [addinWith('a', open, { install: (registry) => registry.connector(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a connector/],
+        [addinWith('a', open, { install: (registry) => registry.exporter(/** @type {any} */ ({})) }), ERROR_CODES.ADDIN_REJECTED, /supplied an exporter that the engine cannot use/],
+        [addinWith('a', open, { install: (registry) => registry.connector(/** @type {any} */ (null)) }), ERROR_CODES.ADDIN_REJECTED, /supplied a connector that the engine cannot use/],
         [addinWith('a', open, { install: (registry) => registry.function(/** @type {any} */ ({})) }), ERROR_CODES.ADDIN_REJECTED, /supplied a function that does not say its kind/],
         [addinWith('a', open, { install: /** @type {any} */ (async () => { throw new Error(SECRET); }) }), ERROR_CODES.ADDIN_REJECTED, /has an install function that works asynchronously/],
         // A property of an add-in can be a getter that throws.
