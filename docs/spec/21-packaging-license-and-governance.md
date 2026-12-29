@@ -24,7 +24,7 @@ This page is section 21 of the Tallykeet technical specification. It covers how 
 - Name: the package and repository are `tallykeet`. Entry points follow the parts in section 20.3, such as `tallykeet`, `tallykeet/dialects/sqlserver`, `tallykeet/statistics`, `tallykeet/timeseries`, `tallykeet/readers/csv`, and `tallykeet/worker`.
 - Source language: JavaScript with JSDoc type annotations, checked by the TypeScript compiler, with type declaration files generated for consumers. This keeps the build light and matches DataLaVista's own style. The second draft proposed TypeScript source. Section 25 lists the choice as open.
 - Modules: ES modules with one entry point per part, so that bundlers drop unused parts.
-- Single-file build: one script that defines a global, for DataLaVista and for pages without a bundler.
+- Single-file build: one script that defines a global, for DataLaVista and for pages without a bundler. [Decision 0010](../decisions/0010-versions-and-built-files.md) lists the built files and says when they change.
 - Run-time dependencies: none, in any module. The readers for CSV, JSON, and XML are part of the library. Nothing is downloaded after installation.
 - Platforms: current versions of Chrome, Edge, Firefox, and Safari, web workers, Node.js 20 or later, and Deno. No module needs a document object, as section 16.1 requires.
 - Content security policy: `script-src 'self'` with no further allowances, and the other rules of section 16.1. A test scans the built files for the constructs listed there.

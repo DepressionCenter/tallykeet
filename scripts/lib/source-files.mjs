@@ -2,7 +2,7 @@
 // scripts/lib/source-files.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Lists the files that make up the engine's source, for the checks and the build.
 // Notes: See README file for documentation and full license information.
 //
@@ -26,7 +26,10 @@ import { fileURLToPath } from 'node:url';
 
 export const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const ENTRY_POINT = join(REPOSITORY_ROOT, 'src', 'index.js');
-export const BUILD_FOLDER = join(REPOSITORY_ROOT, 'dist');
+// The build of the current source. Git ignores this folder.
+export const BUILD_FOLDER = join(REPOSITORY_ROOT, 'build');
+// The built files of the version that package.json states. These files are committed.
+export const RELEASE_FOLDER = join(REPOSITORY_ROOT, 'dist');
 
 /**
  * Lists the engine's source files. The src folder also holds header samples for other

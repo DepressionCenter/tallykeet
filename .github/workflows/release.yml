@@ -1,0 +1,89 @@
+# This file is part of Tallykeet
+# .github/workflows/release.yml
+# Author(s): Gabriel Mongefranco.
+# Created: 2026-12-28
+# Last Modified: 2026-12-28
+# Summary: Attaches the built files in dist to a release when a person publishes it on GitHub.
+# Notes: See README file for documentation and full license information.
+#
+# Copyright © 2026-2027 The Regents of the University of Michigan
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Release files
+
+# This workflow runs only when a person publishes a release. No push and no pull request starts it.
+on:
+  release:
+    types: [published]
+
+# No job has a permission that it does not state itself.
+permissions: {}
+
+jobs:
+  check:
+    name: Check the files of the release
+    runs-on: ubuntu-latest
+    # The limit stops a job that hangs before it uses many minutes.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # Each action is pinned to the commit of a release, so that a moved tag cannot change what runs.
+      - name: Check out the tag of the release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+
+      # Installs exactly the versions in package-lock.json and runs no install scripts.
+      - name: Install the development tools
+        run: npm ci --ignore-scripts
+
+      # The tag reaches the program as an environment variable, so its text cannot become part of the command.
+      - name: Compare the tag, the version, and the built files
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: npm run check-release -- "$RELEASE_TAG"
+
+      - name: Run the tests
+        run: npm test
+
+  attach:
+    name: Attach the files to the release
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only this job can change a release. It installs no package and runs no code of the repository.
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tag of the release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # SHA256SUMS lets a person check that a downloaded file is the one of the release.
+      - name: Write the checksums
+        run: cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+
+      # A second run for the same release replaces the files of the first.
+      - name: Attach the built files and the checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" dist/* "$RUNNER_TEMP/SHA256SUMS" --clobber

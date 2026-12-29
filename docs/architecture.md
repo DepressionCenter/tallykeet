@@ -34,8 +34,11 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | `tests/engine` | Tests of the files under `src`. |
 | `tests/fixtures` | Fixture files, each with inputs and the results that a reference gave. A test runs every file. |
 | `tests/harness` | SQL probes with known answers, the speed benchmark, and the slow interpreter. See [Run the test harness](how-to/run-the-test-harness.md). |
-| `tests/scripts` | Tests of the scripts. |
-| `scripts` | The build, the size report, and the check for forbidden constructs. |
+| `tests/scripts` | Tests of the scripts and of the built files. |
+| `tests/browser` | A page that loads a built file in a browser, runs a few checks, and runs a statement that you type. |
+| `scripts` | The build, the size report, the check for forbidden constructs, and the check of a release. |
+| `dist` | The built files of the version that `package.json` states. [Decision 0010](decisions/0010-versions-and-built-files.md) says when they change. |
+| `build` | The build of the current source. `npm run build` creates it, and Git ignores it. |
 | `docs/spec` | The technical specification, one page per section. It describes the planned design. |
 | `docs/decisions` | The decisions that the whole engine depends on. |
 | `docs/methods` | One method sheet for each statistical or mathematical function. |
@@ -161,6 +164,7 @@ You now know where each kind of file belongs, which stages a statement passes th
 - [Usage](usage.md)
 - [Project preferences](../skills/project-preferences/SKILL.md)
 - [Decision records](decisions/README.md)
+- [Decision 0010: Versions, built files, and releases](decisions/0010-versions-and-built-files.md)
 - [Decision 0008: Parts of an expression that are computed](decisions/0008-parts-of-an-expression-that-are-computed.md)
 - [Check a change before you commit](how-to/check-a-change.md)
 - [Run the test harness](how-to/run-the-test-harness.md)

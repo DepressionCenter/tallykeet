@@ -32,10 +32,10 @@ This runs every check below in order and stops at the first one that fails.
 | Command | Purpose |
 |---|---|
 | `npm run typecheck` | Checks the types written in the JSDoc comments of the source. It also fails when the source uses a document, a window, a worker, or a Node.js module. |
-| `npm test` | Runs the tests under `tests`. They include the comparison of the engine with the slow interpreter. |
+| `npm test` | Runs the tests under `tests`. They include the comparison of the engine with the slow interpreter, and they load every built file. |
 | `npm run probes` | Runs the SQL probes and compares the outcome with the list of expected failures. |
 | `npm run benchmark` | Times the benchmark statements on two days of synthetic data and checks the results. |
-| `npm run size` | Builds the engine and reports the size of each built file next to its target. |
+| `npm run size` | Builds the current source into the folder `build` and reports the size of each minified file next to its target. |
 | `npm run check-forbidden` | Looks in the source and in the built files for constructs the engine must not contain. |
 
 ### Forbidden constructs
@@ -58,7 +58,15 @@ This command reads text and catches mistakes. It cannot catch code that hides a 
 
 ### Size report
 
-`npm run size` prints one line for each built file. The project has size targets and no hard limit, so this command does not fail on size. If a file is above its target, say why in your pull request. If it is above its review threshold, the maintainer has to agree before the change is merged. The targets are in `scripts/size-targets.json`.
+`npm run size` prints one line for each minified file. The project has size targets and no hard limit, so this command does not fail on size. If a file is above its target, say why in your pull request. If it is above its review threshold, the maintainer has to agree before the change is merged. The targets are in `scripts/size-targets.json`.
+
+### Check in a browser
+
+The tests run in Node.js. To see the engine work in a browser, open the file `tests/browser/index.html`. It loads a built file under a strict content security policy, runs a few checks, and lets you type a statement. It starts with the committed version in `dist`. To test your own change, run `npm run build` first and then choose your own build on the page.
+
+### Built files and the version
+
+Do not commit a change to `dist`, and do not change the version in `package.json`, unless the maintainer asked for a new version. [Publish a version](publish-a-version.md) has the steps.
 
 ### Checks on GitHub
 
@@ -67,6 +75,7 @@ GitHub Actions runs the same commands on a pull request. Each run uses paid minu
 - A pull request starts one job, on Node.js 20, which is the oldest version the package supports.
 - The job starts only when the pull request changes a file under `src`, `tests`, or `scripts`, a package file, `tsconfig.json`, or the workflow itself. A change to documentation alone starts no job.
 - The job checks the pull request as merged into its target branch. No second run follows the merge.
+- A second workflow, `.github/workflows/release.yml`, runs only when the maintainer publishes a release.
 - To check Node.js 20, 22, and 24 at once, open the Actions tab, choose "Checks", and choose "Run workflow".
 
 You can keep the number of runs low. Run `npm run check` on your machine first, and push your commits together, because every push to an open pull request starts a new run.
@@ -78,6 +87,7 @@ A change is ready to commit when `npm run check` ends without an error. If a pro
 ### Additional resources
 
 - [Run the test harness](run-the-test-harness.md)
+- [Publish a version](publish-a-version.md)
 - [Architecture](../architecture.md)
 - [Decision 0005: Source language, type check, and build tools](../decisions/0005-source-language-and-tools.md)
 

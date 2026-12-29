@@ -17,7 +17,7 @@ This record defines which values count as empty and which count as blank, and it
 
 ### Status
 
-Proposed. The maintainer named the functions and decided every rule except rule 4 on 2026-12-28. Rule 4 is a recommendation. Merging the pull request that adds this record accepts all of them.
+Accepted on 2026-12-28 by the maintainer, who named the functions and decided every rule except rule 4. Rule 4 began as a recommendation.
 
 ### Context
 

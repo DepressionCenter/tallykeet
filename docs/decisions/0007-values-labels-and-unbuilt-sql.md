@@ -17,7 +17,7 @@ This record fixes the choices that the first working statement needed and that t
 
 ### Status
 
-Proposed. The author of the first working statement chose each item while writing it, and nobody has discussed them yet. Merging the pull request that adds this record accepts all of them.
+Accepted on 2026-12-28 by the maintainer. The author of the first working statement chose each item while writing it.
 
 ### Context
 

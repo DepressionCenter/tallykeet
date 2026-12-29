@@ -58,5 +58,5 @@ __pycache__/
 # Ignore packages installed by npm
 node_modules/
 
-# Ignore built files
-dist/
+# Ignore the build of the current source. The files of a version are in dist and are committed.
+build/

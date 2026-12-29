@@ -1,0 +1,40 @@
+/*
+This file is part of Tallykeet
+tests/browser/try-tallykeet.css
+Author(s): Gabriel Mongefranco.
+Created: 2026-12-28
+Last Modified: 2026-12-28
+Summary: Styles of the page that tries a built file of the engine in a browser.
+Notes: See README file for documentation and full license information.
+
+Copyright © 2026-2027 The Regents of the University of Michigan
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+:root { color-scheme: light; }
+body { margin: 0; background: #ffffff; color: #1a1a1a; font: 1rem/1.5 system-ui, Verdana, sans-serif; }
+main { max-width: 50rem; margin: 0 auto; padding: 1rem; }
+h2 { margin-top: 2rem; }
+label { display: block; margin-bottom: 0.25rem; font-weight: 600; }
+select, textarea, button { box-sizing: border-box; min-height: 2.75rem; padding: 0.5rem; border: 1px solid #595959; border-radius: 0.25rem; background: #ffffff; color: #1a1a1a; font: inherit; }
+select, textarea { width: 100%; max-width: 100%; }
+textarea { font-family: ui-monospace, Consolas, monospace; }
+button { margin-top: 0.5rem; padding: 0.5rem 1rem; border-color: #00274c; background: #00274c; color: #ffffff; cursor: pointer; }
+button:disabled { background: #595959; cursor: default; }
+:focus-visible { outline: 3px solid #0b5cad; outline-offset: 2px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+caption { padding: 0.25rem 0; text-align: left; font-weight: 600; }
+th, td { padding: 0.375rem 0.5rem; border: 1px solid #8c8c8c; text-align: left; vertical-align: top; }
+thead th { background: #eef2f6; }

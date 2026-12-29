@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<!--
+This file is part of Tallykeet
+tests/browser/index.html
+Author(s): Gabriel Mongefranco.
+Created: 2026-12-28
+Last Modified: 2026-12-28
+Summary: A page for trying a built file of the engine in a browser under a strict content security policy.
+Notes: See README file for documentation and full license information.
+
+Copyright © 2026-2027 The Regents of the University of Michigan
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <!-- Allows scripts and styles from files next to this page, and nothing else: no inline code, no code built from text, no request. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'self'; base-uri 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Try Tallykeet in this browser</title>
+    <link rel="stylesheet" href="try-tallykeet.css">
+    <script src="try-tallykeet.js" defer></script>
+</head>
+<body>
+    <main>
+        <h1>Try Tallykeet in this browser</h1>
+        <p>This page loads one built file of the engine, runs a few checks, and lets you run your own statements. All data on it is made up, and nothing leaves this page.</p>
+
+        <h2>Built file</h2>
+        <form method="get">
+            <label for="file">File to test</label>
+            <select id="file" name="file">
+                <option value="dist-min">dist/tallykeet.iife.min.js, the committed version</option>
+                <option value="dist-full">dist/tallykeet.iife.js, the committed version in full</option>
+                <option value="build-min">build/tallykeet.iife.min.js, your own build</option>
+                <option value="build-full">build/tallykeet.iife.js, your own build in full</option>
+            </select>
+            <button type="submit">Load file</button>
+        </form>
+        <p id="state" role="status">Loading the engine.</p>
+
+        <h2>Checks</h2>
+        <div class="scroll" role="region" aria-labelledby="checks-caption" tabindex="0">
+            <table>
+                <caption id="checks-caption">Result of each check</caption>
+                <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
+                <tbody id="checks"></tbody>
+            </table>
+        </div>
+
+        <h2>Your own statement</h2>
+        <p id="tables">The table <code>readings</code> has 10,000 rows with the columns <code>participant</code>, <code>day</code>, <code>steps</code>, and <code>sleep_hours</code>. Some values of <code>steps</code> are NULL.</p>
+        <label for="sql">SQL statement</label>
+        <textarea id="sql" rows="6" spellcheck="false" aria-describedby="tables">SELECT participant, COUNT(*) AS days, COUNT(steps) AS days_with_steps, AVG(steps) AS mean_steps
+FROM readings
+GROUP BY participant
+ORDER BY mean_steps DESC
+LIMIT 10</textarea>
+        <button type="button" id="run">Run statement</button>
+        <p id="outcome" role="status"></p>
+        <div class="scroll" role="region" aria-labelledby="result-caption" tabindex="0" id="result-region" hidden>
+            <table>
+                <caption id="result-caption">Rows of the result</caption>
+                <thead id="result-head"></thead>
+                <tbody id="result-body"></tbody>
+            </table>
+        </div>
+    </main>
+</body>
+</html>

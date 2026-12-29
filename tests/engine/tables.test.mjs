@@ -225,6 +225,46 @@ test('a closed Database refuses to register data and to run statements', async (
     await assert.rejects(database.query('SELECT 1 AS one'), /Database is closed/);
 });
 
+/* ### Data that runs code when it is read ### */
+
+test('a getter on a registered object is a column like any other', () => {
+    const database = new Database();
+    database.register('t', [{ a: 1, get b() { return 2.5; } }, { a: 2, get b() { return null; } }]);
+    assert.deepEqual(database.querySync('SELECT a, b FROM t ORDER BY a').toRows(), [{ a: 1, b: 2.5 }, { a: 2, b: null }]);
+    // Some frameworks wrap each object in a Proxy.
+    database.register('wrapped', [new Proxy({ a: 7 }, { get: (target, key) => Reflect.get(target, key) })]);
+    assert.deepEqual(database.querySync('SELECT a FROM wrapped').toRows(), [{ a: 7 }]);
+});
+
+test('an error of code in the data is replaced by one that holds no data value', () => {
+    const secret = 'participant-7';
+    // The class of the error makes no difference, because code of the host can create an error of the engine as well.
+    for (const thrown of [new Error(secret), new TallykeetError(ERROR_CODES.TYPE_MISMATCH, secret), secret, undefined]) {
+        const row = { a: 1, get b() { throw thrown; } };
+        const error = engineError(() => new Database().register('t', [row]), ERROR_CODES.SOURCE_FAILED, /The data of the table "t" threw an error while the engine read the column "b"/);
+        assert.ok(!error.message.includes(secret) && !String(error.suggestion).includes(secret));
+        assert.equal(error.cause, thrown);
+    }
+    // An object that cannot be inspected at all names no column.
+    const closed = new Proxy({}, { ownKeys() { throw new Error(secret); } });
+    engineError(() => new Database().register('t', [closed]), ERROR_CODES.SOURCE_FAILED, /threw an error while the engine read a row/);
+    // The code can also fail later, when a statement builds the column.
+    let broken = false;
+    const database = new Database();
+    database.register('t', [{ get b() { if (broken) { throw new Error(secret); } return 1; } }]);
+    broken = true;
+    engineError(() => database.querySync('SELECT b FROM t'), ERROR_CODES.SOURCE_FAILED, /threw an error while the engine read the column "b"/);
+});
+
+test('a getter that gives a value of another type later ends with an error and never with a wrong value', () => {
+    for (const later of ['text', 2.5, true, 3000000000]) {
+        let reads = 0;
+        const database = new Database();
+        database.register('t', [{ get b() { reads += 1; return reads === 1 ? 1 : later; } }]);
+        engineError(() => database.querySync('SELECT b FROM t'), ERROR_CODES.SOURCE_CHANGED, /changed after the table was registered/);
+    }
+});
+
 /* ### Size ### */
 
 test('the source for arrays of objects counts the columns of a scan before it reads a row for them', () => {

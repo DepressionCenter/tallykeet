@@ -38,7 +38,9 @@ You need Node.js 20 or later and npm. The two development tools, `typescript` an
 | `tests/engine` | Tests of the files under `src` | Files end in `.test.mjs` and use the test runner built into Node.js. |
 | `tests/harness` | SQL probes with known answers, the speed benchmark, and the slow interpreter | Expected values come from a reference. See "Tests and expected values". |
 | `tests/fixtures` | Fixture files for work packages | Copy `docs/templates/fixture-file.json`. |
-| `scripts` | The build, the size report, and the check for forbidden constructs | Files end in `.mjs` and may use Node.js modules. |
+| `tests/browser` | A page that tries a built file in a browser | It keeps its strict content security policy, so it has no inline script or style. |
+| `dist` | The built files of the version that `package.json` states | Change it only together with the version. See "Version and built files". |
+| `scripts` | The build, the size report, the check for forbidden constructs, and the check of a release | Files end in `.mjs` and may use Node.js modules. |
 | `docs/spec` | The specification, one page per section | Planned design. The orchestrator revises it when the plan changes. |
 | `docs/decisions` | Decision records | Only the maintainer accepts a change. |
 | `docs/work-packages` | One brief per work package | Copy `docs/templates/work-package-brief.md`. |
@@ -55,7 +57,7 @@ Run `npm ci` once. It installs the two development tools from the lock file.
 
 Run `npm run check` before every commit. It runs the type check, the tests, the SQL probes, the benchmark on two days of synthetic data, the build with its size report, and the check for forbidden constructs. It stops at the first check that fails. [Check a change before you commit](../../docs/how-to/check-a-change.md) describes each check.
 
-GitHub Actions runs the same checks on a pull request that changes the source, the tests, the scripts, or a package file. Each run uses paid minutes. Run `npm run check` on your machine first, and push your commits to a pull request together and not one at a time, because every push starts a new run. Do not add a trigger, a job, or a version of Node.js to the workflow without the maintainer's agreement.
+GitHub Actions runs the same checks on a pull request that changes the source, the tests, the scripts, or a package file. Each run uses paid minutes. Run `npm run check` on your machine first, and push your commits to a pull request together and not one at a time, because every push starts a new run. Do not add a trigger, a job, or a version of Node.js to a workflow without the maintainer's agreement.
 
 Report each command that you ran and its outcome. Write "Not run" for a check that you did not run.
 
@@ -88,6 +90,12 @@ A local variable may be named `window` when it holds an SQL window, because the 
 - Never copy code from DataLaVista, Privatium, ShareR, or any other project under the GNU General Public License. That license does not allow its code inside an Apache-2.0 project. Write the behavior independently.
 - Never copy a file from another project, including a test file or a test corpus, unless the maintainer has agreed. A copied file needs its license, its copyright notice, the upstream revision, and a note of local changes.
 - No size fails the build. Say why in the pull request when a built file goes above its target in `scripts/size-targets.json`. A file above its review threshold needs the maintainer's agreement and a decision record.
+
+#### Version and built files
+
+- The version is in `package.json`, and no other file is edited to change it. Only the maintainer decides on a new version. Change it only when the maintainer asks for that in the current task.
+- Commit a change to `dist` only as part of a new version. Use `npm run build` for every other purpose, because it writes to the `build` folder, which Git ignores.
+- [Publish a version](../../docs/how-to/publish-a-version.md) has the steps, and [decision 0010](../../docs/decisions/0010-versions-and-built-files.md) has the rules.
 
 #### Decisions and interfaces
 

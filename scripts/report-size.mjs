@@ -2,8 +2,8 @@
 // scripts/report-size.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
-// Summary: Command-line program that builds the engine and reports the size of each built file next to its target.
+// Last Modified: 2026-12-28
+// Summary: Command-line program that builds the engine and reports the size of each minified file next to its target.
 // Notes: See README file for documentation and full license information.
 //
 // Copyright © 2026-2027 The Regents of the University of Michigan
@@ -26,7 +26,7 @@
 
 import { readFileSync } from 'node:fs';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
-import { buildAll } from './build.mjs';
+import { buildDevelopment } from './build.mjs';
 
 const BYTES_PER_KB = 1024;
 const targets = JSON.parse(readFileSync(new URL('./size-targets.json', import.meta.url), 'utf8'));
@@ -40,8 +40,8 @@ function inKilobytes(bytes) {
     return `${(bytes / BYTES_PER_KB).toFixed(1)} KB`;
 }
 
-const files = await buildAll();
-for (const file of files) {
+const files = await buildDevelopment();
+for (const file of files.filter((built) => built.minified)) {
     const content = readFileSync(file.path);
     const gzipBytes = gzipSync(content, { level: 9 }).length;
     const brotliBytes = brotliCompressSync(content).length;
