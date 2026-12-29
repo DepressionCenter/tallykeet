@@ -42,7 +42,7 @@ export function exampleAddin() {
 | `name` of the importer | The name of the format, in lower-case letters, digits, and underscores. A host passes it as `format`. |
 | `open(input, options, context)` | Returns a source over the input. The input is text, a `Uint8Array`, or a stream of `Uint8Array` pieces. The context is described under "Limits of an import". |
 
-The registry also has the functions `exporter`, `connector`, and `function`. The first two are not built yet, and each one ends with the error code `TK9002`. `function` adds a scalar function, and takes an object with a `name`, the `kind` `'scalar'`, a `signature`, and an `implementation`. The rules are those of `registerFunction` on the [usage page](../usage.md).
+The registry also has the functions `exporter` and `connector`, which [Usage](../usage.md) describes. `function` adds a scalar function, and takes an object with a `name`, the `kind` `'scalar'`, a `signature`, and an `implementation`. The rules are those of `registerFunction` on the same page.
 
 ### Source that open returns
 

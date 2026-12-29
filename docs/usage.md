@@ -105,6 +105,51 @@ console.log(database.querySync('SELECT COUNT(*) AS n FROM visits WHERE site IS N
 
 JSON Lines is the only format today. A host can add a format with an add-in. Pass it in the `addins` option of the `Database`, or call `database.use(addin)`. [Add an importer](how-to/add-an-importer.md) describes how to write one.
 
+### Read rows from an asynchronous source
+
+Use `registerSource(name, source)` when the rows come from a place that answers later, such as a web service that your own code calls. The engine asks for the rows each time a statement needs them. Only `query` can read such a table, and `querySync` refuses it.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+const pages = [[1, 2], [3]];   // stands for the pages of a service
+await database.registerSource('visits', {
+    async describe() {
+        return { schema: [{ name: 'id', type: { name: 'INTEGER' }, nullable: false }] };
+    },
+    async scan(request) {
+        async function* batches() {
+            for (const page of pages) {
+                yield {
+                    length: page.length,
+                    columns: request.columns.map(() => ({ type: { name: 'INTEGER' }, length: page.length, values: Int32Array.from(page), validity: null }))
+                };
+            }
+        }
+        return { applied: { filters: [], order: false, limit: false }, batches: batches() };
+    }
+});
+console.log((await database.query('SELECT COUNT(*) AS n, MAX(id) AS last FROM visits')).toRows());
+// [ { n: 3, last: 3 } ]
+```
+
+- `describe` states the columns. `request.columns` lists the names of the columns that the statement needs, and each batch holds exactly these columns in this order. The list can be empty, as for `COUNT(*)` alone. [Add an importer](how-to/add-an-importer.md) has the table with the kind of array for each type.
+- `request.signal` tells your code to stop when the statement ends early. Pass it to a request that you make.
+- The memory limit and the time limit apply while the engine waits. A source that never answers ends with the code `TK5001`.
+- A source that fails, or that returns something other than its columns, ends the statement with the code `TK6002`. The message names the table and holds no value.
+- Add a function named `close` when your source has something to release. The engine calls it once, after you remove the table or close the `Database`.
+
+An add-in can supply a connector, which reaches the tables of a remote database. The host grants the capability `network` and names each table that it wants. Tallykeet has no connector of its own.
+
+```js
+const database = new Database({ addins: [warehouse({ endpoint: '/api/warehouse' })], grants: ['network'] });
+await database.registerSource('visits', { connector: 'warehouse' });
+const result = await database.query('SELECT COUNT(*) AS n FROM warehouse.visits');
+```
+
+The name `warehouse` stands for an add-in that you or somebody else wrote. The engine asks the connector for whole columns and applies every filter itself. [Decision 0018](decisions/0018-asynchronous-sources-exporters-and-connectors.md) has the full rules.
+
 ### Run a statement
 
 | Method | Behavior |
@@ -193,6 +238,24 @@ The method `describe(sql, { params })` returns the columns of a statement as obj
 A TIMESTAMP WITH TIME ZONE is a JavaScript `Date` in a row. A DATE, a TIME, and a TIMESTAMP are text, such as `2026-12-31`.
 
 The `lineage` of a column lists the table columns behind it. Each entry names the table and the column, and it says whether the value flows into the result or only filters, groups, or orders the rows.
+
+#### Export a result
+
+`await result.export('jsonl')` returns the rows as JSON Lines, with one JSON object on each line. The engine returns the text, and your code saves it.
+
+```js
+const visits = database.querySync("SELECT 1 AS id, DATE '2026-12-31' AS day");
+console.log(await visits.export('jsonl'));
+// {"id":1,"day":"2026-12-31"}
+```
+
+- An import of that text gives the same numbers, texts, and BOOLEAN values. Dates, times, and DECIMAL values are text in JSON, so convert them with `CAST` after the import. An interval is text too, and a `CAST` from text to an interval is not built yet.
+- NaN and the infinities are an error, because JSON has no such numbers. Replace them in the statement first.
+- The third argument can hold a `signal` that stops the export. The limits of the `Database` apply.
+
+JSON Lines is the only format today. An add-in can supply another one with `registry.exporter({ name, write })`, where `write(result, options, context)` returns text or a `Uint8Array`.
+
+#### Diagnostics
 
 The engine reports four diagnostics today.
 
@@ -639,6 +702,8 @@ You can now register a table, run a `SELECT` over it, and read the rows, the dia
 
 - [Architecture](architecture.md)
 - [Decision records](decisions/README.md)
+- [Decision 0018: Asynchronous sources, exporters, and connectors](decisions/0018-asynchronous-sources-exporters-and-connectors.md)
+- [Add an importer](how-to/add-an-importer.md)
 - [Run the test harness](how-to/run-the-test-harness.md)
 - [Technical specification](specification.md)
 - [Documentation index](README.md)

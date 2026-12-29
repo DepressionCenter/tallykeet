@@ -28,9 +28,9 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | `src/exec` | The executor: column vectors, the loops over vectors, compiled expressions, the group table, the two drivers, and the result |
 | `src/exec/operators` | One file for each plan operator |
 | `src/functions` | The function registry, the built-in functions, one family for each file, and the checks around functions of the host |
-| `src/addins` | The store of installed add-ins, the checked import, and the importers that ship with the engine |
+| `src/addins` | The store of installed add-ins, the checked import and export, the reading of a relation of a connector, and the importers and exporters that ship with the engine |
 | `src/catalog` | The catalog of one session, which lives in memory, and the changes that a statement makes to it |
-| `src/sources` | The source that reads an array of objects as a table, and the source for a table that the engine holds as batches of columns |
+| `src/sources` | The source that reads an array of objects as a table, the source for a table that the engine holds as batches of columns, and the wrapper that checks an asynchronous source |
 | `tests/engine` | Tests of the files under `src`. |
 | `tests/fixtures` | Fixture files, each with inputs and the results that a reference gave. A test runs every file. |
 | `tests/harness` | SQL probes with known answers, the speed benchmark, and the slow interpreter. See [Run the test harness](how-to/run-the-test-harness.md). |
@@ -138,11 +138,21 @@ An add-in is code that a host passes to the `Database`. `src/addins/registry.js`
 
 An import does not go through a plan. `src/addins/import.js` runs the importer, checks the schema and every batch, copies each column, and counts the input and the copies toward the memory limit. An importer counts what it holds in between through the context that it gets. The `Database` then stores the batches behind the source in `src/sources/column-batches.js`, and a statement scans them like any other table.
 
-**Planned:** section 14 of the specification also designs exporters, connectors, and table functions such as `read_csv`. None of them is built. An add-in can supply scalar functions, and no other kind yet.
+An export runs an exporter over the finished columns of a result, in `src/addins/export.js`. The exporter gets copies in batches, and the engine checks that it returns text or bytes.
+
+`src/addins/foreign-code.js` holds the boundary around all code that the engine did not write. An importer, an exporter, a connector, and a source of the host all run inside it. The boundary replaces an error of such code by a safe one, counts memory, and ends a wait when the work is cancelled or its time is up.
+
+**Planned:** section 14 of the specification also designs aggregates and table functions of an add-in, table functions of the engine such as `read_csv`, and filters and SQL that a connector sends to its database. None of them is built. An add-in can supply scalar functions.
+
+### Asynchronous sources
+
+A host registers a source that answers asynchronously, or a relation of a connector, with `registerSource`. `src/sources/checked-source.js` wraps both. It keeps the columns that the source stated, checks and copies every batch with the code of the import, and closes the source after its last use.
+
+The operator in `src/exec/operators/async-scan.js` reads the wrapped source. It is an ordinary operator, so the join, the sort, and all others work above it without a change. While it waits, it gives its promise to `waitFor` of the context and answers `NOT_READY`. The asynchronous driver waits for that promise, for cancellation, or for the end of the time limit, whichever comes first. [Decision 0018](decisions/0018-asynchronous-sources-exporters-and-connectors.md) has the rules.
 
 ### Two drivers
 
-`querySync` runs a plan to its end on the calling thread. `query` runs the same operators and pauses about every 16 milliseconds, so that other work can run and a request to cancel can arrive. Both drivers check for cancellation and the time limit after the plan opens and after every call of an operator, also the call that reports the end of the rows. A statement that passed its time limit fails even when its result is complete.
+`querySync` runs a plan to its end on the calling thread. It refuses a plan that reads an asynchronous source, because it cannot wait. `query` runs the same operators and pauses about every 16 milliseconds, so that other work can run and a request to cancel can arrive. Both drivers check for cancellation and the time limit after the plan opens and after every call of an operator, also the call that reports the end of the rows. A statement that passed its time limit fails even when its result is complete.
 
 One call of an operator does a bounded amount of work. An operator that has to read all of its input first, such as the sort, reads one batch in each call and answers `NOT_READY`. The driver then checks the limits and calls again.
 
@@ -172,6 +182,8 @@ Each of these files is written as the example for more of its kind.
 | A statistical or mathematical function | The entry of `INV_LOGIT` in `src/functions/math.js`, after its fixture file and its method sheet | None in the engine. [Add a mathematical function](how-to/add-a-mathematical-function.md) has the steps. |
 | A function of a date | An entry of `src/functions/dates.js`. A function that sets `readsLocalTime` also takes an instant and gets its local time. | None |
 | An importer for a file format | `src/addins/json-lines.js` | One line in the constructor of the `Database`. [Add an importer](how-to/add-an-importer.md) has the rules. |
+| An exporter for a file format | `src/addins/json-lines-export.js`, with a test that imports the output again | One line in the add-in of the format |
+| An asynchronous source or a connector, for a test | `tests/harness/lib/mock-sources.mjs` | None |
 | An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | A definition in the slow interpreter, and a call in the statement generator |
 | A type of values | The entry of `INTERVAL` in `src/exec/storage.js` for a type with several arrays, or `src/core/decimals.js` for a type with parameters | `storageOf` in `src/core/type-rules.js`, the conversions in `src/core/conversions.js`, the binder, the slow interpreter, and the statement generator |
 | A window function | An entry of `src/functions/windows.js`. `ROW_NUMBER` needs only the place of the row, and `LAG` reads another row. | A definition in the slow interpreter, a call in the statement generator, and the list of functions that are not built in `src/plan/windows.js` |
@@ -232,6 +244,7 @@ You now know where each kind of file belongs, which stages a statement passes th
 - [Usage](usage.md)
 - [Project preferences](../skills/project-preferences/SKILL.md)
 - [Decision records](decisions/README.md)
+- [Decision 0018: Asynchronous sources, exporters, and connectors](decisions/0018-asynchronous-sources-exporters-and-connectors.md)
 - [Decision 0021: Tables and views that SQL creates](decisions/0021-tables-and-views-of-the-session.md)
 - [Decision 0010: Versions, built files, and releases](decisions/0010-versions-and-built-files.md)
 - [Decision 0019: Set operations, DISTINCT, and subqueries in expressions](decisions/0019-set-operations-and-subqueries.md)
