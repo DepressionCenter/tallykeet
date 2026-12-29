@@ -23,7 +23,10 @@
 
 import { internalError } from '../core/errors.js';
 import { compileExpression } from '../exec/expressions.js';
+import { withSubqueryRuns } from '../exec/subqueries.js';
 import { aggregateOperator } from '../exec/operators/aggregate.js';
+import { appendOperator } from '../exec/operators/append.js';
+import { distinctOperator } from '../exec/operators/distinct.js';
 import { filterOperator } from '../exec/operators/filter.js';
 import { joinOperator } from '../exec/operators/join.js';
 import { limitOperator } from '../exec/operators/limit.js';
@@ -33,15 +36,18 @@ import { sortOperator } from '../exec/operators/sort.js';
 import { commonType } from '../core/type-rules.js';
 import { isNullable, mapChildren } from './bound.js';
 import { columnsRead } from './scopes.js';
+import { createSubqueryPlans } from './subquery-plans.js';
 
 /** @typedef {import('../core/columns.js').ColumnSchema} ColumnSchema */
+/** @typedef {import('../exec/operators/sort.js').SortKey} SortKey */
 /** @typedef {import('./bound.js').BoundExpression} BoundExpression */
+/** @typedef {import('./subquery-plans.js').SubqueryPlans} SubqueryPlans */
 
 /**
  * One step of a plan, for a person or a program that wants to see how a statement runs. It
  * holds names and counts. It never holds a value of the statement or of its parameters.
  * @typedef {object} PlanNode
- * @property {'Scan'|'One row'|'Subquery'|'Join'|'Filter'|'Aggregate'|'Project'|'Sort'|'Limit'} step The kind of step. These names stay the same.
+ * @property {'Scan'|'One row'|'Subquery'|'Run once'|'Join'|'Filter'|'Aggregate'|'Project'|'Union all'|'Distinct'|'Sort'|'Limit'} step The kind of step. These names stay the same.
  * @property {string} detail What the step works on, as text for a person. It can change between versions.
  * @property {Array<PlanNode>} inputs The steps whose rows this step reads.
  */
@@ -65,6 +71,14 @@ function counted(count, noun) {
  */
 
 /**
+ * A planned query.
+ * @typedef {object} QueryPlan
+ * @property {import('../core/operators.js').Operator} root The top operator of the plan.
+ * @property {Array<ColumnSchema>} schema The columns of the result.
+ * @property {PlanNode} tree A description of the plan.
+ */
+
+/**
  * Rewrites an expression over the rows of FROM as one over the batches of an operator.
  * @param {BoundExpression} expression
  * @param {ReadonlyMap<number, number>} positions
@@ -80,9 +94,10 @@ function overBatches(expression, positions) {
  * Plans a table, a subquery, or a join.
  * @param {import('./bound.js').BoundRelation} relation
  * @param {ReadonlySet<number>} used The columns of the rows of FROM that the steps above read.
+ * @param {SubqueryPlans} plans The subqueries in the expressions of the statement.
  * @returns {RelationPlan}
  */
-function planRelation(relation, used) {
+function planRelation(relation, used, plans) {
     const { offset, width } = relation;
     const usedHere = [...used].filter((column) => column >= offset && column < offset + width).sort((left, right) => left - right);
     if (relation.kind === 'table') {
@@ -102,7 +117,7 @@ function planRelation(relation, used) {
     }
     if (relation.kind === 'subquery') {
         // The subquery computes each of its columns, also one that nothing reads. Whether a statement fails then never depends on the plan.
-        const inner = planSelect(relation.statement);
+        const inner = planQuery(relation.statement, plans);
         return {
             root: inner.root,
             tree: { step: 'Subquery', detail: relation.name === '' ? 'without a name' : `"${relation.name}"`, inputs: [inner.tree] },
@@ -122,25 +137,28 @@ function planRelation(relation, used) {
             });
         });
     });
-    const left = planRelation(relation.left, needed);
-    const right = planRelation(relation.right, needed);
+    const left = planRelation(relation.left, needed, plans);
+    const right = planRelation(relation.right, needed, plans);
     const positions = new Map(outputs.map((column, position) => [column, position]));
     const sources = outputs.map((column) => {
         const fromLeft = column < rightOffset;
         return { fromLeft, column: /** @type {number} */ ((fromLeft ? left : right).positions.get(column)) };
     });
-    const { type, rest } = relation;
+    const { type } = relation;
+    const keys = relation.keys.map((key) => {
+        const keyType = commonType(key.left.type, key.right.type);
+        if (keyType === null) {
+            throw internalError('The two sides of the key of a join have types that cannot be compared.');
+        }
+        return { left: plans.compile(overBatches(key.left, left.positions)), right: plans.compile(overBatches(key.right, right.positions)), type: keyType };
+    });
+    const rest = relation.rest === null ? null : plans.compile(overBatches(relation.rest, positions));
     const root = joinOperator({
-        left: left.root,
-        right: right.root,
-        keys: relation.keys.map((key) => {
-            const keyType = commonType(key.left.type, key.right.type);
-            if (keyType === null) {
-                throw internalError('The two sides of the key of a join have types that cannot be compared.');
-            }
-            return { left: compileExpression(overBatches(key.left, left.positions)), right: compileExpression(overBatches(key.right, right.positions)), type: keyType };
-        }),
-        rest: rest === null ? null : compileExpression(overBatches(rest, positions)),
+        left: plans.supply(left.root, keys.map((key) => key.left)),
+        right: plans.supply(right.root, keys.map((key) => key.right)),
+        keys,
+        rest,
+        restRuns: rest === null ? [] : plans.runsOf(rest),
         keepLeft: type === 'LEFT' || type === 'FULL',
         keepRight: type === 'RIGHT' || type === 'FULL',
         outputs: sources,
@@ -151,20 +169,99 @@ function planRelation(relation, used) {
         })
     });
     const parts = [type, ...(relation.keys.length === 0 ? [] : [counted(relation.keys.length, 'equal key')]), ...(rest === null ? [] : ['a condition for each pair'])];
-    return { root, tree: { step: 'Join', detail: parts.join(', '), inputs: [left.tree, right.tree] }, positions };
+    return { root, tree: { step: 'Join', detail: parts.join(', '), inputs: [left.tree, right.tree, ...plans.takeSteps()] }, positions };
+}
+
+/* ### Queries ### */
+
+/**
+ * Adds the steps for ORDER BY, LIMIT, and OFFSET to a plan. A step that the query does not need is left out.
+ * @param {{root: import('../core/operators.js').Operator, tree: PlanNode}} plan
+ * @param {Array<SortKey>} sortKeys
+ * @param {number|null} limit
+ * @param {number} offset
+ * @returns {{root: import('../core/operators.js').Operator, tree: PlanNode}}
+ */
+function orderAndLimit({ root, tree }, sortKeys, limit, offset) {
+    if (sortKeys.length > 0) {
+        root = sortOperator(root, sortKeys);
+        tree = { step: 'Sort', detail: counted(sortKeys.length, 'key'), inputs: [tree] };
+    }
+    if (limit !== null || offset > 0) {
+        root = limitOperator(root, limit, offset);
+        tree = { step: 'Limit', detail: limit === null ? 'OFFSET' : offset > 0 ? 'LIMIT and OFFSET' : 'LIMIT', inputs: [tree] };
+    }
+    return { root, tree };
 }
 
 /**
- * Plans one bound SELECT statement.
+ * Plans a query whose columns the part around it reads as other types. A projection converts them when one has to change.
+ * @param {import('./bound.js').BoundQueryInput} input
+ * @param {SubqueryPlans} plans
+ * @returns {{root: import('../core/operators.js').Operator, tree: PlanNode}}
+ */
+function planInput({ query, columns }, plans) {
+    const { root, schema, tree } = planQuery(query, plans);
+    if (columns.every((column) => column.kind === 'column')) {
+        return { root, tree };
+    }
+    return {
+        root: projectOperator(root, columns.map(compileExpression), columns.map((column, index) => ({ name: schema[index].name, type: column.type, nullable: schema[index].nullable }))),
+        tree: { step: 'Project', detail: counted(columns.length, 'column'), inputs: [tree] }
+    };
+}
+
+/**
+ * Plans a set operation: the rows of both queries, one after the other, and for UNION each different row once.
+ * @param {import('./bound.js').BoundSetOperation} operation
+ * @param {SubqueryPlans} plans
+ * @returns {QueryPlan}
+ */
+function planSetOperation(operation, plans) {
+    const [left, right] = [operation.left, operation.right].map((input) => planInput(input, plans));
+    const schema = operation.outputs.map(({ name, type, nullable }) => ({ name, type, nullable }));
+    /** @type {{root: import('../core/operators.js').Operator, tree: PlanNode}} */
+    let plan = { root: appendOperator(left.root, right.root, schema), tree: { step: 'Union all', detail: counted(schema.length, 'column'), inputs: [left.tree, right.tree] } };
+    if (!operation.all) {
+        plan = { root: distinctOperator(plan.root), tree: { step: 'Distinct', detail: counted(schema.length, 'column'), inputs: [plan.tree] } };
+    }
+    const sortKeys = operation.order.map(({ output, descending, nullsFirst }) => ({ column: output, descending, nullsFirst }));
+    return { ...orderAndLimit(plan, sortKeys, operation.limit, operation.offset), schema };
+}
+
+/**
+ * @param {import('./bound.js').BoundQuery} query
+ * @param {SubqueryPlans} plans
+ * @returns {QueryPlan}
+ */
+function planQuery(query, plans) {
+    return query.kind === 'select' ? planSelect(query, plans) : planSetOperation(query, plans);
+}
+
+/**
+ * Plans a whole statement.
+ * @param {import('./bound.js').BoundQuery} statement The bound statement, which the optimizer may have rewritten.
+ * @returns {QueryPlan}
+ */
+export function planStatement(statement) {
+    /** @type {SubqueryPlans} */
+    const plans = createSubqueryPlans((input) => planInput(input, plans));
+    const plan = planQuery(statement, plans);
+    const runs = plans.allRuns();
+    return runs.length === 0 ? plan : { ...plan, root: withSubqueryRuns(plan.root, runs) };
+}
+
+/**
+ * Plans one bound SELECT.
  *
  * The plan is read from the sources upward: the scans, subqueries, and joins of FROM, filter for WHERE, hash
- * aggregate, filter for HAVING, project, sort, and limit. A step that the statement does
+ * aggregate, filter for HAVING, project, distinct, sort, and limit. A step that the statement does
  * not need is left out. A scan reads only the columns that the statement uses.
  * @param {import('./bound.js').BoundSelect} statement The bound statement.
- * @returns {{root: import('../core/operators.js').Operator, schema: Array<ColumnSchema>, tree: PlanNode}} The top operator of
- *     the plan, the columns of the result, and a description of the plan.
+ * @param {SubqueryPlans} plans The subqueries in the expressions of the whole statement.
+ * @returns {QueryPlan}
  */
-export function planSelect(statement) {
+function planSelect(statement, plans) {
     /* ### Choose the columns to read ### */
 
     // The expressions that read the rows of FROM, before any grouping.
@@ -209,7 +306,7 @@ export function planSelect(statement) {
     /** @type {PlanNode} */
     let tree;
     const describeStep = (/** @type {PlanNode['step']} */ step, /** @type {string} */ detail) => {
-        tree = { step, detail, inputs: [tree] };
+        tree = { step, detail, inputs: [tree, ...plans.takeSteps()] };
     };
     /** @type {Map<number, number>} */
     let positions = new Map();
@@ -217,11 +314,12 @@ export function planSelect(statement) {
         root = singleRowOperator();
         tree = { step: 'One row', detail: 'no table', inputs: [] };
     } else {
-        ({ root, tree, positions } = planRelation(statement.from, usedColumns));
+        ({ root, tree, positions } = planRelation(statement.from, usedColumns, plans));
     }
     const overScan = (/** @type {BoundExpression} */ expression) => overBatches(expression, positions);
     if (statement.where !== null) {
-        root = filterOperator(root, compileExpression(overScan(statement.where)));
+        const condition = plans.compile(overScan(statement.where));
+        root = filterOperator(plans.supply(root, [condition]), condition);
         describeStep('Filter', 'WHERE');
     }
 
@@ -237,13 +335,15 @@ export function planSelect(statement) {
         ];
         const steps = statement.aggregate.calls.map((call) => ({
             aggregate: /** @type {import('../core/functions.js').GroupedAggregate<any>} */ (call.entry.implementation),
-            args: call.args.map((arg) => compileExpression(overScan(arg)))
+            args: call.args.map((arg) => plans.compile(overScan(arg)))
         }));
-        root = aggregateOperator(root, keys.map(compileExpression), steps, groupedSchema);
+        const compiledKeys = keys.map(plans.compile);
+        root = aggregateOperator(plans.supply(root, [...compiledKeys, ...steps.flatMap((step) => step.args)]), compiledKeys, steps, groupedSchema);
         const calls = statement.aggregate.calls.map((call) => call.entry.name).join(', ');
         describeStep('Aggregate', `${counted(keys.length, 'key')}${calls === '' ? '' : `, ${calls}`}`);
         if (statement.having !== null) {
-            root = filterOperator(root, compileExpression(statement.having));
+            const condition = plans.compile(statement.having);
+            root = filterOperator(plans.supply(root, [condition]), condition);
             describeStep('Filter', 'HAVING');
         }
     }
@@ -255,29 +355,26 @@ export function planSelect(statement) {
     const overInput = (expression) => (groups ? expression : overScan(expression));
     /** @type {Array<ColumnSchema>} */
     const schema = statement.outputs.map((output) => ({ name: output.name, type: output.type, nullable: output.nullable }));
-    const projected = statement.outputs.map((output) => compileExpression(overInput(output.expression)));
+    const projected = statement.outputs.map((output) => plans.compile(overInput(output.expression)));
     const projectedSchema = [...schema];
     const sortKeys = statement.order.map((entry) => {
         if (entry.expression === null) {
             return { column: entry.output, descending: entry.descending, nullsFirst: entry.nullsFirst };
         }
-        projected.push(compileExpression(overInput(entry.expression)));
+        projected.push(plans.compile(overInput(entry.expression)));
         projectedSchema.push({ name: '', type: entry.expression.type, nullable: true });
         return { column: projected.length - 1, descending: entry.descending, nullsFirst: entry.nullsFirst };
     });
-    root = projectOperator(root, projected, projectedSchema);
+    root = projectOperator(plans.supply(root, projected), projected, projectedSchema);
     describeStep('Project', counted(projected.length, 'column'));
 
-    /* ### Order, limit, and drop the extra sort keys ### */
+    /* ### Remove repeated rows, order, limit, and drop the extra sort keys ### */
 
-    if (sortKeys.length > 0) {
-        root = sortOperator(root, sortKeys);
-        describeStep('Sort', counted(sortKeys.length, 'key'));
+    if (statement.distinct) {
+        root = distinctOperator(root);
+        describeStep('Distinct', counted(schema.length, 'column'));
     }
-    if (statement.limit !== null || statement.offset > 0) {
-        root = limitOperator(root, statement.limit, statement.offset);
-        describeStep('Limit', statement.limit === null ? 'OFFSET' : statement.offset > 0 ? 'LIMIT and OFFSET' : 'LIMIT');
-    }
+    ({ root, tree } = orderAndLimit({ root, tree }, sortKeys, statement.limit, statement.offset));
     if (projected.length > schema.length) {
         const resultColumns = schema.map((column, index) => compileExpression({ kind: 'column', index, type: column.type, nullable: column.nullable }));
         root = projectOperator(root, resultColumns, schema);

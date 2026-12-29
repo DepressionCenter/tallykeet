@@ -189,7 +189,37 @@
  */
 
 /**
- * @typedef {NumberLiteral|TextLiteral|TypedTextLiteral|IntervalLiteral|BooleanLiteral|NullLiteral|ParameterReference|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|CastExpression|FunctionCall} Expression
+ * A query in parentheses that stands for one value.
+ * @typedef {object} ScalarSubquery
+ * @property {'scalarSubquery'} kind
+ * @property {QueryExpression} query
+ * @property {SourcePosition} position
+ */
+
+/**
+ * The test EXISTS, which asks whether a query returns a row.
+ * @typedef {object} ExistsExpression
+ * @property {'exists'} kind
+ * @property {QueryExpression} query
+ * @property {SourcePosition} position
+ */
+
+/**
+ * The test IN or NOT IN with a query in place of the list of values.
+ * @typedef {object} InSubqueryExpression
+ * @property {'inSubquery'} kind
+ * @property {Expression} operand
+ * @property {QueryExpression} query
+ * @property {boolean} negated True for NOT IN.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * @typedef {ScalarSubquery|ExistsExpression|InSubqueryExpression} SubqueryExpression
+ */
+
+/**
+ * @typedef {NumberLiteral|TextLiteral|TypedTextLiteral|IntervalLiteral|BooleanLiteral|NullLiteral|ParameterReference|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|CastExpression|FunctionCall|SubqueryExpression} Expression
  */
 
 /**
@@ -211,10 +241,10 @@
  */
 
 /**
- * A SELECT in parentheses that stands in FROM.
+ * A query in parentheses that stands in FROM.
  * @typedef {object} SubqueryReference
  * @property {'subquery'} kind
- * @property {SelectStatement} query
+ * @property {QueryExpression} query
  * @property {Identifier|null} alias The name the statement gives the subquery, or null.
  * @property {Array<Identifier>|null} columns The names after the alias, as in q (a, b), or null.
  * @property {SourcePosition} position
@@ -241,7 +271,7 @@
  * @typedef {object} CommonTable
  * @property {Identifier} name
  * @property {Array<Identifier>|null} columns The names after the name, as in t (a, b), or null.
- * @property {SelectStatement} query
+ * @property {QueryExpression} query
  * @property {SourcePosition} position
  */
 
@@ -259,6 +289,7 @@
  * @typedef {object} SelectStatement
  * @property {'select'} kind
  * @property {Array<CommonTable>} with The definitions of the WITH clause. Empty when there is none.
+ * @property {boolean} distinct True for SELECT DISTINCT.
  * @property {Array<SelectItem>} items The SELECT list. Never empty.
  * @property {FromItem|null} from The tables, subqueries, and joins, or null for a SELECT without FROM.
  * @property {Expression|null} where
@@ -271,6 +302,26 @@
  */
 
 /**
+ * Two queries combined into one. The clauses WITH, ORDER BY, LIMIT, and OFFSET belong to the combined query.
+ * @typedef {object} SetOperation
+ * @property {'setOperation'} kind
+ * @property {'UNION'|'INTERSECT'|'EXCEPT'} operator
+ * @property {boolean} all True when the operation keeps repeated rows.
+ * @property {QueryExpression} left
+ * @property {QueryExpression} right
+ * @property {Array<CommonTable>} with The definitions of the WITH clause. Empty when there is none.
+ * @property {Array<OrderItem>} orderBy Empty when there is no ORDER BY.
+ * @property {NumberLiteral|ParameterReference|null} limit The number after LIMIT, or null.
+ * @property {NumberLiteral|ParameterReference|null} offset The number after OFFSET, or null.
+ * @property {SourcePosition} position Position of the operator.
+ */
+
+/**
+ * Everything that returns rows and can stand in parentheses. The property kind tells the forms apart.
+ * @typedef {SelectStatement|SetOperation} QueryExpression
+ */
+
+/**
  * A statement that lists objects of the session.
  * @typedef {object} ShowStatement
  * @property {'show'} kind
@@ -279,23 +330,23 @@
  */
 
 /**
- * A statement that lists the columns of a table or of the result of a SELECT.
+ * A statement that lists the columns of a table or of the result of a query.
  * @typedef {object} DescribeStatement
  * @property {'describe'} kind
- * @property {TableReference|SelectStatement} target
+ * @property {TableReference|QueryExpression} target
  * @property {SourcePosition} position
  */
 
 /**
- * A statement that returns the plan of a SELECT and does not run it.
+ * A statement that returns the plan of a query and does not run it.
  * @typedef {object} ExplainStatement
  * @property {'explain'} kind
- * @property {SelectStatement} statement
+ * @property {QueryExpression} statement
  * @property {SourcePosition} position
  */
 
 /**
- * @typedef {SelectStatement|ShowStatement|DescribeStatement|ExplainStatement} Statement
+ * @typedef {QueryExpression|ShowStatement|DescribeStatement|ExplainStatement} Statement
  */
 
 /**

@@ -71,11 +71,6 @@ const UNBUILT_SHOW_SUBJECTS = new Set(['QUERIES', 'ADDINS', 'VIEWS', 'COLUMNS', 
 // The largest number that a parameter such as $1 can have.
 const MAX_PARAMETER_NUMBER = 65535;
 
-// Forms that look like a function call and need their own syntax.
-const UNBUILT_CALL_FORMS = new Map([
-    ['EXISTS', 'use a subquery']
-]);
-
 // The names of types, each with the type that it stands for.
 /** @type {Map<string, SqlTypeName>} */
 const TYPE_WORDS = new Map(/** @type {Array<[string, SqlTypeName]>} */ ([
@@ -104,6 +99,10 @@ const JOIN_TYPES = new Map(/** @type {Array<[string, import('../plan/bound.js').
 // "a ASOF JOIN b" would read as a table with the alias ASOF in a plain join.
 const UNBUILT_JOIN_WORDS = new Set(['ASOF', 'SEMI', 'ANTI', 'POSITIONAL']);
 const SET_OPERATION_WORDS = new Set(['UNION', 'INTERSECT', 'EXCEPT', 'MINUS']);
+const TIGHT_SET_OPERATORS = new Set(['INTERSECT']);
+const LOOSE_SET_OPERATORS = new Set(['UNION', 'EXCEPT']);
+// The words that can follow a query in parentheses and still belong to a query, besides the set operations.
+const QUERY_END_WORDS = new Set(['ORDER', 'LIMIT', 'OFFSET', 'FETCH']);
 const COMPARISON_OPERATORS = new Set(['=', '<>', '!=', '<', '<=', '>', '>=']);
 const PREDICATE_WORDS = new Set(['IN', 'LIKE', 'ILIKE', 'BETWEEN']);
 
@@ -118,9 +117,9 @@ export const MAX_EXPRESSION_DEPTH = 200;
  * Reads one statement into a syntax tree.
  *
  * The parser accepts a SELECT with WITH, joins and subqueries in FROM, WHERE, GROUP BY, HAVING, ORDER BY,
- * LIMIT, and OFFSET, and the statements SHOW, DESCRIBE, and EXPLAIN. Any other part of SQL ends with an error, and nothing is skipped
- * silently: a planned part that is not built gives the code NOT_IMPLEMENTED, and text
- * that is not SQL gives the code PARSE_ERROR.
+ * LIMIT, and OFFSET, queries combined with UNION, INTERSECT, and EXCEPT, subqueries in expressions, and the statements SHOW,
+ * DESCRIBE, and EXPLAIN. Any other part of SQL ends with an error, and nothing is skipped silently: a planned part that
+ * is not built gives the code NOT_IMPLEMENTED, and text that is not SQL gives the code PARSE_ERROR.
  * @param {string} sql One statement. A semicolon at the end is allowed.
  * @returns {import('./syntax.js').ParsedStatement} The syntax tree, with source positions, and the parameters of the statement.
  * @throws {TallykeetError} With the code PARSE_ERROR, MULTIPLE_STATEMENTS, or NOT_IMPLEMENTED.
@@ -378,10 +377,10 @@ export function parseStatement(sql) {
             return left;
         }
         index += 1;
-        expectOperator('(', 'an opening parenthesis and a list of values');
-        if (isWord(peek(), 'SELECT') || isWord(peek(), 'WITH')) {
-            throw unbuilt('use a subquery', peek());
+        if (isOperator(peek(), '(') && startsQuery(index + 1)) {
+            return { kind: 'inSubquery', operand: left, query: parseSubquery(), negated, position: positionOf(token) };
         }
+        expectOperator('(', 'an opening parenthesis and a list of values');
         const list = [parseExpression()];
         while (acceptOperator(',')) {
             list.push(parseExpression());
@@ -542,10 +541,10 @@ export function parseStatement(sql) {
             return parseParameter();
         }
         if (isOperator(token, '(')) {
-            index += 1;
-            if (isWord(peek(), 'SELECT') || isWord(peek(), 'WITH')) {
-                throw unbuilt('use a subquery', peek());
+            if (startsQuery(index + 1)) {
+                return { kind: 'scalarSubquery', query: parseSubquery(), position };
             }
+            index += 1;
             const inner = parseExpression();
             expectOperator(')', 'a closing parenthesis');
             return inner;
@@ -587,9 +586,12 @@ export function parseStatement(sql) {
             if (BARE_FUNCTION_WORDS.has(token.upper) && !isOperator(following, '(') && !isOperator(following, '.')) {
                 return { kind: 'call', name: parseIdentifier('a function'), args: [], star: false, position };
             }
-            const unbuiltForm = UNBUILT_CALL_FORMS.get(token.upper);
-            if (unbuiltForm !== undefined && isOperator(following, '(')) {
-                throw unbuilt(unbuiltForm, token);
+            if (token.upper === 'EXISTS' && isOperator(following, '(')) {
+                index += 1;
+                if (!startsQuery(index + 1)) {
+                    throw unexpected(peekAt(1), 'a query, as in EXISTS (SELECT 1 FROM visits)');
+                }
+                return { kind: 'exists', query: parseSubquery(), position };
             }
         }
         if (!isNameToken(token)) {
@@ -730,19 +732,15 @@ export function parseStatement(sql) {
         if (isWord(start, 'LATERAL')) {
             throw unbuilt('use LATERAL', start);
         }
+        if (isOperator(start, '(') && startsQuery(index + 1)) {
+            const query = parseSubquery();
+            const alias = parseRelationAlias('a name for the subquery');
+            return { kind: 'subquery', query, alias, columns: alias === null ? null : parseColumnNames(), position: positionOf(start) };
+        }
         if (acceptOperator('(')) {
             descend(start);
-            /** @type {import('./syntax.js').FromItem} */
-            let item;
-            if (isWord(peek(), 'SELECT') || isWord(peek(), 'WITH')) {
-                const query = parseQuery();
-                expectOperator(')', 'a closing parenthesis');
-                const alias = parseRelationAlias('a name for the subquery');
-                item = { kind: 'subquery', query, alias, columns: alias === null ? null : parseColumnNames(), position: positionOf(start) };
-            } else {
-                item = parseJoins();
-                expectOperator(')', 'a closing parenthesis');
-            }
+            const item = parseJoins();
+            expectOperator(')', 'a closing parenthesis');
             depth -= 1;
             return item;
         }
@@ -849,12 +847,10 @@ export function parseStatement(sql) {
             if (isWord(peek(), 'MATERIALIZED') || isWord(peek(), 'NOT')) {
                 throw unbuilt('choose with MATERIALIZED how WITH is computed', peek());
             }
-            descend(start);
-            expectOperator('(', 'an opening parenthesis');
-            const query = parseQuery();
-            expectOperator(')', 'a closing parenthesis');
-            depth -= 1;
-            definitions.push({ name, columns, query, position: positionOf(start) });
+            if (!isOperator(peek(), '(')) {
+                throw unexpected(peek(), 'an opening parenthesis');
+            }
+            definitions.push({ name, columns, query: parseSubquery(), position: positionOf(start) });
         } while (acceptOperator(','));
         return definitions;
     };
@@ -900,25 +896,153 @@ export function parseStatement(sql) {
         return { kind: 'number', text: token.text, form: 'integer', position: positionOf(token) };
     };
 
+    /* ### Queries ### */
+
+    /** @param {Token} token @returns {boolean} True for a word that combines two queries. */
+    const isSetOperator = (token) => token.kind === TOKEN_KINDS.WORD && SET_OPERATION_WORDS.has(token.upper);
+
+    // For each opening parenthesis, the position of the token that closes it. Built when a parenthesis first has to be looked at.
+    /** @type {Map<number, number>|null} */
+    let closingPositions = null;
+
     /**
-     * Reads a whole query: a SELECT with any WITH clause before it.
-     * @returns {import('./syntax.js').SelectStatement}
+     * @param {number} position The position of an opening parenthesis in the list of tokens.
+     * @returns {number|undefined} The position of the token that closes it, or undefined when none does.
      */
-    const parseQuery = () => {
-        const definitions = acceptWord('WITH') ? parseCommonTables() : [];
-        const statement = { ...parseSelect(), with: definitions };
-        const after = peek();
-        if (after.kind === TOKEN_KINDS.WORD && SET_OPERATION_WORDS.has(after.upper)) {
-            throw unbuilt('combine statements with UNION, INTERSECT, or EXCEPT', after);
+    const closingOf = (position) => {
+        if (closingPositions === null) {
+            closingPositions = new Map();
+            /** @type {Array<number>} */
+            const open = [];
+            for (let at = 0; at < tokens.length; at += 1) {
+                if (isOperator(tokens[at], '(')) {
+                    open.push(at);
+                } else if (isOperator(tokens[at], ')')) {
+                    const opening = open.pop();
+                    if (opening !== undefined) {
+                        closingPositions.set(opening, at);
+                    }
+                }
+            }
         }
-        return statement;
+        return closingPositions.get(position);
     };
 
     /**
-     * @param {Token} token
-     * @returns {boolean} True for the first word of a query.
+     * Says whether a query starts at a token. A query can start with parentheses, as in
+     * (SELECT 1) UNION (SELECT 2), and so can an expression, as in (SELECT 1) + 2, and a join, as in
+     * (SELECT 1 AS a) AS q JOIN t ON TRUE. What follows each closing parenthesis tells them apart.
+     * @param {number} position The position of the token in the list of tokens.
+     * @returns {boolean}
      */
-    const startsQuery = (token) => isWord(token, 'SELECT') || isWord(token, 'WITH');
+    const startsQuery = (position) => {
+        let first = position;
+        while (isOperator(tokens[first], '(')) {
+            first += 1;
+        }
+        if (!isWord(tokens[first], 'SELECT') && !isWord(tokens[first], 'WITH')) {
+            return false;
+        }
+        for (let opening = position; opening < first; opening += 1) {
+            const closing = closingOf(opening);
+            const after = closing === undefined ? undefined : tokens[closing + 1];
+            if (after !== undefined && after.kind !== TOKEN_KINDS.END && !isOperator(after, ')') && !isOperator(after, ';') && !isSetOperator(after) &&
+                !(after.kind === TOKEN_KINDS.WORD && QUERY_END_WORDS.has(after.upper))) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    /**
+     * Reads a query in parentheses. The next token is the opening parenthesis.
+     * @returns {import('./syntax.js').QueryExpression}
+     */
+    const parseSubquery = () => {
+        descend(advance());
+        const query = parseQuery();
+        expectOperator(')', 'a closing parenthesis');
+        depth -= 1;
+        return query;
+    };
+
+    /** @returns {import('./syntax.js').QueryExpression} A SELECT without the clauses that follow it, or a query in parentheses. */
+    const parseQueryOperand = () => {
+        const start = peek();
+        if (isOperator(start, '(')) {
+            return parseSubquery();
+        }
+        if (isWord(start, 'VALUES')) {
+            throw unbuilt('run a VALUES statement', start);
+        }
+        return parseSelect();
+    };
+
+    /**
+     * Reads a chain of operators that combine queries, which groups from the left.
+     * @param {() => import('./syntax.js').QueryExpression} parseOperand Reads the next tighter level.
+     * @param {ReadonlySet<string>} words The operators of this level.
+     * @returns {import('./syntax.js').QueryExpression}
+     */
+    const parseSetOperations = (parseOperand, words) => {
+        let left = parseOperand();
+        let links = 0;
+        for (;;) {
+            const token = peek();
+            if (isWord(token, 'MINUS')) {
+                throw unbuilt('combine queries with MINUS', token);
+            }
+            if (token.kind !== TOKEN_KINDS.WORD || !words.has(token.upper)) {
+                break;
+            }
+            index += 1;
+            descend(token);
+            links += 1;
+            const all = acceptWord('ALL');
+            if (!all) {
+                acceptWord('DISTINCT');
+            }
+            if (isWord(peek(), 'BY')) {
+                throw unbuilt('match the columns of two queries with BY NAME', peek());
+            }
+            const operator = /** @type {import('./syntax.js').SetOperation['operator']} */ (token.upper);
+            left = { kind: 'setOperation', operator, all, left, right: parseOperand(), with: [], orderBy: [], limit: null, offset: null, position: positionOf(token) };
+        }
+        depth -= links;
+        return left;
+    };
+
+    /** @returns {import('./syntax.js').QueryExpression} */
+    const parseIntersections = () => parseSetOperations(parseQueryOperand, TIGHT_SET_OPERATORS);
+
+    /**
+     * Reads a whole query: WITH, a SELECT or a chain of set operations, and ORDER BY, LIMIT, and OFFSET.
+     * INTERSECT groups more tightly than UNION and EXCEPT, as the SQL standard rules.
+     * @returns {import('./syntax.js').QueryExpression}
+     */
+    const parseQuery = () => {
+        const start = peek();
+        const definitions = acceptWord('WITH') ? parseCommonTables() : [];
+        const query = parseSetOperations(parseIntersections, LOOSE_SET_OPERATORS);
+        const afterQuery = peek();
+        const { orderBy, limit, offset } = parseOrderAndLimit();
+        if (isSetOperator(peek())) {
+            throw new TallykeetError(ERROR_CODES.PARSE_ERROR,
+                `Tallykeet did not expect ${describeToken(peek())} at line ${peek().line}, column ${peek().column}, because ORDER BY, LIMIT, and OFFSET end a query.`,
+                { position: positionOf(peek()), suggestion: 'Put the query before it in parentheses, or move ORDER BY, LIMIT, and OFFSET to the end of the statement.' });
+        }
+        const isLimited = orderBy.length > 0 || limit !== null || offset !== null;
+        // Only a query in parentheses can have clauses of its own here.
+        if (definitions.length > 0 && query.with.length > 0) {
+            throw unbuilt('put WITH before a query in parentheses that has its own WITH', start);
+        }
+        if (isLimited && (query.orderBy.length > 0 || query.limit !== null || query.offset !== null)) {
+            throw notImplemented('apply ORDER BY, LIMIT, or OFFSET to a query in parentheses that has one of these clauses itself',
+                { position: positionOf(afterQuery), suggestion: 'Put the inner query into FROM, as in SELECT * FROM (SELECT ... LIMIT 5) AS q ORDER BY id.' });
+        }
+        const limited = isLimited ? { ...query, orderBy, limit, offset } : query;
+        return definitions.length > 0 ? { ...limited, with: definitions } : limited;
+    };
 
     /** @returns {import('./syntax.js').ShowStatement} */
     const parseShow = () => {
@@ -938,7 +1062,7 @@ export function parseStatement(sql) {
     /** @returns {import('./syntax.js').DescribeStatement} */
     const parseDescribe = () => {
         const describeToken = advance();
-        if (startsQuery(peek())) {
+        if (startsQuery(index)) {
             return { kind: 'describe', target: parseQuery(), position: positionOf(describeToken) };
         }
         const start = peek();
@@ -955,22 +1079,25 @@ export function parseStatement(sql) {
         if (isWord(peek(), 'ANALYZE')) {
             throw unbuilt('measure a statement with EXPLAIN ANALYZE', peek());
         }
-        if (!startsQuery(peek())) {
+        if (!startsQuery(index)) {
             throw unexpected(peek(), 'a SELECT statement');
         }
         return { kind: 'explain', statement: parseQuery(), position: positionOf(explainToken) };
     };
 
-    /** @returns {import('./syntax.js').SelectStatement} */
+    /** @returns {import('./syntax.js').SelectStatement} The SELECT up to HAVING. The clauses after that belong to the whole query. */
     const parseSelect = () => {
         const selectToken = expectWord('SELECT');
-        if (isWord(peek(), 'DISTINCT')) {
-            throw unbuilt('remove duplicate rows with DISTINCT', peek());
+        const distinct = acceptWord('DISTINCT');
+        if (distinct && isWord(peek(), 'ON')) {
+            throw unbuilt('keep one row for each value with DISTINCT ON', peek());
         }
         if (isWord(peek(), 'TOP') && (peekAt(1).kind === TOKEN_KINDS.NUMBER || isOperator(peekAt(1), '('))) {
             throw unbuilt('limit rows with TOP', peek());
         }
-        acceptWord('ALL');
+        if (!distinct) {
+            acceptWord('ALL');
+        }
         const items = [parseSelectItem()];
         while (acceptOperator(',')) {
             items.push(parseSelectItem());
@@ -1001,7 +1128,11 @@ export function parseStatement(sql) {
         if (isWord(peek(), 'WINDOW') || isWord(peek(), 'QUALIFY')) {
             throw unbuilt('use window functions', peek());
         }
+        return { kind: 'select', with: [], distinct, items, from, where, groupBy, having, orderBy: [], limit: null, offset: null, position: positionOf(selectToken) };
+    };
 
+    /** @returns {Pick<import('./syntax.js').SelectStatement, 'orderBy'|'limit'|'offset'>} The clauses that end a query, each empty or null when it is absent. */
+    const parseOrderAndLimit = () => {
         /** @type {Array<import('./syntax.js').OrderItem>} */
         const orderBy = [];
         if (acceptWord('ORDER')) {
@@ -1030,7 +1161,7 @@ export function parseStatement(sql) {
         if (isWord(peek(), 'FETCH')) {
             throw unbuilt('limit rows with FETCH FIRST', peek());
         }
-        return { kind: 'select', with: [], items, from, where, groupBy, having, orderBy, limit, offset, position: positionOf(selectToken) };
+        return { orderBy, limit, offset };
     };
 
     /* ### Statement ### */
@@ -1041,7 +1172,7 @@ export function parseStatement(sql) {
     }
     /** @type {import('./syntax.js').Statement} */
     let statement;
-    if (startsQuery(first)) {
+    if (startsQuery(0)) {
         statement = parseQuery();
     } else if (isWord(first, 'SHOW')) {
         statement = parseShow();
@@ -1053,9 +1184,6 @@ export function parseStatement(sql) {
         const operation = first.kind === TOKEN_KINDS.WORD ? UNBUILT_STATEMENTS.get(first.upper) : undefined;
         if (operation !== undefined) {
             throw unbuilt(operation, first);
-        }
-        if (isOperator(first, '(')) {
-            throw unbuilt('run a statement in parentheses', first);
         }
         throw unexpected(first, 'the word SELECT at the start of the statement');
     }

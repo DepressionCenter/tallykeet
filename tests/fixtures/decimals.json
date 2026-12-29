@@ -8,7 +8,7 @@
     "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
     "call": "Each statement ran through psql in a database with the locale C. A DECIMAL is the text of CAST(x AS TEXT).",
     "date": "2026-12-29",
-    "preparedBy": "The foundation author ran the reference before writing the code. No expected value was typed or changed by hand."
+    "preparedBy": "The foundation author ran the reference before writing the code, except for the cases union-scales, union-integer, distinct, in-subquery-scales, in-subquery-double, and scalar-subquery, which joined later. No expected value was typed or changed by hand."
   },
   "tables": {
     "prices": {
@@ -437,6 +437,108 @@
         [8,null,null],
         [9,null,null],
         [10,10,"0.100"]
+      ]
+    },
+    {
+      "id": "union-scales",
+      "title": "UNION of two DECIMAL columns with different scales takes the larger scale, and equal numbers become one row.",
+      "profile": "native",
+      "sql": "SELECT a AS v FROM (SELECT id, CAST(price AS DECIMAL(9, 2)) AS a, CAST(x AS DECIMAL(9, 3)) AS b FROM prices) AS p WHERE id > 3 UNION SELECT CAST(n AS DECIMAL(13, 1)) FROM prices WHERE id < 6 ORDER BY v",
+      "referenceSql": "SELECT CAST(v AS DECIMAL(15, 2)) AS v FROM (SELECT a AS v FROM (SELECT id, CAST(price AS DECIMAL(9, 2)) AS a, CAST(x AS DECIMAL(9, 3)) AS b FROM prices) AS p WHERE id > 3 UNION SELECT CAST(n AS DECIMAL(13, 1)) FROM prices WHERE id < 6) AS q ORDER BY v",
+      "columns": ["v"],
+      "expected": [
+        ["-1234567.89"],
+        ["-3.00"],
+        ["0.00"],
+        ["0.10"],
+        ["0.25"],
+        ["1.00"],
+        ["2.00"],
+        ["7.00"],
+        ["100.00"],
+        [null]
+      ]
+    },
+    {
+      "id": "union-integer",
+      "title": "UNION ALL of a DECIMAL and a whole number, with a NULL that has no type in a third query.",
+      "profile": "native",
+      "sql": "SELECT a AS v FROM (SELECT id, CAST(price AS DECIMAL(9, 2)) AS a, CAST(x AS DECIMAL(9, 3)) AS b FROM prices) AS p WHERE id IN (1, 8) UNION ALL SELECT n FROM prices WHERE id IN (1, 4) UNION ALL SELECT NULL ORDER BY v",
+      "referenceSql": "SELECT CAST(v AS DECIMAL(15, 2)) AS v FROM (SELECT a AS v FROM (SELECT id, CAST(price AS DECIMAL(9, 2)) AS a, CAST(x AS DECIMAL(9, 3)) AS b FROM prices) AS p WHERE id IN (1, 8) UNION ALL SELECT n FROM prices WHERE id IN (1, 4) UNION ALL SELECT NULL) AS q ORDER BY v",
+      "columns": ["v"],
+      "expected": [
+        ["0.25"],
+        ["1.00"],
+        ["1.50"],
+        ["100.00"],
+        [null]
+      ]
+    },
+    {
+      "id": "distinct",
+      "title": "DISTINCT treats numbers written with different digits as one value after the CAST.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT a AS v FROM (SELECT id, CAST(price AS DECIMAL(9, 2)) AS a, CAST(x AS DECIMAL(9, 3)) AS b FROM prices) AS p ORDER BY v",
+      "columns": ["v"],
+      "expected": [
+        ["-1234567.89"],
+        ["-0.05"],
+        ["0.00"],
+        ["0.10"],
+        ["0.25"],
+        ["1.50"],
+        ["7.00"],
+        ["100.00"],
+        [null]
+      ]
+    },
+    {
+      "id": "in-subquery-scales",
+      "title": "IN compares the values and not the digits after the point.",
+      "profile": "native",
+      "sql": "SELECT id, a IN (SELECT CAST(n AS DECIMAL(13, 1)) FROM prices WHERE n < 200) AS i, a NOT IN (SELECT 1.5) AS o FROM (SELECT id, CAST(price AS DECIMAL(9, 2)) AS a, CAST(x AS DECIMAL(9, 3)) AS b FROM prices) AS p ORDER BY id",
+      "columns": ["id","i","o"],
+      "expected": [
+        [1,false,false],
+        [2,false,false],
+        [3,false,true],
+        [4,true,true],
+        [5,true,true],
+        [6,false,true],
+        [7,false,true],
+        [8,false,true],
+        [9,null,null],
+        [10,false,true]
+      ]
+    },
+    {
+      "id": "in-subquery-double",
+      "title": "A DOUBLE is compared with a DECIMAL of a subquery as a DOUBLE.",
+      "profile": "native",
+      "sql": "SELECT id FROM measures WHERE x IN (SELECT 1.10 UNION SELECT 4.350) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [8],
+        [10]
+      ]
+    },
+    {
+      "id": "scalar-subquery",
+      "title": "A subquery that stands for one DECIMAL keeps its scale in a sum.",
+      "profile": "native",
+      "sql": "SELECT id, a + (SELECT 0.125) AS v FROM (SELECT id, CAST(price AS DECIMAL(9, 2)) AS a, CAST(x AS DECIMAL(9, 3)) AS b FROM prices) AS p ORDER BY id",
+      "columns": ["id","v"],
+      "expected": [
+        [1,"1.625"],
+        [2,"1.625"],
+        [3,"0.075"],
+        [4,"100.125"],
+        [5,"0.125"],
+        [6,"-1234567.765"],
+        [7,"7.125"],
+        [8,"0.375"],
+        [9,null],
+        [10,"0.225"]
       ]
     }
   ]

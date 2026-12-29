@@ -120,7 +120,8 @@ export function createSideRows(seed, rowCount) {
 /**
  * Creates a writer of statements over the table of createEdgeRows, registered as "m".
  * @param {number} seed
- * @param {{joins?: boolean}} [options] With joins, the statements also read the table of createSideRows, registered as "s".
+ * @param {{joins?: boolean, queries?: boolean}} [options] With joins, the statements also read the table of createSideRows, registered as "s".
+ *     With queries, they read it too, and they hold subqueries in expressions, DISTINCT, UNION, and equalities between two tables in WHERE.
  * @returns {() => string} Returns the next statement.
  */
 export function createStatementGenerator(seed, options = {}) {
@@ -129,8 +130,52 @@ export function createStatementGenerator(seed, options = {}) {
     const pick = (/** @type {ReadonlyArray<any>} */ values) => values[Math.floor(random() * values.length)];
     // True while a statement is written that reads both tables, so that it can name the columns of the second one.
     let readsSide = false;
+    // How many subqueries enclose the expression that is being written.
+    let subqueryDepth = 0;
+    const wantsSubquery = () => options.queries === true && subqueryDepth < 2 && chance(0.12);
 
-    const numberLeaf = () => (chance(0.6)
+    /**
+     * Writes a part of a subquery over the table m or s, whose columns it can name alone.
+     * @param {boolean} side True for the table s.
+     * @param {() => string} write
+     * @returns {string}
+     */
+    const inSubquery = (side, write) => {
+        const readBefore = readsSide;
+        readsSide = false;
+        subqueryDepth += 1;
+        // The table s lacks the columns that a condition over m names, so its subqueries compare its own columns.
+        const written = side ? write() : `${write()}${chance(0.5) ? ` WHERE ${condition(0)}` : ''}`;
+        subqueryDepth -= 1;
+        readsSide = readBefore;
+        return written;
+    };
+
+    /** @returns {string} A subquery that returns at most one row. Some of them divide by zero, and some leave the range of a type. */
+    const numberSubquery = () => pick([
+        () => `(${inSubquery(false, () => `SELECT ${pick(['MAX(n)', 'MIN(big)', 'COUNT(*)', 'COUNT(x)', 'COUNT(1 / n)', 'MAX(id)'])} FROM m`)})`,
+        () => `(${inSubquery(true, () => `SELECT ${pick(['sn', 'sx', 'sid'])} FROM s WHERE sid = ${pick([1, 2, 3, 5, 99])}`)})`,
+        () => `(SELECT COUNT(*) FROM (SELECT DISTINCT ${pick(['sgrp', 'sn', 'sx', 'sat'])} FROM s) AS d)`,
+        () => '(SELECT n FROM m WHERE id = 1 UNION SELECT n FROM m WHERE id = 1)',
+        () => `(SELECT MAX(n + ${pick(['1', '2147483647'])}) FROM m WHERE id < 9)`
+    ])();
+
+    /** @returns {string} A condition with a subquery, whose rows cannot fail. */
+    const subqueryCondition = () => {
+        const not = chance(0.4) ? 'NOT ' : '';
+        return pick([
+            () => `${not}EXISTS (${inSubquery(false, () => 'SELECT 1 FROM m')})`,
+            () => `${not}EXISTS (SELECT * FROM s WHERE sn > ${pick([0, 8, 99])})`,
+            () => `${numberLeaf()} ${not}IN (${inSubquery(true, () => `SELECT ${pick(['sn', 'sx', 'sid'])} FROM s WHERE ${pick(['sn IS NOT NULL', 'sid > 3', 'sid > 99', 'TRUE'])}`)})`,
+            () => `${numberLeaf()} ${not}IN (${inSubquery(false, () => `SELECT ${pick(['n', 'big', 'x', 'NULL'])} FROM m`)})`,
+            () => `${pick([amountLeaf, amountLeaf, numberLeaf])()} ${not}IN (${pick(['SELECT 1.50', 'SELECT CAST(sn AS DECIMAL(12, 1)) FROM s', 'SELECT sid + 0.00 FROM s WHERE sid < 9', 'SELECT 2.0 UNION SELECT sn FROM s WHERE sn IS NOT NULL'])})`,
+            () => `${spanLeaf()} ${not}IN (${pick(["SELECT INTERVAL '30 days'", "SELECT INTERVAL '1 day' UNION SELECT INTERVAL '0 days'"])})`,
+            () => `${textLeaf()} ${not}IN (SELECT sgrp FROM s${chance(0.5) ? ' WHERE sgrp IS NOT NULL' : ''}${chance(0.5) ? " UNION SELECT 'b'" : ''})`,
+            () => `${pick(['at', 'CAST(at AS DATE)', "'2026-03-08'"])} ${not}IN (SELECT ${pick(['sat', 'CAST(sat AS TIMESTAMP)'])} FROM s WHERE sid > 2)`
+        ])();
+    };
+
+    const numberLeaf = () => (wantsSubquery() ? numberSubquery() : chance(0.6)
         ? pick(readsSide ? ['id', 'n', 'big', 'x', 'sid', 'sn', 'sn', 'sx'] : ['id', 'n', 'n', 'big', 'x', 'x'])
         : chance(0.03) ? pick(['2147483647', '9007199254740991']) : pick(['0', '1', '2', '3', '10', '5e-1', '2e0', '1e308']));
     const textLeaf = () => (chance(0.7) ? pick(readsSide ? ['grp', 'label', 'sgrp', 'sgrp'] : ['grp', 'label']) : pick(["'a'", "''", "'B'", "'north'", "' '"]));
@@ -267,6 +312,9 @@ export function createStatementGenerator(seed, options = {}) {
 
     /** @param {number} depth @returns {string} An expression that gives TRUE, FALSE, or NULL. */
     function condition(depth) {
+        if (wantsSubquery()) {
+            return subqueryCondition();
+        }
         if (depth <= 0 || chance(0.25)) {
             return pick([
                 () => 'flag',
@@ -338,7 +386,7 @@ export function createStatementGenerator(seed, options = {}) {
      */
     const relations = () => {
         readsSide = false;
-        if (options.joins !== true) {
+        if (options.joins !== true && (options.queries !== true || chance(0.4))) {
             return { from: 'FROM m', identifiers: ['id'] };
         }
         if (chance(0.15)) {
@@ -371,11 +419,54 @@ export function createStatementGenerator(seed, options = {}) {
         return { from: `FROM ${first} ${join()} (SELECT id AS tid, n AS tn FROM m WHERE id < 6) AS t ON tn = sn${chance(0.3) ? ' AND tid < m.id' : ''}`, identifiers: ['id', 'sid', 'tid'] };
     };
 
+    /**
+     * Writes a WHERE clause for the relations that were written last.
+     * @param {number} depth
+     * @param {number} share How often the clause is there.
+     * @returns {string}
+     */
+    const whereOf = (depth, share) => {
+        if (options.queries === true && readsSide && chance(0.5)) {
+            // Equalities between the two tables, before and after conditions of which some can fail.
+            const equality = () => pick(['grp = sgrp', 'sn = n', 'x = sx', 'id = sid', 'sid = id', 'at = sat', 'n + 1 = sn', 'CAST(at AS DATE) = CAST(sat AS DATE)']);
+            const conditions = Array.from({ length: 1 + Math.floor(random() * 3) }, () => (chance(0.5) ? equality() : condition(pick([0, 0, 1]))));
+            return ` WHERE ${[...conditions, equality()].join(' AND ')}`;
+        }
+        return chance(share) ? ` WHERE ${condition(depth)}` : '';
+    };
+
+    /** @returns {string} Two or three queries combined with UNION or UNION ALL. */
+    const combined = () => {
+        const kinds = Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick([number, number, text, condition, moment, amount, span]));
+        const side = (/** @type {boolean} */ first, startsGroup = first) => {
+            const { from, identifiers } = relations();
+            // A text that stands alone next to a date is read as a date. The first query of each group fixes that a column holds dates.
+            const items = kinds.map((kind, index) => `${!startsGroup && kind === moment && chance(0.15) ? "'2026-03-08'" : kind(2)}${first ? ` AS c${index}` : ''}`);
+            const where = whereOf(1, 0.5);
+            return chance(0.2)
+                ? `(SELECT ${items.join(', ')} ${from}${where} ORDER BY ${identifiers.join(', ')} LIMIT ${pick([0, 3, 10])})`
+                : `SELECT ${chance(0.2) ? 'DISTINCT ' : ''}${items.join(', ')} ${from}${where}`;
+        };
+        const operator = () => (chance(0.5) ? 'UNION' : 'UNION ALL');
+        const nested = chance(0.2) ? ` ${operator()} (${side(false, true)} ${operator()} ${side(false)})` : ` ${operator()} ${side(false)}`;
+        const query = `${side(true)}${nested}${chance(0.2) ? ` ${operator()} ${side(false)}` : ''}`;
+        const columns = kinds.map((_, index) => `c${index}`);
+        if (chance(0.3)) {
+            return chance(0.5) ? `SELECT ${columns.join(', ')} FROM (${query}) AS q` : `WITH q AS (${query}) SELECT COUNT(*) AS n, COUNT(c0) AS v FROM q`;
+        }
+        // Two rows that tie on every column are equal, so LIMIT gives the same rows whichever of them it keeps.
+        return chance(0.4) ? query : `${query} ORDER BY ${columns.map((column) => `${column}${direction()}`).join(', ')}${limit()}`;
+    };
+
     /** @returns {string} A statement that does not group. */
     const plain = () => {
         const { from, identifiers } = relations();
         const items = Array.from({ length: 1 + Math.floor(random() * 3) }, (_, index) => `${anyValue(3)} AS c${index}`);
-        const where = chance(0.5) ? ` WHERE ${condition(2)}` : '';
+        const where = whereOf(2, 0.5);
+        if (options.queries === true && chance(0.25)) {
+            // The columns of the result leave no two rows tied, because no row is there twice.
+            return `SELECT DISTINCT ${items.join(', ')} ${from}${where} ORDER BY ${items.map((_, index) => `c${index}${direction()}`).join(', ')}${limit()}`;
+        }
         if (chance(0.35)) {
             return `SELECT ${items.join(', ')} ${from}${where}`;
         }
@@ -401,7 +492,7 @@ export function createStatementGenerator(seed, options = {}) {
         ])();
         const aggregates = Array.from({ length: 1 + Math.floor(random() * 3) }, aggregate);
         const items = [...distinctKeys.map((key, index) => `${key} AS k${index}`), ...aggregates.map((call, index) => `${call} AS a${index}`)];
-        const where = chance(0.4) ? ` WHERE ${condition(2)}` : '';
+        const where = whereOf(2, 0.4);
         const groupBy = distinctKeys.length > 0 ? ` GROUP BY ${distinctKeys.join(', ')}` : '';
         const having = chance(0.25) ? ` HAVING ${pick(['COUNT(*) > 1', `${aggregates[0]} IS NOT NULL`, 'COUNT(*) < 5 OR COUNT(n) = 0'])}` : '';
         if (chance(0.4)) {
@@ -412,7 +503,7 @@ export function createStatementGenerator(seed, options = {}) {
         return `SELECT ${items.join(', ')} ${from}${where}${groupBy}${having} ORDER BY ${order.join(', ')}${limit()}`;
     };
 
-    return () => (chance(0.55) ? plain() : grouped());
+    return () => (options.queries === true && chance(0.3) ? combined() : chance(0.55) ? plain() : grouped());
 }
 
 /**

@@ -8,7 +8,7 @@
     "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
     "call": "Each statement ran through psql in a database with the locale C, after SET IntervalStyle = 'iso_8601' and SET TimeZone = 'America/Detroit'. An interval, a TIMESTAMP, and a DATE are the text of CAST(x AS TEXT), and an instant is to_char(x AT TIME ZONE 'UTC', ...) with milliseconds.",
     "date": "2026-12-29",
-    "preparedBy": "The foundation author ran the reference before writing the code. No expected value was typed or changed by hand."
+    "preparedBy": "The foundation author ran the reference before writing the code, except for the cases union, union-all-null, in-subquery, and scalar-subquery, which joined later. No expected value was typed or changed by hand."
   },
   "timeZone": "America/Detroit",
   "tables": {
@@ -484,6 +484,60 @@
         [null,10,null,"P-1DT24H"],
         [null,11,null,null],
         [null,12,null,"P-1M"]
+      ]
+    },
+    {
+      "id": "union",
+      "title": "UNION keeps one row for two intervals that are written alike.",
+      "profile": "native",
+      "sql": "SELECT span FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS a WHERE id IN (1, 4, 6) UNION SELECT span FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS b WHERE id IN (1, 6) ORDER BY span",
+      "columns": ["span"],
+      "expected": [
+        ["P1D"],
+        ["P1M"]
+      ]
+    },
+    {
+      "id": "union-all-null",
+      "title": "UNION ALL of intervals and a NULL that has no type.",
+      "profile": "native",
+      "sql": "SELECT NULL AS span UNION ALL SELECT INTERVAL '1' MONTH UNION ALL SELECT INTERVAL '2' DAY ORDER BY span",
+      "columns": ["span"],
+      "expected": [
+        ["P2D"],
+        ["P1M"],
+        [null]
+      ]
+    },
+    {
+      "id": "in-subquery",
+      "title": "IN with a subquery compares as the equals sign does.",
+      "profile": "native",
+      "sql": "SELECT id, span IN (SELECT INTERVAL '30' DAY UNION SELECT INTERVAL '24' HOUR) AS i FROM (SELECT id, CASE WHEN id = 1 THEN INTERVAL '1' MONTH WHEN id = 2 THEN INTERVAL '30' DAY WHEN id = 3 THEN INTERVAL '720' HOUR WHEN id = 4 THEN INTERVAL '1' DAY WHEN id = 5 THEN INTERVAL '24' HOUR WHEN id = 6 THEN INTERVAL '1 month -1 day 24 hours' WHEN id = 7 THEN INTERVAL '-90' MINUTE WHEN id = 8 THEN INTERVAL '0.000001' SECOND WHEN id = 9 THEN INTERVAL '0' DAY WHEN id = 10 THEN INTERVAL '-1 day 24 hours' WHEN id = 12 THEN INTERVAL '-1' MONTH END AS span FROM numbers) AS q ORDER BY id",
+      "columns": ["id","i"],
+      "expected": [
+        [1,true],
+        [2,true],
+        [3,true],
+        [4,true],
+        [5,true],
+        [6,true],
+        [7,false],
+        [8,false],
+        [9,false],
+        [10,false],
+        [11,null],
+        [12,false]
+      ]
+    },
+    {
+      "id": "scalar-subquery",
+      "title": "A date plus an interval from a subquery is a TIMESTAMP.",
+      "profile": "native",
+      "sql": "SELECT DATE '2026-01-31' + (SELECT INTERVAL '1' MONTH) AS v",
+      "columns": ["v"],
+      "expected": [
+        ["2026-02-28 00:00:00"]
       ]
     }
   ]

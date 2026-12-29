@@ -152,6 +152,61 @@ test('operators group by precedence, and operators of one level group from the l
     }
 });
 
+/* ### Queries that are combined and queries in parentheses ### */
+
+/**
+ * Writes how set operations group, with each query as the number that it selects.
+ * @param {any} query
+ * @returns {string}
+ */
+function groupedQuery(query) {
+    if (query.kind === 'select') {
+        const limit = query.limit === null ? '' : ` LIMIT ${query.limit.text}`;
+        return `${query.items[0].expression.text}${limit}`;
+    }
+    return `(${groupedQuery(query.left)} ${query.operator}${query.all ? ' ALL' : ''} ${groupedQuery(query.right)})${query.limit === null ? '' : ` LIMIT ${query.limit.text}`}`;
+}
+
+test('INTERSECT groups before UNION and EXCEPT, and operators of one level group from the left', () => {
+    // The manual of PostgreSQL states both rules on its page about combining queries, and the SQL standard rules the same.
+    const cases = [
+        ['SELECT 1 UNION SELECT 2 UNION ALL SELECT 3', '((1 UNION 2) UNION ALL 3)'],
+        ['SELECT 1 UNION SELECT 2 INTERSECT SELECT 3', '(1 UNION (2 INTERSECT 3))'],
+        ['SELECT 1 INTERSECT SELECT 2 UNION SELECT 3', '((1 INTERSECT 2) UNION 3)'],
+        ['SELECT 1 EXCEPT SELECT 2 UNION DISTINCT SELECT 3', '((1 EXCEPT 2) UNION 3)'],
+        ['SELECT 1 EXCEPT ALL (SELECT 2 UNION SELECT 3)', '(1 EXCEPT ALL (2 UNION 3))'],
+        ['((SELECT 1) UNION (SELECT 2)) INTERSECT ALL SELECT 3', '((1 UNION 2) INTERSECT ALL 3)'],
+        ['SELECT 1 UNION SELECT 2 LIMIT 3', '(1 UNION 2) LIMIT 3'],
+        ['SELECT 1 UNION (SELECT 2 LIMIT 3)', '(1 UNION 2 LIMIT 3)'],
+        ['(SELECT 1) LIMIT 3;', '1 LIMIT 3']
+    ];
+    for (const [sql, expected] of cases) {
+        assert.equal(groupedQuery(parseStatement(sql)), expected, sql);
+    }
+});
+
+test('a parenthesis starts a query, an expression, or a join, as what follows it decides', () => {
+    const kindOf = (/** @type {string} */ expression) => /** @type {any} */ (parseStatement(`SELECT ${expression}`)).items[0].expression.kind;
+    assert.equal(kindOf('(SELECT 1)'), 'scalarSubquery');
+    assert.equal(kindOf('((SELECT 1))'), 'scalarSubquery');
+    assert.equal(kindOf('((SELECT 1) UNION SELECT 2)'), 'scalarSubquery');
+    assert.equal(kindOf('((SELECT 1) + 2)'), 'binary');
+    assert.equal(kindOf('((SELECT 1), 2)'.replace('((', 'a IN ((')), 'in');
+    assert.equal(kindOf('a IN ((SELECT 1))'), 'inSubquery');
+    assert.equal(kindOf('NOT EXISTS (SELECT 1)'), 'unary');
+    assert.equal(kindOf('"exists"'), 'column');
+    const fromOf = (/** @type {string} */ from) => /** @type {any} */ (parseStatement(`SELECT 1 FROM ${from}`)).from.kind;
+    assert.equal(fromOf('((SELECT 1) UNION (SELECT 2)) AS q'), 'subquery');
+    assert.equal(fromOf('((SELECT 1) AS a CROSS JOIN t)'), 'join');
+    assert.equal(fromOf('((SELECT 1) CROSS JOIN t)'), 'join');
+    parseError('SELECT EXISTS (1)', ERROR_CODES.PARSE_ERROR.code, /expected a query/);
+    const early = parseError('SELECT 1 AS a ORDER BY a UNION SELECT 2', ERROR_CODES.PARSE_ERROR.code, /ORDER BY, LIMIT, and OFFSET end a query/);
+    assert.match(String(early.suggestion), /in parentheses/);
+    parseError('SELECT 1 UNION', ERROR_CODES.PARSE_ERROR.code, /the word SELECT/);
+    parseError('(SELECT 1', ERROR_CODES.PARSE_ERROR.code, /a closing parenthesis/);
+    parseError('SELECT 1 WHERE EXISTS (SELECT 1', ERROR_CODES.PARSE_ERROR.code, /a closing parenthesis/);
+});
+
 /* ### Parts of SQL that are planned and not built ### */
 
 test('each part of SQL that is not built gives the code NOT_IMPLEMENTED and names the part', () => {
@@ -166,15 +221,15 @@ test('each part of SQL that is not built gives the code NOT_IMPLEMENTED and name
         ['SELECT a FROM t AS x (a)', /other names in FROM/],
         ['WITH RECURSIVE x AS (SELECT 1 AS a) SELECT a FROM x', /WITH RECURSIVE/],
         ['WITH x AS NOT MATERIALIZED (SELECT 1 AS a) SELECT a FROM x', /MATERIALIZED/],
-        ['SELECT a FROM (SELECT 1 AS a UNION SELECT 2) AS x', /UNION, INTERSECT, or EXCEPT/],
         ['SELECT a FROM f(1)', /table function/],
-        ['SELECT (SELECT 1)', /subquery/],
-        ['SELECT a FROM t WHERE a IN (SELECT 1)', /subquery/],
-        ['SELECT a FROM t WHERE EXISTS (SELECT 1)', /subquery/],
         ['SELECT a FROM t WHERE a > ALL (SELECT 1)', /ANY or ALL/],
-        ['SELECT a FROM t UNION SELECT a FROM u', /UNION, INTERSECT, or EXCEPT/],
-        ['SELECT a FROM t EXCEPT SELECT a FROM u', /UNION, INTERSECT, or EXCEPT/],
-        ['SELECT DISTINCT a FROM t', /DISTINCT/],
+        ['SELECT a FROM t MINUS SELECT a FROM u', /combine queries with MINUS/],
+        ['SELECT a FROM t UNION ALL BY NAME SELECT a FROM u', /BY NAME/],
+        ['SELECT a FROM t UNION VALUES (1)', /VALUES/],
+        ['(SELECT a FROM t LIMIT 5) ORDER BY a', /has one of these clauses itself/],
+        ['(SELECT a FROM t ORDER BY a) LIMIT 5', /has one of these clauses itself/],
+        ['WITH x AS (SELECT 1 AS a) (WITH y AS (SELECT 1 AS a) SELECT a FROM y)', /its own WITH/],
+        ['SELECT DISTINCT ON (a) a FROM t', /DISTINCT ON/],
         ['SELECT TOP 5 a FROM t', /TOP/],
         ['SELECT a FROM t FETCH FIRST 5 ROWS ONLY', /FETCH FIRST/],
         ['SELECT a FROM t WHERE a LIKE 1', /LIKE/],
@@ -201,10 +256,7 @@ test('each part of SQL that is not built gives the code NOT_IMPLEMENTED and name
         ['VALUES (1)', /VALUES/],
         ['SELECT a FROM ?', /passed as a parameter/],
         ['EXPLAIN ANALYZE SELECT 1', /EXPLAIN ANALYZE/],
-        ['EXPLAIN SELECT 1 UNION SELECT 2', /UNION, INTERSECT, or EXCEPT/],
-        ['SHOW QUERIES', /list queries with SHOW/],
-        ['DESCRIBE SELECT DISTINCT a FROM t', /DISTINCT/],
-        ['(SELECT 1)', /in parentheses/]
+        ['SHOW QUERIES', /list queries with SHOW/]
     ];
     for (const [sql, pattern] of cases) {
         const error = parseError(sql, ERROR_CODES.NOT_IMPLEMENTED.code, pattern);

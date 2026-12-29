@@ -186,6 +186,44 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
+ * A query and one expression over its rows for each column that the part around it reads. The expressions give the
+ * columns the types that the part needs.
+ * @typedef {object} BoundQueryInput
+ * @property {BoundQuery} query
+ * @property {Array<BoundExpression>} columns
+ */
+
+/**
+ * A subquery in an expression that names no column of the query around it. It gives the same answer for every row, so it
+ * runs at most once for each statement. Two places of a query that hold the same subquery read the same object.
+ * @typedef {object} BoundSubquery
+ * @property {number} id Position in the list of subqueries of the query around it.
+ * @property {'value'|'exists'|'set'} form What the expression asks for: the one value of the query, whether it returns a row, or its set of values for IN.
+ * @property {BoundQueryInput} input
+ * @property {SourcePosition} position
+ */
+
+/**
+ * The one value of a subquery, or the answer of EXISTS. The planner sets run, which computes the answer.
+ * @typedef {object} BoundSubqueryValue
+ * @property {'subqueryValue'} kind
+ * @property {BoundSubquery} subquery Of the form value or exists.
+ * @property {import('../exec/subqueries.js').SubqueryRun} [run]
+ * @property {SqlType} type
+ */
+
+/**
+ * The test IN or NOT IN with a subquery. The value and the values of the subquery have one type. The planner sets run.
+ * @typedef {object} BoundInSubquery
+ * @property {'inSubquery'} kind
+ * @property {BoundExpression} operand
+ * @property {BoundSubquery} subquery Of the form set.
+ * @property {import('../exec/subqueries.js').SubqueryRun} [run]
+ * @property {boolean} negated True for NOT IN.
+ * @property {SqlType} type
+ */
+
+/**
  * The result of an aggregate. It exists only while a statement is bound. The binder
  * replaces it with a column of the grouped rows before the planner sees the statement.
  * @typedef {object} BoundAggregateResult
@@ -195,7 +233,7 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
- * @typedef {BoundColumn|BoundConstant|BoundNegate|BoundNot|BoundArithmetic|BoundConcat|BoundCast|BoundCompare|BoundLogic|BoundIsNull|BoundIn|BoundCase|BoundCoalesce|BoundNullIf|BoundNullIfMissing|BoundCall|BoundAggregateResult} BoundExpression
+ * @typedef {BoundColumn|BoundConstant|BoundNegate|BoundNot|BoundArithmetic|BoundConcat|BoundCast|BoundCompare|BoundLogic|BoundIsNull|BoundIn|BoundCase|BoundCoalesce|BoundNullIf|BoundNullIfMissing|BoundCall|BoundSubqueryValue|BoundInSubquery|BoundAggregateResult} BoundExpression
  */
 
 /**
@@ -209,12 +247,16 @@ import { SQL_TYPES } from '../core/types.js';
 
 /**
  * One column of the result.
- * @typedef {object} BoundOutput
+ * @typedef {object} BoundResultColumn
  * @property {string} name The label.
- * @property {BoundExpression} expression
  * @property {SqlType} type
  * @property {boolean} nullable
  * @property {Array<import('../core/lineage.js').LineageEdge>} lineage
+ */
+
+/**
+ * One column of the result of a SELECT, with the expression that computes it.
+ * @typedef {BoundResultColumn & {expression: BoundExpression}} BoundOutput
  */
 
 /**
@@ -249,7 +291,7 @@ import { SQL_TYPES } from '../core/types.js';
  * @typedef {object} BoundSubqueryFields
  * @property {'subquery'} kind
  * @property {string} name The name that the statement gives it, or an empty text.
- * @property {BoundSelect} statement
+ * @property {BoundQuery} statement
  */
 
 /**
@@ -268,31 +310,65 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
- * A bound SELECT statement.
- *
- * Before grouping, a column index is a position in the rows that the FROM clause gives: the columns of
- * each table and each subquery, in the order in which the statement names them. In a
- * statement that groups, the outputs, the HAVING condition, and the sort keys read the
- * grouped rows instead: first one column for each GROUP BY expression, then one for each aggregate call.
- * @typedef {object} BoundSelect
- * @property {BoundRelation|null} from Null for a statement without FROM.
- * @property {BoundExpression|null} where
- * @property {{keys: Array<BoundExpression>, calls: Array<BoundAggregateCall>}|null} aggregate Null for a statement that does not group.
- * @property {BoundExpression|null} having
- * @property {Array<BoundOutput>} outputs
- * @property {Array<BoundOrder>} order
+ * What a query has besides the part that computes its rows.
+ * @typedef {object} BoundQueryFields
  * @property {number|null} limit The most rows to return, or null for no limit.
  * @property {number} offset Rows to skip before the first one returned.
- * @property {Array<import('../core/lineage.js').LineageEdge>} rowLineage The columns that decide which rows the statement returns and
+ * @property {Array<import('../core/lineage.js').LineageEdge>} rowLineage The columns that decide which rows the query returns and
  *     in which order. The lineage of every output holds them too. The names of the output are empty.
- * @property {number} relationCount How many tables and subqueries the statement reads, those of its subqueries included.
+ * @property {number} relationCount How many tables and subqueries the query reads, those of its subqueries included.
  * @property {Array<import('../core/diagnostics.js').Diagnostic>} diagnostics Notes that the binder found without reading data. A subquery
  *     holds none, because the statement around it holds its notes.
  */
 
 /**
+ * A bound SELECT.
+ *
+ * Before grouping, a column index is a position in the rows that the FROM clause gives: the columns of
+ * each table and each subquery, in the order in which the statement names them. In a
+ * statement that groups, the outputs, the HAVING condition, and the sort keys read the
+ * grouped rows instead: first one column for each GROUP BY expression, then one for each aggregate call.
+ * @typedef {object} BoundSelectFields
+ * @property {'select'} kind
+ * @property {BoundRelation|null} from Null for a statement without FROM.
+ * @property {BoundExpression|null} where
+ * @property {{keys: Array<BoundExpression>, calls: Array<BoundAggregateCall>}|null} aggregate Null for a statement that does not group.
+ * @property {BoundExpression|null} having
+ * @property {boolean} distinct True when the query returns each different row once. Every sort key is then a column of the result.
+ * @property {Array<BoundOutput>} outputs
+ * @property {Array<BoundOrder>} order
+ * @property {Array<BoundSubquery>} subqueries The subqueries in the expressions of this query, each once.
+ */
+
+/**
+ * @typedef {BoundSelectFields & BoundQueryFields} BoundSelect
+ */
+
+/**
+ * Two bound queries combined into one. UNION ALL returns the rows of the left query in their order and then those of the
+ * right query. UNION returns the first of the rows that are equal in every column.
+ * @typedef {object} BoundSetOperationFields
+ * @property {'setOperation'} kind
+ * @property {'UNION'} operator
+ * @property {boolean} all
+ * @property {BoundQueryInput} left One expression for each column of the result.
+ * @property {BoundQueryInput} right
+ * @property {Array<BoundResultColumn>} outputs
+ * @property {Array<BoundOrder>} order Every key is a column of the result.
+ */
+
+/**
+ * @typedef {BoundSetOperationFields & BoundQueryFields} BoundSetOperation
+ */
+
+/**
+ * Everything that returns rows. The property kind tells the forms apart.
+ * @typedef {BoundSelect|BoundSetOperation} BoundQuery
+ */
+
+/**
  * Lists the tables whose rows a statement reads.
- * @param {BoundSelect} statement
+ * @param {BoundQuery} statement
  * @returns {Set<string>} The names, also of the tables that only a subquery reads.
  */
 export function tablesRead(statement) {
@@ -306,24 +382,33 @@ export function tablesRead(statement) {
             visit(relation.left);
             visit(relation.right);
         } else {
-            visitStatement(relation.statement);
+            visitQuery(relation.statement);
         }
     };
-    // A query of WITH that is used twice is one object, so each statement is visited once.
-    /** @type {Set<BoundSelect>} */
+    // A query of WITH that is used twice is one object, so each query is visited once.
+    /** @type {Set<BoundQuery>} */
     const visited = new Set();
-    const visitStatement = (/** @type {BoundSelect} */ inner) => {
-        if (!visited.has(inner) && inner.from !== null) {
-            visited.add(inner);
-            visit(inner.from);
+    const visitQuery = (/** @type {BoundQuery} */ query) => {
+        if (visited.has(query)) {
+            return;
         }
+        visited.add(query);
+        if (query.kind === 'setOperation') {
+            visitQuery(query.left.query);
+            visitQuery(query.right.query);
+            return;
+        }
+        if (query.from !== null) {
+            visit(query.from);
+        }
+        query.subqueries.forEach((subquery) => visitQuery(subquery.input.query));
     };
-    visitStatement(statement);
+    visitQuery(statement);
     return names;
 }
 
 /**
- * Lists the expressions directly inside an expression.
+ * Lists the expressions directly inside an expression. The expressions of a subquery do not count, because they read other rows.
  * @param {BoundExpression} expression
  * @returns {Array<BoundExpression>}
  */
@@ -334,6 +419,7 @@ export function childrenOf(expression) {
         case 'isNull':
         case 'nullIfMissing':
         case 'cast':
+        case 'inSubquery':
             return [expression.operand];
         case 'arithmetic':
         case 'concat':
@@ -368,6 +454,7 @@ export function mapChildren(expression, replace) {
         case 'isNull':
         case 'nullIfMissing':
         case 'cast':
+        case 'inSubquery':
             return { ...expression, operand: replace(expression.operand) };
         case 'arithmetic':
         case 'concat':
@@ -428,6 +515,10 @@ export function fingerprint(expression) {
             return `${expression.lenient ? 'try cast' : 'cast'} to ${typeText(expression.type)}(${inner()})`;
         case 'call':
             return `call ${expression.entry.name}(${inner()})`;
+        case 'subqueryValue':
+            return `subquery ${expression.subquery.id}`;
+        case 'inSubquery':
+            return `${expression.negated ? 'not in' : 'in'} subquery ${expression.subquery.id}(${inner()})`;
         default:
             return `${expression.kind}(${inner()})`;
     }
@@ -458,6 +549,11 @@ export function isNullable(expression) {
         case 'logic':
         case 'in':
             return childrenOf(expression).some(isNullable);
+        case 'subqueryValue':
+            // A subquery without a row gives NULL, and EXISTS always has an answer.
+            return expression.subquery.form !== 'exists';
+        case 'inSubquery':
+            return isNullable(expression.operand) || expression.subquery.input.query.outputs[0].nullable;
         case 'case':
             return expression.otherwise === null || isNullable(expression.otherwise) || expression.branches.some((branch) => isNullable(branch.then));
         case 'coalesce':
