@@ -44,11 +44,13 @@
 // - A join computes both sides of every key once for each row of the side, and the rest of its
 //   condition only for a pair of rows whose keys are all equal. Decision record 0015 rules that.
 // - A subquery computes each of its columns, also one that the statement around it does not use.
+// - A subquery in an expression runs when a row first needs its answer, and at most once in a statement. Its answer
+//   then serves every row and every place that uses it. Decision record 0019 rules that.
 // - A statement with LIMIT 0 computes nothing for any row, so no row can fail and no
 //   diagnostic counts a row.
 //
 // The interpreter reads every row of a table. The engine may stop early for a statement
-// with LIMIT and no ORDER BY and no grouping, so the two can differ for such a statement
+// with LIMIT and no ORDER BY and no grouping, and for a subquery after EXISTS, so the two can differ for such a statement
 // in whether a later row fails and in how many rows a diagnostic counts.
 
 import { createCatalog } from '../../../src/catalog/memory-catalog.js';
@@ -67,6 +69,7 @@ import { parseStatement } from '../../../src/sql/parser.js';
 import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
 
 /** @typedef {import('../../../src/plan/bound.js').BoundExpression} BoundExpression */
+/** @typedef {import('../../../src/plan/bound.js').BoundQuery} BoundQuery */
 /** @typedef {import('../../../src/plan/bound.js').BoundSelect} BoundSelect */
 /** @typedef {import('../../../src/core/types.js').SqlType} SqlType */
 
@@ -81,6 +84,14 @@ import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
  * timestamp, or an instant is a count of microseconds. An INTERVAL is an object with its counts. A DECIMAL is
  * the whole number that is left when its decimal point is taken away.
  * @typedef {number|string|boolean|IntervalValue|null} Value
+ */
+
+/**
+ * What the interpreter keeps while it runs one statement.
+ * @typedef {object} Notes
+ * @property {number} zeroDivisors How many rows divided by zero, for the diagnostic.
+ * @property {ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>} recordsOf The rows of each table, by table name.
+ * @property {Map<import('../../../src/plan/bound.js').BoundSubquery, Array<Array<Value>>>} answers The rows of each subquery in an expression that has run.
  */
 
 /**
@@ -287,7 +298,7 @@ function hostValue(value, type) {
  * Computes one expression for one row.
  * @param {BoundExpression} expression
  * @param {ReadonlyArray<Value>} row The values that a column of the expression reads, by position.
- * @param {{zeroDivisors: number}} notes Counts what the diagnostics of the statement report.
+ * @param {Notes} notes Counts what the diagnostics of the statement report, and keeps the answers of subqueries.
  * @returns {Value}
  * @throws {TallykeetError} With the code NUMERIC_OVERFLOW for a number outside the range of its type, and
  *     INVALID_CAST for a text that CAST cannot convert.
@@ -367,6 +378,26 @@ function evaluate(expression, row, notes) {
             }
             return found === null ? null : found !== expression.negated;
         }
+        case 'subqueryValue': {
+            const rows = subqueryRows(expression.subquery, notes);
+            if (expression.subquery.form === 'exists') {
+                return rows.length > 0;
+            }
+            if (rows.length > 1) {
+                throw new TallykeetError(ERROR_CODES.CARDINALITY_VIOLATION, 'The slow interpreter met a scalar subquery with more than one row.');
+            }
+            return rows.length === 0 ? null : rows[0][0];
+        }
+        case 'inSubquery': {
+            // The rows of the subquery are the list of IN. Over an empty list IN is FALSE, also for NULL.
+            const value = compute(expression.operand);
+            /** @type {boolean|null} */
+            let found = false;
+            for (const [candidate] of subqueryRows(expression.subquery, notes)) {
+                found = or(found, value === null || candidate === null ? null : order(value, candidate) === 0);
+            }
+            return found === null ? null : found !== expression.negated;
+        }
         case 'nullif': {
             const value = compute(expression.left);
             const other = compute(expression.right);
@@ -426,6 +457,22 @@ function evaluate(expression, row, notes) {
         default:
             throw new Error(`The slow interpreter met an expression of the kind "${expression.kind}" outside the place where the binder allows it.`);
     }
+}
+
+/**
+ * Returns the rows of a subquery in an expression. The first call in a statement computes them.
+ * @param {import('../../../src/plan/bound.js').BoundSubquery} subquery
+ * @param {Notes} notes
+ * @returns {Array<Array<Value>>}
+ */
+function subqueryRows(subquery, notes) {
+    const known = notes.answers.get(subquery);
+    if (known !== undefined) {
+        return known;
+    }
+    const rows = inputRows(subquery.input, notes);
+    notes.answers.set(subquery, rows);
+    return rows;
 }
 
 /* ### Aggregates ### */
@@ -505,7 +552,7 @@ function groupName(keys) {
  * Groups rows and computes the aggregates of each group.
  * @param {NonNullable<BoundSelect['aggregate']>} grouping
  * @param {Array<Array<Value>>} rows The rows that passed WHERE.
- * @param {{zeroDivisors: number}} notes
+ * @param {Notes} notes
  * @returns {Array<Array<Value>>} One row for each group: the value of each GROUP BY expression, then the result of each aggregate call.
  */
 function group(grouping, rows, notes) {
@@ -560,16 +607,15 @@ function tableRows(relation, records) {
  * clause, and the places of the other parts hold NULL.
  * @param {import('../../../src/plan/bound.js').BoundRelation} relation
  * @param {number} width How many columns the whole FROM clause has.
- * @param {ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>} recordsOf The rows of each table, by table name.
- * @param {{zeroDivisors: number}} notes
+ * @param {Notes} notes
  * @returns {Array<Array<Value>>}
  */
-function relationRows(relation, width, recordsOf, notes) {
+function relationRows(relation, width, notes) {
     const empty = () => /** @type {Array<Value>} */ (new Array(width).fill(null));
     if (relation.kind !== 'join') {
         const rows = relation.kind === 'table'
-            ? tableRows(relation.entry, /** @type {ReadonlyArray<Record<string, unknown>>} */ (recordsOf.get(relation.entry.name)))
-            : statementRows(relation.statement, recordsOf, notes);
+            ? tableRows(relation.entry, /** @type {ReadonlyArray<Record<string, unknown>>} */ (notes.recordsOf.get(relation.entry.name)))
+            : queryRows(relation.statement, notes);
         return rows.map((values) => {
             const row = empty();
             values.forEach((value, index) => {
@@ -579,8 +625,8 @@ function relationRows(relation, width, recordsOf, notes) {
         });
     }
     const { type, keys, rest } = relation;
-    const rightSide = relationRows(relation.right, width, recordsOf, notes).map((row) => ({ row, keys: keys.map((key) => evaluate(key.right, row, notes)), paired: false }));
-    const leftSide = relationRows(relation.left, width, recordsOf, notes).map((row) => ({ row, keys: keys.map((key) => evaluate(key.left, row, notes)) }));
+    const rightSide = relationRows(relation.right, width, notes).map((row) => ({ row, keys: keys.map((key) => evaluate(key.right, row, notes)), paired: false }));
+    const leftSide = relationRows(relation.left, width, notes).map((row) => ({ row, keys: keys.map((key) => evaluate(key.left, row, notes)) }));
     /** @type {Array<Array<Value>>} */
     const joined = [];
     for (const left of leftSide) {
@@ -611,68 +657,107 @@ function relationRows(relation, width, recordsOf, notes) {
 }
 
 /**
- * Computes the rows of a SELECT that is a whole statement or a subquery.
- * @param {BoundSelect} statement
- * @param {ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>} recordsOf The rows of each table, by table name.
- * @param {{zeroDivisors: number}} notes
+ * Keeps the first of the rows that are equal in every column. Two NULLs count as equal, as in GROUP BY.
+ * @template {{values: Array<Value>}} Row
+ * @param {Array<Row>} rows
+ * @returns {Array<Row>}
+ */
+function withoutRepeats(rows) {
+    const seen = new Set();
+    return rows.filter(({ values }) => {
+        const name = groupName(values);
+        const isFirst = !seen.has(name);
+        seen.add(name);
+        return isFirst;
+    });
+}
+
+/**
+ * Applies ORDER BY, OFFSET, and LIMIT.
+ * @param {Array<{values: Array<Value>, keys: Array<Value>}>} rows Each row with the values of its sort keys.
+ * @param {BoundQuery} query The query that has the clauses.
  * @returns {Array<Array<Value>>}
  */
-function statementRows(statement, recordsOf, notes) {
-    if (statement.limit === 0) {
+function orderedAndLimited(rows, query) {
+    // The sort of JavaScript keeps rows that tie on every key in the order in which they arrived.
+    const sorted = [...rows].sort((left, right) => {
+        for (let index = 0; index < query.order.length; index += 1) {
+            const key = query.order[index];
+            const a = left.keys[index];
+            const b = right.keys[index];
+            if (a === null || b === null) {
+                if (a !== b) {
+                    return (a === null) === key.nullsFirst ? -1 : 1;
+                }
+            } else {
+                const outcome = order(a, b);
+                if (outcome !== 0) {
+                    return key.descending ? -outcome : outcome;
+                }
+            }
+        }
+        return 0;
+    });
+    return sorted.slice(query.offset, query.limit === null ? undefined : query.offset + query.limit).map((row) => row.values);
+}
+
+/**
+ * Computes the rows of a query in the types that the part around it reads.
+ * @param {import('../../../src/plan/bound.js').BoundQueryInput} input
+ * @param {Notes} notes
+ * @returns {Array<Array<Value>>}
+ */
+function inputRows(input, notes) {
+    return queryRows(input.query, notes).map((row) => input.columns.map((column) => evaluate(column, row, notes)));
+}
+
+/**
+ * Computes the rows of a query that is a whole statement or a part of one.
+ * @param {BoundQuery} query
+ * @param {Notes} notes
+ * @returns {Array<Array<Value>>}
+ */
+function queryRows(query, notes) {
+    if (query.limit === 0) {
         return [];
     }
+    if (query.kind === 'setOperation') {
+        const both = [...inputRows(query.left, notes), ...inputRows(query.right, notes)].map((values) => ({ values }));
+        const kept = query.all ? both : withoutRepeats(both);
+        return orderedAndLimited(kept.map(({ values }) => ({ values, keys: query.order.map((key) => values[key.output]) })), query);
+    }
     // A statement without FROM reads one row that has no column.
-    let rows = statement.from === null ? [[]] : relationRows(statement.from, statement.from.width, recordsOf, notes);
-    const where = statement.where;
+    let rows = query.from === null ? [[]] : relationRows(query.from, query.from.width, notes);
+    const where = query.where;
     if (where !== null) {
         rows = rows.filter((row) => evaluate(where, row, notes) === true);
     }
-    if (statement.aggregate !== null) {
-        rows = group(statement.aggregate, rows, notes);
+    if (query.aggregate !== null) {
+        rows = group(query.aggregate, rows, notes);
     }
-    const having = statement.having;
+    const having = query.having;
     if (having !== null) {
         rows = rows.filter((row) => evaluate(having, row, notes) === true);
     }
-    let results = rows.map((row) => {
-        const values = statement.outputs.map((output) => evaluate(output.expression, row, notes));
+    const results = rows.map((row) => {
+        const values = query.outputs.map((output) => evaluate(output.expression, row, notes));
         // A sort key is a column of the result or an expression of its own over the same row.
-        const keys = statement.order.map((key) => (key.expression === null ? values[key.output] : evaluate(key.expression, row, notes)));
+        const keys = query.order.map((key) => (key.expression === null ? values[key.output] : evaluate(key.expression, row, notes)));
         return { values, keys };
     });
-    if (statement.order.length > 0) {
-        // The sort of JavaScript keeps rows that tie on every key in the order in which they arrived.
-        results = [...results].sort((left, right) => {
-            for (let index = 0; index < statement.order.length; index += 1) {
-                const key = statement.order[index];
-                const a = left.keys[index];
-                const b = right.keys[index];
-                if (a === null || b === null) {
-                    if (a !== b) {
-                        return (a === null) === key.nullsFirst ? -1 : 1;
-                    }
-                } else {
-                    const outcome = order(a, b);
-                    if (outcome !== 0) {
-                        return key.descending ? -outcome : outcome;
-                    }
-                }
-            }
-            return 0;
-        });
-    }
-    return results.slice(statement.offset, statement.limit === null ? undefined : statement.offset + statement.limit).map((result) => result.values);
+    return orderedAndLimited(query.distinct ? withoutRepeats(results) : results, query);
 }
 
 /**
  * Runs one bound statement.
- * @param {BoundSelect} statement
+ * @param {BoundQuery} statement
  * @param {ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>} recordsOf The rows of each table, by table name.
  * @returns {SlowResult}
  */
 function runBound(statement, recordsOf) {
-    const notes = { zeroDivisors: 0 };
-    const rows = statementRows(statement, recordsOf, notes);
+    /** @type {Notes} */
+    const notes = { zeroDivisors: 0, recordsOf, answers: new Map() };
+    const rows = queryRows(statement, notes);
     const diagnostics = statement.diagnostics.map((diagnostic) => ({ code: diagnostic.code, count: diagnostic.count }));
     if (notes.zeroDivisors > 0) {
         diagnostics.push({ code: DIAGNOSTIC_CODES.DIVISION_BY_ZERO, count: notes.zeroDivisors });
@@ -686,7 +771,7 @@ function runBound(statement, recordsOf) {
 }
 
 /**
- * Runs one SELECT statement over tables that are arrays of plain objects.
+ * Runs one query over tables that are arrays of plain objects.
  * @param {string} sql One statement.
  * @param {Record<string, ReadonlyArray<Record<string, unknown>>>} tables The rows of each table, by table name.
  * @param {Array<unknown>|Record<string, unknown>} [params] The values of the parameters of the statement.

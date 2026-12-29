@@ -31,6 +31,7 @@ import { NULL_HANDLING } from '../core/functions.js';
 import { isNullType } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { arithmetic, compare, compareParts, concatenate, divide, isNull, logic, negate, not, nullIfMissing, splitByTruth } from './kernels.js';
+import { compileInSubquery, compileSubqueryValue } from './subqueries.js';
 import { allocateValues, constantVector, copyBytes, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, numbersOf, orderBytes, scatter, setNull, setValue, slotBytes, valueAt, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
@@ -506,6 +507,10 @@ function compilePart(expression) {
                 }
             };
         }
+        case 'subqueryValue':
+            return compileSubqueryValue(expression);
+        case 'inSubquery':
+            return compileInSubquery(expression, compileExpression(expression.operand), not);
         case 'case':
             return compileCase(expression);
         case 'coalesce':

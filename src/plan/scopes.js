@@ -25,7 +25,7 @@
 // table and subquery in it, in the order in which they are written, and an expression names
 // a column by its position in those rows. A column of USING can stand for two of them.
 
-import { ERROR_CODES, TallykeetError } from '../core/errors.js';
+import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { matchKey } from '../core/names.js';
 import { isNullType } from '../core/type-rules.js';
 import { childrenOf, mapChildren } from './bound.js';
@@ -156,6 +156,46 @@ export function findColumn(scope, qualifier, identifier) {
         return chooseColumn(scope.byName.get(key) ?? [], identifier);
     }
     return chooseColumn(findQualifier(scope, qualifier).columns.filter((column) => matchKey(column.name) === key), identifier);
+}
+
+/**
+ * The names of a query around a subquery, from the nearest query outward.
+ * @typedef {object} OuterNames
+ * @property {Scope} scope What the place in which the subquery stands can name.
+ * @property {OuterNames|null} outer The query around that one, or null.
+ */
+
+/**
+ * Finds the scope whose table a name means. The nearest query that has the column wins, as the SQL standard rules.
+ * With a table in front of the column, the nearest query that has the table wins.
+ * @param {Scope} scope The names of the query in which the name stands.
+ * @param {OuterNames|null} outer The names of the queries around it.
+ * @param {Identifier|null} qualifier The name in front of the column, or null.
+ * @param {Identifier|null} identifier The column, or null for an asterisk.
+ * @returns {Scope} The scope of the query itself when no query has the name.
+ * @throws {TallykeetError} With the code NOT_IMPLEMENTED when the name means a column of a query around the subquery.
+ */
+export function scopeOfName(scope, outer, qualifier, identifier) {
+    const inScope = (/** @type {Scope} */ candidate) => (qualifier === null
+        ? identifier !== null && candidate.byName.has(matchKey(identifier.name))
+        : candidate.relations.some((relation) => relation.key === matchKey(qualifier.name)));
+    if (inScope(scope)) {
+        return scope;
+    }
+    for (let around = outer; around !== null; around = around.outer) {
+        if (inScope(around.scope)) {
+            if (identifier !== null && findColumn(around.scope, qualifier, identifier) === undefined) {
+                // The table is known and the column is not, which the caller reports for that table.
+                return around.scope;
+            }
+            const { name, position } = /** @type {Identifier} */ (identifier ?? qualifier);
+            throw notImplemented('run a subquery that uses a column of the query around it', {
+                position,
+                suggestion: `The name "${name}" means ${identifier === null ? 'a table' : 'a column'} of the outer query. Compute the values for every key in a subquery in FROM, and join it to the outer query.`
+            });
+        }
+    }
+    return scope;
 }
 
 /**

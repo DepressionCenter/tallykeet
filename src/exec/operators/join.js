@@ -31,6 +31,7 @@
 import { NOT_READY } from '../../core/operators.js';
 import { GroupTable } from '../group-table.js';
 import { splitByTruth } from '../kernels.js';
+import { missingSubquery } from '../subqueries.js';
 import { BATCH_ROWS, concatVectors, constantVector, copyBytes, gather, gatherOrNull, isValid, slotBytes, vectorBytes } from '../vectors.js';
 
 /** @typedef {import('../../core/columns.js').Batch} Batch */
@@ -48,10 +49,20 @@ const ROWS_PER_SEARCH = 65536;
  * @property {Array<{left: CompiledExpression, right: CompiledExpression, type: import('../../core/types.js').SqlType}>} keys The
  *     equalities between the two inputs, each with the type in which the two values are compared. NULL equals nothing.
  * @property {CompiledExpression|null} rest The rest of the condition, over the output columns. It is computed only for rows with equal keys.
+ * @property {ReadonlyArray<import('../subqueries.js').SubqueryRun>} restRuns The subqueries that the rest of the condition reads.
  * @property {boolean} keepLeft True to return the left rows without a partner, with NULL in the columns of the right input.
  * @property {boolean} keepRight True to return the right rows without a partner.
  * @property {Array<{fromLeft: boolean, column: number}>} outputs Where each output column comes from.
  * @property {Array<import('../../core/columns.js').ColumnSchema>} schema The output columns.
+ */
+
+/**
+ * Pairs of rows whose keys are equal. The rest of the condition decides which of them the join returns.
+ * @typedef {object} PossiblePairs
+ * @property {number} firstRow The left row at which the search for the pairs started.
+ * @property {number} count
+ * @property {Int32Array} leftRows
+ * @property {Int32Array} rightRows
  */
 
 /**
@@ -63,7 +74,7 @@ const ROWS_PER_SEARCH = 65536;
  * @returns {Operator}
  */
 export function joinOperator(plan) {
-    const { left, right, keys, rest, keepLeft, keepRight, outputs, schema } = plan;
+    const { left, right, keys, rest, restRuns, keepLeft, keepRight, outputs, schema } = plan;
     /** @type {ExecutionContext|null} */
     let context = null;
     /** @type {'build'|'match'|'unpaired'|'done'} */
@@ -95,6 +106,9 @@ export function joinOperator(plan) {
     // The next partner of the row, as a position in rowsByGroup, or -1 when the row has not been looked at.
     let cursor = -1;
     let rowHasPartner = false;
+    // Possible pairs that wait for a subquery in the rest of the condition, and the subquery that runs.
+    /** @type {{pairs: PossiblePairs, run: import('../subqueries.js').SubqueryRun}|null} */
+    let waiting = null;
 
     /**
      * @param {ExecutionContext} executionContext
@@ -208,14 +222,11 @@ export function joinOperator(plan) {
     };
 
     /**
-     * Looks at the next possible pairs, at most one batch of them.
+     * Lists the next possible pairs, at most one batch of them.
      * @param {Batch} batch
-     * @param {ExecutionContext} executionContext
-     * @returns {Batch|typeof NOT_READY}
+     * @returns {PossiblePairs}
      */
-    const matchNext = (batch, executionContext) => {
-        /* ### List the possible pairs ### */
-
+    const listPairs = (batch) => {
         const leftRows = new Int32Array(BATCH_ROWS);
         const rightRows = new Int32Array(BATCH_ROWS);
         let count = 0;
@@ -238,6 +249,23 @@ export function joinOperator(plan) {
             leftRow += 1;
             cursor = -1;
         }
+        return { firstRow, count, leftRows, rightRows };
+    };
+
+    /**
+     * Looks at the next possible pairs.
+     * @param {Batch} batch
+     * @param {ExecutionContext} executionContext
+     * @returns {Batch|typeof NOT_READY}
+     */
+    const matchNext = (batch, executionContext) => {
+        if (waiting !== null && !waiting.run.isDone()) {
+            waiting.run.step(executionContext);
+            return NOT_READY;
+        }
+        const possible = waiting === null ? listPairs(batch) : waiting.pairs;
+        waiting = null;
+        const { firstRow, count, leftRows, rightRows } = possible;
 
         /* ### Test the rest of the condition ### */
 
@@ -247,6 +275,11 @@ export function joinOperator(plan) {
         let passes = null;
         if (rest !== null && count > 0) {
             candidates = pairs(batch, leftRows, rightRows, count, false, executionContext);
+            const run = missingSubquery([rest], restRuns, candidates, executionContext);
+            if (run !== null) {
+                waiting = { pairs: possible, run };
+                return NOT_READY;
+            }
             const split = splitByTruth(rest.evaluate(candidates, executionContext));
             if (split.trueCount < count) {
                 passes = new Uint8Array(count);
@@ -335,6 +368,7 @@ export function joinOperator(plan) {
             tableBytes = 0;
             searched = 0;
             current = null;
+            waiting = null;
             right.open(executionContext);
             left.open(executionContext);
         },
@@ -355,7 +389,7 @@ export function joinOperator(plan) {
             if (phase === 'match') {
                 if (current !== null) {
                     const joined = matchNext(current, context);
-                    if (leftRow >= current.length) {
+                    if (leftRow >= current.length && waiting === null) {
                         current = null;
                         context.release(currentBytes);
                         reservedBytes -= currentBytes;
@@ -411,6 +445,7 @@ export function joinOperator(plan) {
             rowsByGroup = new Int32Array(0);
             matchedRight = new Uint8Array(0);
             current = null;
+            waiting = null;
         }
     };
 }

@@ -19,6 +19,7 @@ These pages describe the parts of Tallykeet that exist today and the planned des
 - [Architecture](architecture.md): the layout of the repository, the stages a statement passes through, and the files to copy for a new function or operator.
 - [Technical specification and implementation plan](specification.md): the planned design of the engine, the evidence behind it, and the phased plan for building it. Most of the design is not built.
 - [Decision records](decisions/README.md): the choices that the whole engine depends on, such as value types, rules for NULL, calendars, and result labels.
+- [Design note: Correlated subqueries](design/correlated-subqueries.md): the planned way to run a subquery that uses a column of the query around it. Nothing in it is built.
 - [Check a change before you commit](how-to/check-a-change.md): the commands that check a change, and what each one looks for.
 - [Publish a version](how-to/publish-a-version.md): the steps from a new version number to a release on GitHub with the built files.
 - [Add a mathematical function](how-to/add-a-mathematical-function.md): the order of work for a function that a statistician reviews, with its fixture file and its method sheet.

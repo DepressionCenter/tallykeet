@@ -13,7 +13,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-This page describes the parts of Tallykeet that exist in the repository today. The engine can register an array of objects as a table and run a `SELECT` over tables, joins, and subqueries, from the SQL text to a result. Most of the planned design is not built. This page is for contributors and coding agents who are about to add code.
+This page describes the parts of Tallykeet that exist in the repository today. The engine can register an array of objects as a table and run a query over tables, joins, and subqueries, from the SQL text to a result. Most of the planned design is not built. This page is for contributors and coding agents who are about to add code.
 
 ### Layout of the repository
 
@@ -21,10 +21,10 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 |---|---|
 | `src/index.js` | The entry point of the package. It exports the `Database` class and the constants a host needs. |
 | `src/database.js` | The `Database` class. It registers tables and runs statements. The methods for describing a statement, for functions of the host, and for add-ins throw an error that says the part is not built. |
-| `src/statement.js` | Takes one statement through the parser, the binder, and the planner. |
+| `src/statement.js` | Takes one statement through the parser, the binder, the optimizer, and the planner. |
 | `src/core` | The interfaces and rules that the parts of the engine share. See "Shared files" below. |
 | `src/sql` | The lexer, the parser, and the description of the syntax tree |
-| `src/plan` | The binder, the planner, and the description of a bound statement |
+| `src/plan` | The binder, the optimizer, the planner, and the description of a bound statement |
 | `src/exec` | The executor: column vectors, the loops over vectors, compiled expressions, the group table, the two drivers, and the result |
 | `src/exec/operators` | One file for each plan operator |
 | `src/functions` | The function registry and the built-in functions, one family for each file |
@@ -41,6 +41,7 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | `build` | The build of the current source. `npm run build` creates it, and Git ignores it. |
 | `docs/spec` | The technical specification, one page per section. It describes the planned design. |
 | `docs/decisions` | The decisions that the whole engine depends on. |
+| `docs/design` | Design notes for parts that are planned and need a design of their own first. |
 | `docs/methods` | One method sheet for each statistical or mathematical function. |
 | `docs/templates` | Templates for a work package, a method sheet, and a fixture file. |
 | `skills` | Instructions for coding agents. `skills/project-preferences/SKILL.md` holds the rules that are specific to Tallykeet. |
@@ -51,19 +52,20 @@ The `src` folder also holds files named `code-sample-*`. They are samples of the
 
 ### Path of a statement
 
-A statement passes through five stages. Each stage has one entry function.
+A statement passes through six stages. Each stage has one entry function.
 
 | Stage | File | Work |
 |---|---|---|
 | Lexer | `src/sql/lexer.js` | Splits the text into tokens and records the line and column of each. |
 | Parser | `src/sql/parser.js` | Builds a syntax tree by recursive descent. A planned part of SQL that is not built ends with an error that names the part. |
 | Binder | `src/plan/binder.js` | Resolves each name against the catalog, gives each expression a type, checks grouping, and records lineage. It reads no data. |
+| Optimizer | `src/plan/optimizer.js` | Rewrites the bound query into one with the same outcome that takes less work. |
 | Planner | `src/plan/planner.js` | Builds a tree of operators and compiles each expression into a function that computes a whole batch. |
 | Executor | `src/exec` | Pulls batches of column vectors through the operators and collects the result. |
 
 `src/statement.js` takes a statement through these stages. It pairs the parameters with their values before the binder runs, in `src/plan/parameters.js`, and the binder treats each one as a constant. The binder also puts the time of the clock in the place of a function such as `NOW()`, from one reading for the whole statement. `SHOW`, `DESCRIBE`, and `EXPLAIN` become a small table that holds their rows, and the same executor reads it.
 
-The plan of a statement is a tree, read from the sources upward: the scans, subqueries, and joins of `FROM`, filter for `WHERE`, hash aggregate, filter for `HAVING`, project, sort, and limit. The planner leaves out a step that the statement does not need. A scan reads only the columns that the statement uses.
+The plan of a statement is a tree, read from the sources upward: the scans, subqueries, and joins of `FROM`, filter for `WHERE`, hash aggregate, filter for `HAVING`, project, distinct, sort, and limit. The planner leaves out a step that the statement does not need. A scan reads only the columns that the statement uses.
 
 ### Relations in FROM
 
@@ -73,7 +75,21 @@ A subquery is a bound statement of its own inside the statement around it. A nam
 
 The binder takes the equalities between the two sides out of the condition of a join. The operator in `src/exec/operators/join.js` holds the right side in memory, groups its rows by those keys in the hash table that `GROUP BY` uses, and looks up each row of the left side. Without an equality it compares every row with every row. [Decision 0015](decisions/0015-relations-in-from.md) has the rules.
 
-**Planned:** section 7 of the specification also designs a normalizer, an optimizer, joins by a range of time, and window functions. None of them is built.
+### Queries inside a statement
+
+A query is a `SELECT` or a set operation over two queries, in the syntax tree and in the bound form. The property `kind` tells them apart. The binder calls `bindQuery` wherever a query can stand, and the planner calls `planQuery`. `src/plan/set-operations.js` combines two bound queries: it checks the number of columns, finds the common types, and records the lineage. `UNION ALL` is the operator in `append.js`, and `UNION` and `SELECT DISTINCT` add the one in `distinct.js`.
+
+A subquery in an expression is a bound query in the list `subqueries` of the `SELECT` in which it stands. The planner gives each one a plan of its own, which runs at most once in a statement. Whether a row needs the answer is known only when the expression meets its rows. The operator of `createSubqueryGate` in `src/exec/subqueries.js` therefore stands below each operator whose expressions read a subquery. It first computes the expressions as a trial, runs each subquery that the trial asks for, and then hands on the batch.
+
+[Decision 0019](decisions/0019-set-operations-and-subqueries.md) has the rules. A subquery that uses a column of the query around it is refused, and a [design note](design/correlated-subqueries.md) describes the plan for it.
+
+### Optimizer
+
+`src/plan/optimizer.js` holds a list of rules. Each rule takes a bound `SELECT` and returns another one, or the same object when it does not apply. The stage calls the rules for every query of a statement, the inner ones first. A rule may change the time and the memory that a statement needs, and nothing else. It therefore needs a guard for the parts of an expression that can fail, and `isTotal` says whether one can. The only rule today turns an equality between two tables in `WHERE` into a key of their join.
+
+`prepareStatement` accepts a list of rules, so a test can run a statement without them. No option of the `Database` does that.
+
+**Planned:** section 7 of the specification also designs a normalizer, more rules for the optimizer, joins by a range of time, and window functions. None of them is built.
 
 ### Data in the executor
 
@@ -139,6 +155,8 @@ Each of these files is written as the example for more of its kind.
 | A diagnostic that needs no data | The note about an experimental function at the end of `bindSelect` in `src/plan/binder.js` | A code in `src/core/diagnostics.js` |
 | A statement that lists something | `listTables` in `src/statement.js` | The parser, and `bindStatement` in the same file |
 | A lineage record | The function `lineageOf` in `src/plan/binder.js` | None |
+| A rule of the optimizer | `keysFromWhere` in `src/plan/optimizer.js`, with its guard | The list `REWRITE_RULES` in the same file, and statements that the rule changes and leaves alone in `tests/engine/optimizer.test.mjs` |
+| A set operation | `UNION` in `src/plan/set-operations.js` | `planSetOperation` in the planner, `checkSetOperator`, the slow interpreter, and the statement generator |
 | An error | A call of `TallykeetError` with a code from `src/core/errors.js` | A new code for a new kind of error |
 | A function that skips an argument for some rows, or that replaces NULL | The map `MISSING_VALUE_FUNCTIONS` in `src/plan/binder.js`, which writes such a function with parts that exist | The parts themselves when a new one is needed, as in the next row |
 | A form of expression or a clause | The matching case of `evaluate` or `runBound` in `tests/harness/reference/slow-interpreter.mjs` | The parser, the binder, the executor, and the statement generator in `tests/harness/lib` |
@@ -186,6 +204,8 @@ You now know where each kind of file belongs, which stages a statement passes th
 - [Project preferences](../skills/project-preferences/SKILL.md)
 - [Decision records](decisions/README.md)
 - [Decision 0010: Versions, built files, and releases](decisions/0010-versions-and-built-files.md)
+- [Decision 0019: Set operations, DISTINCT, and subqueries in expressions](decisions/0019-set-operations-and-subqueries.md)
+- [Design note: Correlated subqueries](design/correlated-subqueries.md)
 - [Decision 0008: Parts of an expression that are computed](decisions/0008-parts-of-an-expression-that-are-computed.md)
 - [Check a change before you commit](how-to/check-a-change.md)
 - [Run the test harness](how-to/run-the-test-harness.md)

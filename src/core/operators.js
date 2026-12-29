@@ -2,7 +2,7 @@
 // src/core/operators.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-29
 // Summary: Describes a plan operator and the two drivers that run a tree of operators, one on the calling thread and one asynchronously.
 // Notes: See README file for documentation and full license information.
 //
@@ -36,6 +36,8 @@ export const NOT_READY = Symbol('not ready');
  * @property {(bytes: number) => void} release Gives reserved memory back.
  * @property {(bytes: number) => void} reserveTemporary Counts memory that is needed only until the driver has
  *     handed on the batch of the current step, such as a vector that an expression computes. Throws as reserve does.
+ * @property {(run: import('../exec/subqueries.js').SubqueryRun) => void} [needSubquery] Names a subquery whose answer an
+ *     expression reads before it is known. Only a trial has this function, whose results nobody uses.
  * @property {() => void} releaseTemporary Gives back everything that reserveTemporary counted. The driver
  *     calls it after each step. An operator that keeps such memory for longer reserves it with reserve.
  */

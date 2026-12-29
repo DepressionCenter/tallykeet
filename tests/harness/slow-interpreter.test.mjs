@@ -185,6 +185,17 @@ test('the engine and the slow interpreter agree on 1,000 generated statements th
     assert.ok(results >= 600, `Only ${results} of the 1,000 statements gave a result.`);
 });
 
+test('the engine and the slow interpreter agree on 2,000 generated statements with subqueries in expressions, DISTINCT, and UNION', async () => {
+    let results = 0;
+    for (const seed of [61, 62, 63, 64]) {
+        const tables = { m: createEdgeRows(seed, 40), s: createSideRows(seed, 14) };
+        const comparison = await compareAll(tables, take(500, createStatementGenerator(seed, { queries: true })), { everyNthAlsoAsync: 5 });
+        assertNoDifference(comparison.differing, `that seed ${seed} generated`);
+        results += comparison.results;
+    }
+    assert.ok(results >= 1200, `Only ${results} of the 2,000 statements gave a result.`);
+});
+
 test('the engine and the slow interpreter agree in a time zone whose clocks change', async () => {
     for (const [seed, timeZone] of /** @type {Array<[number, string]>} */ ([[31, 'America/Detroit'], [32, 'Australia/Lord_Howe'], [33, 'Asia/Kolkata']])) {
         const comparison = await compareAll({ m: createEdgeRows(seed, 40) }, take(200, createStatementGenerator(seed)), { timeZone });

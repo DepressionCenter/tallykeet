@@ -1,0 +1,938 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright \u00a9 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Inputs and expected results for UNION, UNION ALL, SELECT DISTINCT, subqueries in expressions, and joins whose equality stands in WHERE. All data is synthetic.",
+  "feature": "UNION and UNION ALL, SELECT DISTINCT, and subqueries in expressions",
+  "specification": "docs/decisions/0019-set-operations-and-subqueries.md",
+  "expectedValuesFrom": {
+    "reference": "PostgreSQL",
+    "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+    "call": "Each statement ran through psql in a database with the locale C, and json_build_array wrote each row, with a timestamp converted to text. The error codes of PostgreSQL stand for those of the engine as follows: 21000 for TK4001, 42601 for TK1001, 42804 for TK3001, and 42P10 for TK2005.",
+    "date": "2026-12-29",
+    "preparedBy": "The foundation author ran the reference before writing the code. No expected value was typed or changed by hand."
+  },
+  "tables": {
+    "people": {
+      "grain": "One row per person. Dan has no site, and one person has no name.",
+      "columns": ["id", "name", "site_id"],
+      "rows": [
+        [1, "Ada", 10],
+        [2, "Ben", 10],
+        [3, "Cleo", 20],
+        [4, "Dan", null],
+        [5, "Eve", 99],
+        [6, null, 20]
+      ]
+    },
+    "visits": {
+      "grain": "One row per visit. One visit has no person, one has no score, and one has no site.",
+      "columns": ["visit_id", "person_id", "site_id", "day", "score"],
+      "rows": [
+        [101, 1, 10, "2026-12-01", 4.5],
+        [102, 1, 20, "2026-12-08", null],
+        [103, 2, 10, "2026-12-01", 7.25],
+        [104, 3, 20, "2026-12-15", 0.5],
+        [105, null, 10, "2026-12-15", 9.5],
+        [106, 7, 10, "2026-12-20", 1.5],
+        [107, 3, null, "2026-12-22", 2.5],
+        [108, 1, 10, "2026-12-22", 6]
+      ]
+    },
+    "sites": {
+      "grain": "One row per site, and one row without a number.",
+      "columns": ["site_id", "city"],
+      "rows": [
+        [10, "Ann Arbor"],
+        [20, "Flint"],
+        [30, "Dearborn"],
+        [null, "unknown"]
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "union-all",
+      "title": "UNION ALL keeps every row, and the names come from the first query.",
+      "profile": "native",
+      "sql": "SELECT id AS key, name AS label FROM people UNION ALL SELECT visit_id, day FROM visits ORDER BY key",
+      "columns": ["key", "label"],
+      "expected": [
+        [1, "Ada"],
+        [2, "Ben"],
+        [3, "Cleo"],
+        [4, "Dan"],
+        [5, "Eve"],
+        [6, null],
+        [101, "2026-12-01"],
+        [102, "2026-12-08"],
+        [103, "2026-12-01"],
+        [104, "2026-12-15"],
+        [105, "2026-12-15"],
+        [106, "2026-12-20"],
+        [107, "2026-12-22"],
+        [108, "2026-12-22"]
+      ]
+    },
+    {
+      "id": "union-all-repeats",
+      "title": "UNION ALL keeps equal rows and rows that are all NULL.",
+      "profile": "native",
+      "sql": "SELECT site_id AS site FROM people UNION ALL SELECT site_id FROM sites ORDER BY site",
+      "columns": ["site"],
+      "expected": [
+        [10],
+        [10],
+        [10],
+        [20],
+        [20],
+        [20],
+        [30],
+        [99],
+        [null],
+        [null]
+      ]
+    },
+    {
+      "id": "union",
+      "title": "UNION returns each different row once, and two NULLs count as equal.",
+      "profile": "native",
+      "sql": "SELECT site_id AS site FROM people UNION SELECT site_id FROM sites ORDER BY site",
+      "columns": ["site"],
+      "expected": [
+        [10],
+        [20],
+        [30],
+        [99],
+        [null]
+      ]
+    },
+    {
+      "id": "union-same-side",
+      "title": "UNION also removes a row that one query returns twice.",
+      "profile": "native",
+      "sql": "SELECT site_id AS site FROM people UNION SELECT 10 ORDER BY site",
+      "columns": ["site"],
+      "expected": [
+        [10],
+        [20],
+        [99],
+        [null]
+      ]
+    },
+    {
+      "id": "union-distinct-word",
+      "title": "UNION DISTINCT means UNION.",
+      "profile": "native",
+      "sql": "SELECT 1 AS v UNION DISTINCT SELECT 1",
+      "columns": ["v"],
+      "expected": [
+        [1]
+      ]
+    },
+    {
+      "id": "union-two-columns",
+      "title": "Two rows are equal when every column is equal.",
+      "profile": "native",
+      "sql": "SELECT site_id AS site, person_id AS person FROM visits UNION SELECT site_id, id FROM people ORDER BY site, person",
+      "columns": ["site", "person"],
+      "expected": [
+        [10, 1],
+        [10, 2],
+        [10, 7],
+        [10, null],
+        [20, 1],
+        [20, 3],
+        [20, 6],
+        [99, 5],
+        [null, 3],
+        [null, 4]
+      ]
+    },
+    {
+      "id": "union-empty-side",
+      "title": "A query without rows adds nothing.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id > 100 UNION ALL SELECT id FROM people WHERE id < 3 ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [1],
+        [2]
+      ]
+    },
+    {
+      "id": "union-aggregate-side",
+      "title": "Each side is a query of its own, with its own groups.",
+      "profile": "native",
+      "sql": "SELECT 'people' AS source, COUNT(*) AS n FROM people UNION ALL SELECT 'visits', COUNT(*) FROM visits WHERE score > 2 ORDER BY source",
+      "columns": ["source", "n"],
+      "expected": [
+        ["people", 6],
+        ["visits", 5]
+      ]
+    },
+    {
+      "id": "union-wider-number",
+      "title": "A whole number and a number with a fraction are compared as numbers.",
+      "profile": "native",
+      "sql": "SELECT id AS v FROM people UNION SELECT score FROM visits ORDER BY v",
+      "columns": ["v"],
+      "expected": [
+        [0.5],
+        [1],
+        [1.5],
+        [2],
+        [2.5],
+        [3],
+        [4],
+        [4.5],
+        [5],
+        [6],
+        [7.25],
+        [9.5],
+        [null]
+      ]
+    },
+    {
+      "id": "union-untyped-null",
+      "title": "A column of NULL alone takes the type of the other query.",
+      "profile": "native",
+      "sql": "SELECT NULL AS v UNION ALL SELECT name FROM people WHERE id < 3 ORDER BY v",
+      "columns": ["v"],
+      "expected": [
+        ["Ada"],
+        ["Ben"],
+        [null]
+      ]
+    },
+    {
+      "id": "union-untyped-null-right",
+      "title": "NULL on the right side takes the type of the left side.",
+      "profile": "native",
+      "sql": "SELECT id AS id, name AS name FROM people WHERE id < 3 UNION ALL SELECT 9, NULL ORDER BY id",
+      "columns": ["id", "name"],
+      "expected": [
+        [1, "Ada"],
+        [2, "Ben"],
+        [9, null]
+      ]
+    },
+    {
+      "id": "union-date-text",
+      "title": "A text next to a date is read as a date.",
+      "profile": "native",
+      "sql": "SELECT DATE '2026-12-01' AS day UNION ALL SELECT '2026-11-30' ORDER BY day",
+      "columns": ["day"],
+      "expected": [
+        ["2026-11-30"],
+        ["2026-12-01"]
+      ]
+    },
+    {
+      "id": "union-text-date",
+      "title": "The date can stand on the right side.",
+      "profile": "native",
+      "sql": "SELECT '2026-12-01' AS day UNION SELECT DATE '2026-12-01'",
+      "columns": ["day"],
+      "expected": [
+        ["2026-12-01"]
+      ]
+    },
+    {
+      "id": "union-date-timestamp",
+      "title": "A date next to a timestamp stands for its midnight.",
+      "profile": "native",
+      "sql": "SELECT DATE '2026-12-01' AS moment UNION SELECT TIMESTAMP '2026-12-01 00:00:00' UNION SELECT TIMESTAMP '2026-12-01 08:30:00' ORDER BY moment",
+      "columns": ["moment"],
+      "expected": [
+        ["2026-12-01 00:00:00"],
+        ["2026-12-01 08:30:00"]
+      ]
+    },
+    {
+      "id": "union-chain-all-first",
+      "title": "A chain groups from the left, so the UNION at the end removes every repeated row.",
+      "profile": "native",
+      "sql": "SELECT 1 AS v UNION ALL SELECT 1 UNION SELECT 2 ORDER BY v",
+      "columns": ["v"],
+      "expected": [
+        [1],
+        [2]
+      ]
+    },
+    {
+      "id": "union-chain-all-last",
+      "title": "A chain groups from the left, so the UNION ALL at the end adds its rows again.",
+      "profile": "native",
+      "sql": "SELECT 1 AS v UNION SELECT 1 UNION ALL SELECT 1",
+      "columns": ["v"],
+      "expected": [
+        [1],
+        [1]
+      ]
+    },
+    {
+      "id": "union-parentheses",
+      "title": "Parentheses group the right side first.",
+      "profile": "native",
+      "sql": "SELECT 1 AS v UNION ALL (SELECT 1 UNION SELECT 1)",
+      "columns": ["v"],
+      "expected": [
+        [1],
+        [1]
+      ]
+    },
+    {
+      "id": "union-order-limit",
+      "title": "ORDER BY, LIMIT, and OFFSET at the end belong to the whole result.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people UNION ALL SELECT visit_id FROM visits ORDER BY id DESC LIMIT 3 OFFSET 1",
+      "columns": ["id"],
+      "expected": [
+        [107],
+        [106],
+        [105]
+      ]
+    },
+    {
+      "id": "union-limit-inside",
+      "title": "ORDER BY and LIMIT inside parentheses belong to one side.",
+      "profile": "native",
+      "sql": "(SELECT id AS id FROM people ORDER BY id LIMIT 2) UNION ALL (SELECT visit_id FROM visits ORDER BY visit_id DESC LIMIT 1) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [1],
+        [2],
+        [108]
+      ]
+    },
+    {
+      "id": "union-order-column-name",
+      "title": "ORDER BY finds a column of the first query by its name without an alias.",
+      "profile": "native",
+      "sql": "SELECT city FROM sites UNION SELECT name FROM people WHERE id < 3 ORDER BY city",
+      "columns": ["city"],
+      "expected": [
+        ["Ada"],
+        ["Ann Arbor"],
+        ["Ben"],
+        ["Dearborn"],
+        ["Flint"],
+        ["unknown"]
+      ]
+    },
+    {
+      "id": "union-in-from",
+      "title": "A set operation stands in FROM.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS n, MAX(q.v) AS top FROM (SELECT id AS v FROM people UNION SELECT site_id FROM sites) AS q",
+      "columns": ["n", "top"],
+      "expected": [
+        [10, 30]
+      ]
+    },
+    {
+      "id": "union-renamed",
+      "title": "A list of names after the subquery replaces the names of the first query.",
+      "profile": "native",
+      "sql": "SELECT q.a AS a FROM (SELECT id FROM people UNION SELECT site_id FROM sites) AS q (a) WHERE q.a > 4 ORDER BY a",
+      "columns": ["a"],
+      "expected": [
+        [5],
+        [6],
+        [10],
+        [20],
+        [30]
+      ]
+    },
+    {
+      "id": "union-nested-parentheses",
+      "title": "Parentheses around both sides and around the whole.",
+      "profile": "native",
+      "sql": "SELECT q.v AS v FROM ((SELECT 1 AS v) UNION ALL (SELECT 2)) AS q ORDER BY v",
+      "columns": ["v"],
+      "expected": [
+        [1],
+        [2]
+      ]
+    },
+    {
+      "id": "union-in-with",
+      "title": "A set operation stands in WITH, and the name is read twice.",
+      "profile": "native",
+      "sql": "WITH ids AS (SELECT id AS id FROM people UNION SELECT person_id FROM visits) SELECT a.id AS id, b.id AS other FROM ids AS a JOIN ids AS b ON a.id = b.id WHERE a.id > 4 ORDER BY id",
+      "columns": ["id", "other"],
+      "expected": [
+        [5, 5],
+        [6, 6],
+        [7, 7]
+      ]
+    },
+    {
+      "id": "with-before-union",
+      "title": "WITH before a set operation serves both sides.",
+      "profile": "native",
+      "sql": "WITH p AS (SELECT id AS id, site_id AS site FROM people WHERE id < 4) SELECT id AS v FROM p UNION SELECT site FROM p ORDER BY v",
+      "columns": ["v"],
+      "expected": [
+        [1],
+        [2],
+        [3],
+        [10],
+        [20]
+      ]
+    },
+    {
+      "id": "union-column-count",
+      "title": "Two queries with a different number of columns do not combine.",
+      "profile": "native",
+      "sql": "SELECT id AS id, name AS name FROM people UNION SELECT visit_id FROM visits",
+      "expectedError": "TK1001"
+    },
+    {
+      "id": "union-types",
+      "title": "A number and a text do not combine.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people UNION SELECT city FROM sites",
+      "expectedError": "TK3001"
+    },
+    {
+      "id": "whole-in-parentheses",
+      "title": "A whole statement in parentheses.",
+      "profile": "native",
+      "sql": "(SELECT id AS id FROM people WHERE id < 3) ORDER BY id DESC",
+      "columns": ["id"],
+      "expected": [
+        [2],
+        [1]
+      ]
+    },
+    {
+      "id": "distinct",
+      "title": "DISTINCT returns each value once, NULL included.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT site_id AS site FROM visits ORDER BY site",
+      "columns": ["site"],
+      "expected": [
+        [10],
+        [20],
+        [null]
+      ]
+    },
+    {
+      "id": "distinct-columns",
+      "title": "DISTINCT compares whole rows.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT site_id AS site, day AS day FROM visits ORDER BY site, day",
+      "columns": ["site", "day"],
+      "expected": [
+        [10, "2026-12-01"],
+        [10, "2026-12-15"],
+        [10, "2026-12-20"],
+        [10, "2026-12-22"],
+        [20, "2026-12-08"],
+        [20, "2026-12-15"],
+        [null, "2026-12-22"]
+      ]
+    },
+    {
+      "id": "distinct-expression",
+      "title": "DISTINCT works on the values after they are computed.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT person_id IS NULL AS missing FROM visits ORDER BY missing",
+      "columns": ["missing"],
+      "expected": [
+        [false],
+        [true]
+      ]
+    },
+    {
+      "id": "distinct-groups",
+      "title": "DISTINCT removes repeated rows of a grouped result.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT COUNT(*) AS n FROM visits GROUP BY person_id ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [1],
+        [2],
+        [3]
+      ]
+    },
+    {
+      "id": "distinct-limit",
+      "title": "LIMIT counts the rows that are left.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT site_id AS site FROM people ORDER BY site DESC NULLS LAST LIMIT 2",
+      "columns": ["site"],
+      "expected": [
+        [99],
+        [20]
+      ]
+    },
+    {
+      "id": "distinct-in-from",
+      "title": "DISTINCT in a subquery.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS n FROM (SELECT DISTINCT person_id FROM visits) AS q",
+      "columns": ["n"],
+      "expected": [
+        [5]
+      ]
+    },
+    {
+      "id": "distinct-union-all",
+      "title": "DISTINCT on one side of UNION ALL.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT site_id AS site FROM people UNION ALL SELECT DISTINCT site_id FROM people ORDER BY site",
+      "columns": ["site"],
+      "expected": [
+        [10],
+        [10],
+        [20],
+        [20],
+        [99],
+        [99],
+        [null],
+        [null]
+      ]
+    },
+    {
+      "id": "distinct-order-outside",
+      "title": "ORDER BY after DISTINCT needs a column of the result.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT site_id AS site FROM people ORDER BY name",
+      "expectedError": "TK2005"
+    },
+    {
+      "id": "scalar-where",
+      "title": "A scalar subquery in WHERE.",
+      "profile": "native",
+      "sql": "SELECT visit_id AS id FROM visits WHERE score > (SELECT AVG(score) FROM visits) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [103],
+        [105],
+        [108]
+      ]
+    },
+    {
+      "id": "scalar-select",
+      "title": "A scalar subquery in the SELECT list and in an expression.",
+      "profile": "native",
+      "sql": "SELECT id AS id, id - (SELECT MAX(id) FROM people) AS gap, (SELECT MAX(day) FROM visits) AS latest FROM people ORDER BY id",
+      "columns": ["id", "gap", "latest"],
+      "expected": [
+        [1, -5, "2026-12-22"],
+        [2, -4, "2026-12-22"],
+        [3, -3, "2026-12-22"],
+        [4, -2, "2026-12-22"],
+        [5, -1, "2026-12-22"],
+        [6, 0, "2026-12-22"]
+      ]
+    },
+    {
+      "id": "scalar-no-row",
+      "title": "A scalar subquery without a row gives NULL.",
+      "profile": "native",
+      "sql": "SELECT id AS id, (SELECT id FROM people WHERE id = 99) AS v FROM people WHERE id < 3 ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, null],
+        [2, null]
+      ]
+    },
+    {
+      "id": "scalar-null",
+      "title": "A scalar subquery whose one value is NULL gives NULL.",
+      "profile": "native",
+      "sql": "SELECT (SELECT score FROM visits WHERE visit_id = 102) AS v",
+      "columns": ["v"],
+      "expected": [
+        [null]
+      ]
+    },
+    {
+      "id": "scalar-many-rows",
+      "title": "A scalar subquery with two rows is an error.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id = (SELECT person_id FROM visits)",
+      "expectedError": "TK4001"
+    },
+    {
+      "id": "scalar-many-equal-rows",
+      "title": "Two equal rows are two rows.",
+      "profile": "native",
+      "sql": "SELECT (SELECT 1 FROM people) AS v",
+      "expectedError": "TK4001"
+    },
+    {
+      "id": "scalar-not-needed",
+      "title": "A subquery that no row needs does not run, so its rows are not counted.",
+      "profile": "native",
+      "sql": "SELECT id AS id, (SELECT id FROM people) AS v FROM people WHERE id > 100",
+      "columns": ["id", "v"],
+      "expected": []
+    },
+    {
+      "id": "scalar-guarded",
+      "title": "CASE protects a scalar subquery that would return too many rows.",
+      "profile": "native",
+      "sql": "SELECT CASE WHEN (SELECT COUNT(*) FROM people) = 1 THEN (SELECT id FROM people) ELSE 0 END AS v",
+      "columns": ["v"],
+      "expected": [
+        [0]
+      ]
+    },
+    {
+      "id": "scalar-having",
+      "title": "A scalar subquery in HAVING.",
+      "profile": "native",
+      "sql": "SELECT site_id AS site, COUNT(*) AS n FROM visits GROUP BY site_id HAVING COUNT(*) >= (SELECT COUNT(*) FROM sites) ORDER BY site",
+      "columns": ["site", "n"],
+      "expected": [
+        [10, 5]
+      ]
+    },
+    {
+      "id": "scalar-order",
+      "title": "A scalar subquery in ORDER BY.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people ORDER BY (id - (SELECT 3)) * (id - (SELECT 3)), id",
+      "columns": ["id"],
+      "expected": [
+        [3],
+        [2],
+        [4],
+        [1],
+        [5],
+        [6]
+      ]
+    },
+    {
+      "id": "scalar-aggregate-argument",
+      "title": "A scalar subquery inside an aggregate and in GROUP BY.",
+      "profile": "native",
+      "sql": "SELECT id > (SELECT 3) AS late, SUM(id + (SELECT 100)) AS total FROM people GROUP BY id > (SELECT 3) ORDER BY total",
+      "columns": ["late", "total"],
+      "expected": [
+        [false, 306],
+        [true, 315]
+      ]
+    },
+    {
+      "id": "scalar-on",
+      "title": "A scalar subquery in the condition of a left join.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p LEFT JOIN visits v ON v.person_id = p.id AND v.day = (SELECT MAX(day) FROM visits) ORDER BY id, visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, 108],
+        [2, null],
+        [3, 107],
+        [4, null],
+        [5, null],
+        [6, null]
+      ]
+    },
+    {
+      "id": "scalar-key",
+      "title": "A scalar subquery inside the key of a join.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, s.city AS city FROM people p JOIN sites s ON s.site_id = p.site_id + (SELECT 10) ORDER BY id",
+      "columns": ["id", "city"],
+      "expected": [
+        [1, "Flint"],
+        [2, "Flint"],
+        [3, "Dearborn"],
+        [6, "Dearborn"]
+      ]
+    },
+    {
+      "id": "scalar-nested",
+      "title": "A subquery inside a subquery.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id = (SELECT MIN(person_id) FROM visits WHERE score = (SELECT MAX(score) FROM visits WHERE score < (SELECT 9)))",
+      "columns": ["id"],
+      "expected": [
+        [2]
+      ]
+    },
+    {
+      "id": "scalar-union",
+      "title": "A set operation inside a scalar subquery.",
+      "profile": "native",
+      "sql": "SELECT (SELECT 1 UNION SELECT 1) AS v",
+      "columns": ["v"],
+      "expected": [
+        [1]
+      ]
+    },
+    {
+      "id": "scalar-with",
+      "title": "WITH inside a scalar subquery, and a name of WITH that a subquery reads.",
+      "profile": "native",
+      "sql": "WITH top AS (SELECT MAX(score) AS s FROM visits) SELECT visit_id AS id, (WITH low AS (SELECT MIN(score) AS s FROM visits) SELECT s FROM low) AS low FROM visits WHERE score = (SELECT s FROM top)",
+      "columns": ["id", "low"],
+      "expected": [
+        [105, 0.5]
+      ]
+    },
+    {
+      "id": "scalar-two-columns",
+      "title": "A scalar subquery returns one column.",
+      "profile": "native",
+      "sql": "SELECT (SELECT id, name FROM people WHERE id = 1) AS v",
+      "expectedError": "TK1001"
+    },
+    {
+      "id": "scalar-date",
+      "title": "A text next to a scalar subquery that gives a date is read as a date.",
+      "profile": "native",
+      "sql": "SELECT visit_id AS id FROM visits WHERE CAST(day AS DATE) = (SELECT MIN(CAST(day AS DATE)) FROM visits) AND '2026-12-02' > (SELECT MIN(CAST(day AS DATE)) FROM visits) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [101],
+        [103]
+      ]
+    },
+    {
+      "id": "in",
+      "title": "IN with a subquery whose rows hold NULL is TRUE or NULL, never FALSE.",
+      "profile": "native",
+      "sql": "SELECT id AS id, id IN (SELECT person_id FROM visits) AS seen FROM people ORDER BY id",
+      "columns": ["id", "seen"],
+      "expected": [
+        [1, true],
+        [2, true],
+        [3, true],
+        [4, null],
+        [5, null],
+        [6, null]
+      ]
+    },
+    {
+      "id": "not-in-null",
+      "title": "NOT IN over rows with NULL keeps no row.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id NOT IN (SELECT person_id FROM visits)",
+      "columns": ["id"],
+      "expected": []
+    },
+    {
+      "id": "not-in",
+      "title": "NOT IN over rows without NULL.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id NOT IN (SELECT person_id FROM visits WHERE person_id IS NOT NULL) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [4],
+        [5],
+        [6]
+      ]
+    },
+    {
+      "id": "in-null-value",
+      "title": "NULL on the left gives NULL when the subquery has rows.",
+      "profile": "native",
+      "sql": "SELECT id AS id, site_id IN (SELECT site_id FROM sites WHERE site_id IS NOT NULL) AS known FROM people ORDER BY id",
+      "columns": ["id", "known"],
+      "expected": [
+        [1, true],
+        [2, true],
+        [3, true],
+        [4, null],
+        [5, false],
+        [6, true]
+      ]
+    },
+    {
+      "id": "in-empty",
+      "title": "IN over no rows is FALSE and NOT IN is TRUE, also for NULL.",
+      "profile": "native",
+      "sql": "SELECT id AS id, site_id IN (SELECT site_id FROM sites WHERE site_id > 1000) AS a, site_id NOT IN (SELECT site_id FROM sites WHERE site_id > 1000) AS b FROM people ORDER BY id",
+      "columns": ["id", "a", "b"],
+      "expected": [
+        [1, false, true],
+        [2, false, true],
+        [3, false, true],
+        [4, false, true],
+        [5, false, true],
+        [6, false, true]
+      ]
+    },
+    {
+      "id": "in-numbers",
+      "title": "A whole number is found among numbers with a fraction.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id IN (SELECT score FROM visits) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [6]
+      ]
+    },
+    {
+      "id": "in-text",
+      "title": "IN over texts.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT day AS day FROM visits WHERE day IN (SELECT MAX(day) FROM visits)",
+      "columns": ["day"],
+      "expected": [
+        ["2026-12-22"]
+      ]
+    },
+    {
+      "id": "in-union",
+      "title": "A set operation inside IN.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id IN (SELECT 1 UNION ALL SELECT 5) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [1],
+        [5]
+      ]
+    },
+    {
+      "id": "in-parentheses",
+      "title": "A second pair of parentheses changes nothing.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id IN ((SELECT person_id FROM visits)) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [1],
+        [2],
+        [3]
+      ]
+    },
+    {
+      "id": "in-list-of-scalars",
+      "title": "Scalar subqueries inside a list of values.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id IN ((SELECT MIN(id) FROM people), (SELECT MAX(id) FROM people)) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [1],
+        [6]
+      ]
+    },
+    {
+      "id": "in-date",
+      "title": "A date on the left is found among timestamps.",
+      "profile": "native",
+      "sql": "SELECT visit_id AS id FROM visits WHERE CAST(day AS DATE) IN (SELECT TIMESTAMP '2026-12-15 00:00:00') ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [104],
+        [105]
+      ]
+    },
+    {
+      "id": "in-only-null",
+      "title": "IN over a single NULL is NULL.",
+      "profile": "native",
+      "sql": "SELECT id AS id, id IN (SELECT CAST(NULL AS INTEGER)) AS v FROM people WHERE id < 3 ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, null],
+        [2, null]
+      ]
+    },
+    {
+      "id": "in-two-columns",
+      "title": "IN needs a subquery with one column.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM people WHERE id IN (SELECT person_id, visit_id FROM visits)",
+      "expectedError": "TK1001"
+    },
+    {
+      "id": "exists",
+      "title": "EXISTS is TRUE when there is a row, whatever it holds.",
+      "profile": "native",
+      "sql": "SELECT EXISTS (SELECT NULL FROM people) AS a, EXISTS (SELECT * FROM people WHERE id > 100) AS b, NOT EXISTS (SELECT 1 FROM people WHERE id > 100) AS c",
+      "columns": ["a", "b", "c"],
+      "expected": [
+        [true, false, true]
+      ]
+    },
+    {
+      "id": "exists-where",
+      "title": "EXISTS in WHERE keeps every row or none.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS n FROM people WHERE EXISTS (SELECT 1 FROM visits WHERE score > 9) AND NOT EXISTS (SELECT 1 FROM visits WHERE score > 99)",
+      "columns": ["n"],
+      "expected": [
+        [6]
+      ]
+    },
+    {
+      "id": "exists-aggregate",
+      "title": "An aggregate without GROUP BY always has a row.",
+      "profile": "native",
+      "sql": "SELECT EXISTS (SELECT COUNT(*) FROM people WHERE id > 100) AS v",
+      "columns": ["v"],
+      "expected": [
+        [true]
+      ]
+    },
+    {
+      "id": "exists-names",
+      "title": "EXISTS accepts two columns with one name.",
+      "profile": "native",
+      "sql": "SELECT EXISTS (SELECT p.id, v.site_id, p.site_id FROM people p JOIN visits v ON p.id = v.person_id) AS v",
+      "columns": ["v"],
+      "expected": [
+        [true]
+      ]
+    },
+    {
+      "id": "comma-join",
+      "title": "An equality in WHERE between two tables that a comma separates.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p, visits v WHERE p.id = v.person_id AND v.score > 1 ORDER BY id, visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, 101],
+        [1, 108],
+        [2, 103],
+        [3, 107]
+      ]
+    },
+    {
+      "id": "comma-join-three",
+      "title": "Two equalities between three tables, in the other order.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit, s.city AS city FROM people p, visits v, sites s WHERE s.site_id = v.site_id AND v.person_id = p.id ORDER BY visit",
+      "columns": ["id", "visit", "city"],
+      "expected": [
+        [1, 101, "Ann Arbor"],
+        [1, 102, "Flint"],
+        [2, 103, "Ann Arbor"],
+        [3, 104, "Flint"],
+        [1, 108, "Ann Arbor"]
+      ]
+    },
+    {
+      "id": "comma-join-left",
+      "title": "An equality in WHERE above a left join.",
+      "profile": "native",
+      "sql": "SELECT p.id AS id, v.visit_id AS visit FROM people p LEFT JOIN visits v ON v.person_id = p.id AND v.score > 3 WHERE p.site_id = v.site_id ORDER BY visit",
+      "columns": ["id", "visit"],
+      "expected": [
+        [1, 101],
+        [2, 103],
+        [1, 108]
+      ]
+    },
+    {
+      "id": "comma-join-cross-left",
+      "title": "An equality between a table and the right side of a left join.",
+      "profile": "native",
+      "sql": "SELECT s.city AS city, p.id AS id, v.visit_id AS visit FROM sites s, people p LEFT JOIN visits v ON v.person_id = p.id WHERE s.site_id = v.site_id ORDER BY visit",
+      "columns": ["city", "id", "visit"],
+      "expected": [
+        ["Ann Arbor", 1, 101],
+        ["Flint", 1, 102],
+        ["Ann Arbor", 2, 103],
+        ["Flint", 3, 104],
+        ["Ann Arbor", 1, 108]
+      ]
+    }
+  ]
+}

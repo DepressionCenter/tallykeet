@@ -54,7 +54,7 @@ database.querySync('SELECT participant, steps FROM readings ORDER BY steps DESC'
 // [ { participant: 'P02', steps: 6100 }, { participant: 'P01', steps: 4200 } ]
 ```
 
-+ The engine runs a `SELECT` over tables, joins, and subqueries today. The [usage page](./docs/usage.md) lists the parts of SQL that run and the ones that are not built yet.
++ The engine runs queries over tables, joins, and subqueries today, and it combines queries with `UNION`. The [usage page](./docs/usage.md) lists the parts of SQL that run and the ones that are not built yet.
 
 
 

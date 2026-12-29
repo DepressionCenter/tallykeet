@@ -27,12 +27,13 @@ import { SQL_TYPES } from './core/types.js';
 import { FUNCTION_KINDS } from './core/functions.js';
 import { BINDER_FUNCTIONS, bindSelect, findRelation } from './plan/binder.js';
 import { tablesRead } from './plan/bound.js';
+import { optimizeQuery } from './plan/optimizer.js';
 import { bindParameters } from './plan/parameters.js';
-import { planSelect } from './plan/planner.js';
+import { planStatement } from './plan/planner.js';
 import { createListing } from './sources/listing.js';
 import { parseStatement } from './sql/parser.js';
 
-/** @typedef {import('./plan/bound.js').BoundSelect} BoundSelect */
+/** @typedef {import('./plan/bound.js').BoundQuery} BoundQuery */
 /** @typedef {import('./plan/binder.js').BindEnvironment} BindEnvironment */
 
 /**
@@ -131,14 +132,17 @@ function listColumns(columns) {
 /**
  * Writes the statement that returns every row of a listing.
  * @param {import('./core/catalog.js').RelationEntry} relation
- * @returns {BoundSelect}
+ * @returns {BoundQuery}
  */
 function selectAll(relation) {
     return {
+        kind: 'select',
         from: { kind: 'table', entry: relation, offset: 0, width: relation.columns.length },
         where: null,
         aggregate: null,
         having: null,
+        distinct: false,
+        subqueries: [],
         outputs: relation.columns.map(({ name, type, nullable }, index) => ({ name, type, nullable, expression: { kind: 'column', index, type, nullable }, lineage: [] })),
         order: [],
         limit: null,
@@ -153,45 +157,49 @@ function selectAll(relation) {
  * Binds a statement of any kind. A statement that lists something becomes a SELECT over a small table that holds the list.
  * @param {import('./sql/syntax.js').Statement} statement
  * @param {BindEnvironment} environment
- * @returns {{bound: BoundSelect, relations: Array<string>}} The statement, and the names of the relations whose rows it reads.
+ * @param {ReadonlyArray<import('./plan/optimizer.js').RewriteRule>|undefined} rules The rules of the optimizer, for the plan that EXPLAIN shows.
+ * @returns {{bound: BoundQuery, relations: Array<string>}} The statement, and the names of the relations whose rows it reads.
  */
-function bindStatement(statement, environment) {
-    /** @type {(listing: import('./core/catalog.js').RelationEntry) => {bound: BoundSelect, relations: Array<string>}} */
+function bindStatement(statement, environment, rules) {
+    /** @type {(listing: import('./core/catalog.js').RelationEntry) => {bound: BoundQuery, relations: Array<string>}} */
     const listed = (listing) => ({ bound: selectAll(listing), relations: [] });
     switch (statement.kind) {
-        case 'select': {
+        case 'select':
+        case 'setOperation': {
             const bound = bindSelect(statement, environment);
             return { bound, relations: [...tablesRead(bound)].sort(byName) };
         }
         case 'show':
             return listed(statement.subject === 'tables' ? listTables(environment) : listFunctions(environment));
         case 'describe':
-            return listed(listColumns(statement.target.kind === 'select'
-                ? bindSelect(statement.target, environment).outputs
-                : findRelation(statement.target, environment.catalog).columns));
+            return listed(listColumns(statement.target.kind === 'table'
+                ? findRelation(statement.target, environment.catalog).columns
+                : bindSelect(statement.target, environment).outputs));
         default: {
-            const lines = planLines(planSelect(bindSelect(statement.statement, environment)).tree);
+            const lines = planLines(planStatement(optimizeQuery(bindSelect(statement.statement, environment), rules)).tree);
             return listed(createListing('EXPLAIN', [{ name: 'plan', type: TEXT, nullable: false }], lines.map((line) => [line])));
         }
     }
 }
 
 /**
- * Parses, binds, and plans one statement. It reads no rows of a table.
+ * Parses, binds, rewrites, and plans one statement. It reads no rows of a table.
  * @param {unknown} sql One SQL statement.
  * @param {unknown} params The values of the parameters of the statement.
  * @param {BindEnvironment} environment The catalog and the functions of the session.
+ * @param {ReadonlyArray<import('./plan/optimizer.js').RewriteRule>} [rules] The rules of the optimizer. Every statement of a host runs with
+ *     all of them. A test passes an empty list to compare the outcome.
  * @returns {PreparedStatement}
  * @throws {TallykeetError} For text that is not a statement, for values that do not fit the parameters, for an
  *     unknown name, for a type mismatch, and for a part of SQL that the engine cannot run yet.
  */
-export function prepareStatement(sql, params, environment) {
+export function prepareStatement(sql, params, environment, rules) {
     if (typeof sql !== 'string') {
         throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'A statement must be text, such as "SELECT 1 AS one".');
     }
     const { statement, parameters } = parseStatement(sql);
-    const { bound, relations } = bindStatement(statement, { ...environment, parameters: bindParameters(parameters, params) });
-    const { root, tree } = planSelect(bound);
+    const { bound, relations } = bindStatement(statement, { ...environment, parameters: bindParameters(parameters, params) }, rules);
+    const { root, tree } = planStatement(optimizeQuery(bound, rules));
     const columns = bound.outputs.map((output, index) => ({
         position: index + 1,
         name: output.name,
