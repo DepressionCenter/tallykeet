@@ -25,7 +25,7 @@
 // so the work for each row happens inside those loops and no source text is generated.
 
 import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js';
-import { unreadableText } from '../core/conversions.js';
+import { conversionCanFail, conversionError } from '../core/conversions.js';
 import { internalError } from '../core/errors.js';
 import { NULL_HANDLING } from '../core/functions.js';
 import { isNullType } from '../core/type-rules.js';
@@ -259,7 +259,7 @@ function compileCast(expression) {
         const length = source.length;
         const from = /** @type {ArrayLike<number|string>} */ (source.values);
         const values = /** @type {Array<number|string>} */ (/** @type {unknown} */ (allocateValues(type, length)));
-        // A bitmap of the result's own, which exists once a text that cannot be converted becomes NULL.
+        // A bitmap of the result's own, which exists once a value that cannot be converted becomes NULL.
         /** @type {Uint8Array|null} */
         let ownValidity = null;
         for (let row = 0; row < length; row += 1) {
@@ -272,15 +272,14 @@ function compileCast(expression) {
                 continue;
             }
             if (!lenient) {
-                throw unreadableText(type);
+                throw conversionError(operand.type, type);
             }
             ownValidity = ownValidity ?? (source.validity === null ? createValidity(length, true) : source.validity.slice());
             setNull(ownValidity, row);
         }
         return makeVector(type, /** @type {any} */ (values), ownValidity ?? source.validity, length);
     };
-    // Only a text can fail to convert.
-    const total = operand.total && (lenient || operand.type.name !== SQL_TYPES.TEXT);
+    const total = operand.total && (lenient || !conversionCanFail(operand.type, type));
     if (expression.operand.kind !== 'constant') {
         return { type, total, evaluate: (batch, context) => convertVector(operand.evaluate(batch, context)) };
     }

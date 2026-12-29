@@ -28,7 +28,8 @@
 
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { isBlankText, MISSING_LEVELS } from '../core/missing-values.js';
-import { BOOLEAN, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER } from '../core/type-rules.js';
+import { largestDecimal } from '../core/decimals.js';
+import { BOOLEAN, isDecimal, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER, typeText } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { allocateValues, createValidity, intersectValidity, isValid, makeVector, numbersOf, orderColumnsOf, setNull, setValid, textsOf } from './vectors.js';
 
@@ -45,8 +46,8 @@ import { allocateValues, createValidity, intersectValidity, isValid, makeVector,
  */
 export function overflowError(operator, type) {
     return new TallykeetError(ERROR_CODES.NUMERIC_OVERFLOW,
-        `A result of ${operator} is too large for the type ${type.name}.`,
-        { suggestion: type.name === SQL_TYPES.INTEGER ? 'To compute with larger numbers, multiply one side by 1e0. The result is then a DOUBLE.' : undefined });
+        `A result of ${operator} is too large for the type ${typeText(type)}.`,
+        { suggestion: isDecimal(type) ? 'To compute with larger numbers, convert one side with CAST(column_name AS DOUBLE).' : type.name === SQL_TYPES.INTEGER ? 'To compute with larger numbers, multiply one side by 1e0. The result is then a DOUBLE.' : undefined });
 }
 
 /**
@@ -55,18 +56,21 @@ export function overflowError(operator, type) {
  * @returns {number} The largest size of a value, or Infinity for DOUBLE.
  */
 function exactLimitOf(type) {
+    if (isDecimal(type)) {
+        return largestDecimal(type);
+    }
     return type.name === SQL_TYPES.INTEGER ? MAX_INTEGER : type.name === SQL_TYPES.BIGINT ? MAX_EXACT_BIGINT : Infinity;
 }
 
 /**
- * Adds, subtracts, or multiplies two numeric vectors.
+ * Adds, subtracts, or multiplies two numeric vectors. Two DECIMAL vectors have one scale, and they are only added or subtracted.
  * @param {'+'|'-'|'*'} operator
  * @param {ColumnVector} left
  * @param {ColumnVector} right
- * @param {SqlType} type The type of the result: INTEGER, BIGINT, or DOUBLE.
+ * @param {SqlType} type The type of the result: INTEGER, BIGINT, DECIMAL, or DOUBLE.
  * @returns {ColumnVector}
  * @throws {TallykeetError} With the code NUMERIC_OVERFLOW when a row that is not NULL has a
- *     result outside the range of INTEGER, or outside the range that BIGINT holds exactly.
+ *     result outside the range of INTEGER or DECIMAL, or outside the range that BIGINT holds exactly.
  */
 export function arithmetic(operator, left, right, type) {
     const length = left.length;
@@ -153,11 +157,13 @@ export function negate(operand) {
     const values = numbersOf(operand);
     const out = /** @type {Int32Array|Float64Array} */ (allocateValues(operand.type, length));
     const isInteger = operand.type.name === SQL_TYPES.INTEGER;
+    const isScaled = isDecimal(operand.type);
     for (let row = 0; row < length; row += 1) {
         if (isInteger && values[row] === MIN_INTEGER && isValid(operand.validity, row)) {
             throw overflowError('-', operand.type);
         }
-        out[row] = -values[row];
+        // A DECIMAL never holds a negative zero, and a subtraction from zero gives none.
+        out[row] = isScaled ? 0 - values[row] : -values[row];
     }
     return makeVector(operand.type, out, operand.validity, length);
 }

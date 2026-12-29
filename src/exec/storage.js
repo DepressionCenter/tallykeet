@@ -77,7 +77,7 @@ function orderOfIntervals(vector) {
     const wholeDays = new Float64Array(length);
     const restOfDay = new Float64Array(length);
     for (let row = 0; row < length; row += 1) {
-        // The operator % is exact. A division of the microseconds would round close to a whole day.
+        // The operator % is exact, and so is the division below, because its first number is a multiple of a day.
         const passed = micros[row] % MICROS_PER_DAY;
         const rest = passed < 0 ? passed + MICROS_PER_DAY : passed;
         wholeDays[row] = months[row] * DAYS_PER_COMPARED_MONTH + days[row] + (micros[row] - rest) / MICROS_PER_DAY;

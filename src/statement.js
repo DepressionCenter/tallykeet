@@ -22,7 +22,7 @@
 
 import { ERROR_CODES, TallykeetError } from './core/errors.js';
 import { matchKey } from './core/names.js';
-import { BIGINT, BOOLEAN, INTEGER, TEXT } from './core/type-rules.js';
+import { BIGINT, BOOLEAN, INTEGER, TEXT, typeText } from './core/type-rules.js';
 import { SQL_TYPES } from './core/types.js';
 import { FUNCTION_KINDS } from './core/functions.js';
 import { BINDER_FUNCTIONS, bindSelect, findRelation } from './plan/binder.js';
@@ -125,7 +125,7 @@ function listColumns(columns) {
         { name: 'name', type: TEXT, nullable: false },
         { name: 'type', type: TEXT, nullable: false },
         { name: 'nullable', type: BOOLEAN, nullable: false }
-    ], columns.map((column, index) => [index + 1, column.name, column.type.name, column.nullable]));
+    ], columns.map((column, index) => [index + 1, column.name, typeText(column.type), column.nullable]));
 }
 
 /**

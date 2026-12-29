@@ -25,7 +25,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { INTEGER, INTERVAL, NULL_TYPE, TEXT } from '../../src/core/type-rules.js';
+import { BOOLEAN, INTEGER, INTERVAL, NULL_TYPE, TEXT } from '../../src/core/type-rules.js';
+import { compileExpression } from '../../src/exec/expressions.js';
 import { compareParts } from '../../src/exec/kernels.js';
 import { GroupTable } from '../../src/exec/group-table.js';
 import { concatVectors, constantVector, copyBytes, gather, gatherOrNull, isValid, numbersOf, orderBytes, orderColumnsOf, scatter, setValue, sliceVector, slotBytes, valueAt, vectorBytes } from '../../src/exec/vectors.js';
@@ -143,6 +144,17 @@ test('two intervals are equal when a month counts as 30 days and a day as 24 hou
     const withNull = compareParts('=', vectorOf([null, interval(0, 0, 0)]), vectorOf([interval(0, 0, 0), interval(0, 0, 0)]));
     assert.equal(isValid(withNull.validity, 0), false);
     assert.equal(isValid(withNull.validity, 1), true);
+});
+
+test('a comparison of intervals counts the columns that order both sides toward the memory limit', () => {
+    const column = (/** @type {number} */ index) => /** @type {const} */ ({ kind: 'column', index, type: INTERVAL, nullable: true });
+    const comparison = compileExpression({ kind: 'compare', operator: '<', left: column(0), right: column(1), type: BOOLEAN });
+    let counted = 0;
+    const context = /** @type {any} */ ({ reserveTemporary: (/** @type {number} */ bytes) => { counted += bytes; } });
+    const columns = [vectorOf([interval(0, 1, 0), null]), vectorOf([interval(1, 0, 0), interval(1, 0, 0)])];
+    assert.deepEqual(valuesOf(comparison.evaluate({ length: 2, columns }, context)), [true, null]);
+    // Two sides with 16 bytes for each of two rows, and the answers with one byte for each row and a bitmap.
+    assert.equal(counted, 2 * 2 * 16 + 2 + 1);
 });
 
 test('the group table shows the first interval of each group and counts what it keeps', () => {

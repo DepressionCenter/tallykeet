@@ -78,7 +78,8 @@ import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
 /**
  * One value of a row. NULL is null, a number of any numeric type is a JavaScript number,
  * and a BOOLEAN is true or false. A date is a count of days since 1970-01-01, and a time, a
- * timestamp, or an instant is a count of microseconds. An INTERVAL is an object with its counts.
+ * timestamp, or an instant is a count of microseconds. An INTERVAL is an object with its counts. A DECIMAL is
+ * the whole number that is left when its decimal point is taken away.
  * @typedef {number|string|boolean|IntervalValue|null} Value
  */
 
@@ -87,7 +88,7 @@ import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
  * @typedef {object} SlowResult
  * @property {Array<{name: string, type: string}>} columns The label and the SQL type name of each column.
  * @property {Array<Array<Value|Date>>} rows The rows in order. Each row lists its values in the order of the columns. An
- *     instant is a JavaScript Date, and a date, a time, a timestamp, or an interval is text, as in a result of the engine.
+ *     instant is a JavaScript Date, and a date, a time, a timestamp, an interval, or a DECIMAL is text, as in a result of the engine.
  * @property {Array<{code: string, count: number}>} diagnostics The code of each diagnostic and the number of rows it counts.
  * @property {boolean} ordered True when the statement has ORDER BY, so that the order of the rows is part of the result.
  */
@@ -112,10 +113,10 @@ function isNullType(type) {
 
 /**
  * @param {SqlType} type
- * @returns {boolean} True for INTEGER and BIGINT, the two types that hold whole numbers only.
+ * @returns {boolean} True for INTEGER, BIGINT, and DECIMAL, the types that compute exactly with whole numbers.
  */
 function isWhole(type) {
-    return type.name === SQL_TYPES.INTEGER || type.name === SQL_TYPES.BIGINT;
+    return type.name === SQL_TYPES.INTEGER || type.name === SQL_TYPES.BIGINT || type.name === SQL_TYPES.DECIMAL;
 }
 
 /**
@@ -129,12 +130,13 @@ function overflow() {
 /**
  * Checks an exact whole number against the range of its type.
  * @param {bigint} exact
- * @param {SqlType} type INTEGER or BIGINT.
+ * @param {SqlType} type INTEGER, BIGINT, or DECIMAL. The range of a DECIMAL ends at a nine for each of its digits.
  * @returns {number} The same number as a JavaScript number.
  * @throws {TallykeetError} With the code NUMERIC_OVERFLOW when the number is outside the range.
  */
 function wholeResult(exact, type) {
-    const range = type.name === SQL_TYPES.INTEGER ? INTEGER_RANGE : BIGINT_RANGE;
+    const nines = 10n ** BigInt(type.precision ?? 0) - 1n;
+    const range = type.name === SQL_TYPES.DECIMAL ? { lowest: -nines, highest: nines } : type.name === SQL_TYPES.INTEGER ? INTEGER_RANGE : BIGINT_RANGE;
     if (exact < range.lowest || exact > range.highest) {
         throw overflow();
     }
@@ -259,6 +261,13 @@ function hostValue(value, type) {
         return { date: text.slice(0, 10), time: text.slice(11, 19) + (fraction === '' ? '' : `.${fraction}`) };
     };
     switch (type.name) {
+        case SQL_TYPES.DECIMAL: {
+            // The digits before the point are the whole part of the division by 10 to the power of the scale, and the rest follows it.
+            const unit = 10n ** BigInt(type.scale ?? 0);
+            const size = BigInt(value) < 0n ? -BigInt(value) : BigInt(value);
+            const rest = unit === 1n ? '' : `.${String(unit + (size % unit)).slice(1)}`;
+            return `${value < 0 ? '-' : ''}${size / unit}${rest}`;
+        }
         case SQL_TYPES.DATE:
             return isoText(value * 86400000000).date;
         case SQL_TYPES.TIME:
@@ -280,7 +289,7 @@ function hostValue(value, type) {
  * @param {ReadonlyArray<Value>} row The values that a column of the expression reads, by position.
  * @param {{zeroDivisors: number}} notes Counts what the diagnostics of the statement report.
  * @returns {Value}
- * @throws {TallykeetError} With the code NUMERIC_OVERFLOW for a whole number outside the range of its type, and
+ * @throws {TallykeetError} With the code NUMERIC_OVERFLOW for a number outside the range of its type, and
  *     INVALID_CAST for a text that CAST cannot convert.
  */
 function evaluate(expression, row, notes) {
@@ -392,11 +401,12 @@ function evaluate(expression, row, notes) {
             return blank ? null : value;
         }
         case 'cast': {
-            // A conversion has one definition, as a scalar function has. The fixtures of the date types judge it.
+            // A conversion has one definition, as a scalar function has. The fixtures of the date types and of DECIMAL judge it.
             const value = compute(expression.operand);
             const converted = value === null ? null : expression.convert(value);
             if (converted === undefined && !expression.lenient) {
-                throw new TallykeetError(ERROR_CODES.INVALID_CAST, 'The slow interpreter met a text that names no value of the type.');
+                const code = expression.operand.type.name === SQL_TYPES.TEXT ? ERROR_CODES.INVALID_CAST : ERROR_CODES.NUMERIC_OVERFLOW;
+                throw new TallykeetError(code, 'The slow interpreter met a value that has no counterpart in the type.');
             }
             return converted ?? null;
         }

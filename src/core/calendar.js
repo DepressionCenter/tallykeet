@@ -251,7 +251,7 @@ function offsetAt(text, start) {
  * @param {string} text
  * @returns {string} The text itself when it has no such space.
  */
-function withoutSpaces(text) {
+export function withoutSpaces(text) {
     let start = 0;
     let end = text.length;
     while (start < end && text.charCodeAt(start) === CODE_SPACE) {

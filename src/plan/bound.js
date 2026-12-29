@@ -25,7 +25,9 @@
 // a column is a position in the rows that the expression reads, and a function is an
 // entry of the registry. The planner and the executor read only bound shapes.
 
+import { conversionCanFail } from '../core/conversions.js';
 import { isBlankText, MISSING_LEVELS } from '../core/missing-values.js';
+import { typeText } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 
 /** @typedef {import('../core/types.js').SqlType} SqlType */
@@ -408,7 +410,7 @@ export function fingerprint(expression) {
                 // The type is part of the name, because one parameter can stand for a text in one place and for a date in another.
                 return `parameter ${typeof expression.parameter} ${expression.parameter} as ${expression.type.name}`;
             }
-            return `${expression.type.name} ${typeof expression.value === 'number' ? String(expression.value) : JSON.stringify(expression.value)}`;
+            return `${typeText(expression.type)} ${typeof expression.value === 'number' ? String(expression.value) : JSON.stringify(expression.value)}`;
         case 'aggregate':
             return `aggregate ${expression.index}`;
         case 'arithmetic':
@@ -423,7 +425,7 @@ export function fingerprint(expression) {
         case 'nullIfMissing':
             return `null if ${expression.level}(${inner()})`;
         case 'cast':
-            return `${expression.lenient ? 'try cast' : 'cast'} to ${expression.type.name}(${inner()})`;
+            return `${expression.lenient ? 'try cast' : 'cast'} to ${typeText(expression.type)}(${inner()})`;
         case 'call':
             return `call ${expression.entry.name}(${inner()})`;
         default:
@@ -448,8 +450,7 @@ export function isNullable(expression) {
             // A division by zero gives NULL under the native profile.
             return expression.operator === '/' || isNullable(expression.left) || isNullable(expression.right);
         case 'cast':
-            // Only a text can be a value that has no counterpart in the other type.
-            return isNullable(expression.operand) || (expression.lenient && expression.operand.type.name === SQL_TYPES.TEXT);
+            return isNullable(expression.operand) || (expression.lenient && conversionCanFail(expression.operand.type, expression.type));
         case 'negate':
         case 'not':
         case 'concat':
