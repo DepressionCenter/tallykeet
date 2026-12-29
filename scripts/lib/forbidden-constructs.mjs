@@ -2,7 +2,7 @@
 // scripts/lib/forbidden-constructs.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Finds constructs that the engine's source must not contain, such as generated code, use of a document, network requests, and imports of outside packages.
 // Notes: See README file for documentation and full license information.
 //
@@ -57,7 +57,8 @@ export const RULES = Object.freeze([
 ]);
 
 // The required file header has one line with the copyright sign. No other line may hold a character outside ASCII.
-const COPYRIGHT_LINE = /^\/\/ Copyright \u00A9 /;
+// In a built file, the header is one block comment, so its lines do not start with slashes.
+const COPYRIGHT_LINES = Object.freeze({ source: /^\/\/ Copyright \u00A9 /, bundle: /^Copyright \u00A9 [\x20-\x7E]*$/ });
 
 // Characters after which a slash starts a regular expression and not a division.
 const BEFORE_REGEX = new Set(['(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '+', '-', '*', '%', '<', '>', '~', '^', '']);
@@ -149,7 +150,7 @@ export function maskSource(source) {
  * Finds forbidden constructs in one file.
  * @param {string} source The text of the file.
  * @param {string} file The file name, for the findings.
- * @param {{bundle?: boolean}} [options] Set bundle for a built file, which has no header and no imports.
+ * @param {{bundle?: boolean}} [options] Set bundle for a built file, which has no imports.
  * @returns {Array<Finding>} One finding per match, in file order. Empty when the file is acceptable.
  */
 export function findForbiddenConstructs(source, file, options = {}) {
@@ -167,7 +168,7 @@ export function findForbiddenConstructs(source, file, options = {}) {
         }
     }
     source.split('\n').forEach((line, index) => {
-        if (/[^\x00-\x7F]/.test(line) && !COPYRIGHT_LINE.test(line)) {
+        if (/[^\x00-\x7F]/.test(line) && !COPYRIGHT_LINES[kind].test(line)) {
             findings.push({ file, line: index + 1, rule: 'non-ascii', message: 'The line has a character outside ASCII. Source files use ASCII only, apart from the copyright line of the header.' });
         }
     });

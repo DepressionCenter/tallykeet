@@ -30,7 +30,7 @@ import { createContext, runInContext } from 'node:vm';
 import * as source from '../../src/index.js';
 import { buildAll, OUTPUT_FILES, readVersion } from '../../scripts/build.mjs';
 import { differentFiles } from '../../scripts/check-release.mjs';
-import { RELEASE_FOLDER, REPOSITORY_ROOT } from '../../scripts/lib/source-files.mjs';
+import { listSourceFiles, RELEASE_FOLDER, REPOSITORY_ROOT } from '../../scripts/lib/source-files.mjs';
 
 const TEST_VERSION = '9.8.7';
 let folder = '';
@@ -81,12 +81,36 @@ async function checkEngine(engine) {
     assert.throws(() => database.querySync('SELECT nothing FROM readings'), (/** @type {any} */ error) => error instanceof engine.TallykeetError && error.code === 'TK2002');
 }
 
+/**
+ * Writes the header that a built file has to start with. The license text comes from AGENTS.md, which rules
+ * the header, and not from the sample that the build reads.
+ * @param {typeof OUTPUT_FILES[number]} output
+ * @returns {string} The header without the end of its comment.
+ */
+function expectedHeader(output) {
+    const rules = readFileSync(join(REPOSITORY_ROOT, 'AGENTS.md'), 'utf8');
+    const start = rules.indexOf('    This file is part of Tallykeet');
+    const lastLine = '    limitations under the License.';
+    const standard = rules.slice(start, rules.indexOf(lastLine, start) + lastLine.length).replace(/^ {4}/gm, '');
+    const headers = listSourceFiles().map((path) => readFileSync(path, 'utf8'));
+    const fieldOf = (/** @type {string} */ header, /** @type {RegExp} */ pattern) => /** @type {RegExpExecArray} */ (pattern.exec(header))[1];
+    const dates = headers.map((header) => fieldOf(header, /Last Modified: (.*)/));
+    const authors = new Set(headers.flatMap((header) => fieldOf(header, /Author\(s\): (.*)\./).split('; ')));
+    return `/*!\n${standard}\n`
+        .replace('< CLASS, MODULE OR FILE NAME >', output.file)
+        .replace('First Last; First Last.', `${[...authors].join('; ')}.`)
+        .replace('Created: YYYY-MM-DD', `Created: ${output.created}`)
+        .replace('Last Modified: YYYY-MM-DD', `Last Modified: ${dates.sort().at(-1)}`)
+        .replace('< SUMMARY OF WHAT THIS FILE OR MODULE DOES >', `Tallykeet ${TEST_VERSION}, an SQL engine for data analysis, ${output.description}.`)
+        .replace('YYYY', '2026-2027');
+}
+
 for (const output of OUTPUT_FILES) {
     test(`the build writes ${output.file}, which runs and states the version it was given`, async () => {
         const path = join(folder, output.file);
         const engine = await load(path, output.format);
         assert.equal(engine.ENGINE_VERSION, TEST_VERSION);
-        assert.ok(readFileSync(path, 'utf8').startsWith(`/*! Tallykeet ${TEST_VERSION}. Copyright`));
+        assert.equal(readFileSync(path, 'utf8').split('*/')[0], expectedHeader(output));
         await checkEngine(engine);
     });
 

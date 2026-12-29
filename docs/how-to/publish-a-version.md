@@ -44,6 +44,8 @@ A version has three numbers. Raise the last one for a correction, the middle one
 | `tallykeet.iife.min.js` | The same script in minified form |
 | `SHA256SUMS` | A checksum for each file, with which a person can check a download |
 
+The build starts each of the four JavaScript files with the standard file header of this repository. The header names the file and the version, and it has the full license notice. Its "Last Modified" date is the latest date in the headers of the source files, and not the day of the build, so the same source always gives the same files.
+
 ### A failed release workflow
 
 The workflow is named "Release files", and you find its runs in the Actions tab. When it fails, it attaches nothing and says why.
