@@ -206,7 +206,7 @@ export function edfImporter() {
 
 | Kind | Supplied by the add-in | Use by a query or a host |
 |---|---|---|
-| Importer | `open(input, options)`, which returns a schema and batches of columns | `read_edf('night1')` in SQL over a handle that the host registered, or `db.import(handle, { format: 'edf' })` |
+| Importer | `open(input, options)`, which returns a schema and batches of columns | `read_edf('night1')` in SQL over a handle that the host registered, or `db.import(name, input, { format: 'edf' })` |
 | Exporter | `write(result, options)`, which returns text, bytes, or a stream | `result.export('csv', options)`, or `COPY (query) TO sink (FORMAT csv)` where the sink is a handle that the host registered |
 | Connector | The relation provider of section 14.9 | A schema name in SQL, such as `warehouse.visits`, and `REMOTE_QUERY` |
 | Function pack | Scalar, aggregate, and table functions with their signatures | Called by name, under the rules of section 10 |

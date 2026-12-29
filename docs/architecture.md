@@ -28,8 +28,9 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | `src/exec` | The executor: column vectors, the loops over vectors, compiled expressions, the group table, the two drivers, and the result |
 | `src/exec/operators` | One file for each plan operator |
 | `src/functions` | The function registry and the built-in functions, one family for each file |
+| `src/addins` | The store of installed add-ins, the checked import, and the importers that ship with the engine |
 | `src/catalog` | The catalog of one session, which lives in memory |
-| `src/sources` | The source that reads an array of objects as a table |
+| `src/sources` | The source that reads an array of objects as a table, and the source for a table that the engine holds as batches of columns |
 | `tests/engine` | Tests of the files under `src`. |
 | `tests/fixtures` | Fixture files, each with inputs and the results that a reference gave. A test runs every file. |
 | `tests/harness` | SQL probes with known answers, the speed benchmark, and the slow interpreter. See [Run the test harness](how-to/run-the-test-harness.md). |
@@ -74,6 +75,14 @@ The plan of a statement is a chain, read from the source upward: scan, filter fo
 - Each part of an expression counts the vector that it computes for a batch toward the memory limit, through `reserveTemporary` of the context. New text counts in full. Text that a part only passes on counts as one slot for each row. The driver gives this memory back after each step.
 - A scan request carries a function named `reserve`. A source that keeps storage of its own calls it with the size of the columns that the scan reads, before it builds any of them. The source for an array of objects counts a column in every statement that reads it, so a statement counts the same memory every time it runs.
 
+### Add-ins and imports
+
+An add-in is code that a host passes to the `Database`. `src/addins/registry.js` checks its interface version and the capabilities that it needs before it calls the add-in, and it keeps what the add-in supplies only when the whole installation succeeds. The importers that ship with the engine are add-ins too, so the engine's own code depends on the interface that a host uses.
+
+An import does not go through a plan. `src/addins/import.js` runs the importer, checks the schema and every batch, copies each column, and counts the input and the copies toward the memory limit. An importer counts what it holds in between through the context that it gets. The `Database` then stores the batches behind the source in `src/sources/column-batches.js`, and a statement scans them like any other table.
+
+**Planned:** section 14 of the specification also designs exporters, connectors, function packs, and table functions such as `read_csv`. None of them is built.
+
 ### Two drivers
 
 `querySync` runs a plan to its end on the calling thread. `query` runs the same operators and pauses about every 16 milliseconds, so that other work can run and a request to cancel can arrive. Both drivers check for cancellation and the time limit after the plan opens and after every call of an operator, also the call that reports the end of the rows. A statement that passed its time limit fails even when its result is complete.
@@ -104,6 +113,7 @@ Each of these files is written as the example for more of its kind.
 |---|---|---|
 | A scalar function | An entry of `src/functions/text.js` | None for a function in an existing family. A new family file needs one line in `src/functions/builtins.js`. |
 | A statistical or mathematical function | The entry of `INV_LOGIT` in `src/functions/math.js`, after its fixture file and its method sheet | None in the engine. [Add a mathematical function](how-to/add-a-mathematical-function.md) has the steps. |
+| An importer for a file format | `src/addins/json-lines.js` | One line in the constructor of the `Database`. [Add an importer](how-to/add-an-importer.md) has the rules. |
 | An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | A definition in the slow interpreter, and a call in the statement generator |
 | An operator that works one batch at a time | `src/exec/operators/filter.js` | The planner |
 | An operator that reads all of its input first | `src/exec/operators/aggregate.js` | The planner |

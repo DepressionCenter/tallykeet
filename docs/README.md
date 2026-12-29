@@ -22,6 +22,8 @@ These pages describe the parts of Tallykeet that exist today and the planned des
 - [Check a change before you commit](how-to/check-a-change.md): the commands that check a change, and what each one looks for.
 - [Add a mathematical function](how-to/add-a-mathematical-function.md): the order of work for a function that a statistician reviews, with its fixture file and its method sheet.
 - [Method sheet of INV_LOGIT](methods/inv-logit.md): the method of the first mathematical function, which is the example for later ones.
+- [Verification of functions](function-verification.md): every SQL function of the engine, the checks that it has passed, and the checks for which help is wanted.
+- [Add an importer](how-to/add-an-importer.md): the parts of an importer for a file format, and the checks that the engine runs on what it returns.
 - [Run the test harness](how-to/run-the-test-harness.md): commands for the SQL probes and the speed benchmark, the meaning of their output, and the comparison with the slow interpreter.
 - [Templates](templates/README.md): starting points for a work-package brief, a method sheet, and a fixture file.
 - [Documentation template](doc-template.md): starting structure for a knowledge base page.

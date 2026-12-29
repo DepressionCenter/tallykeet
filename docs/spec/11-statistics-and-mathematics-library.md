@@ -128,7 +128,7 @@ The label has to reach the person who reads a number, so it appears in five plac
 - `SHOW FUNCTIONS` has a status column.
 - A result that used an experimental function has a diagnostic that names the function, as section 7.13 describes for other diagnostics. A host can show it next to a chart or a table.
 - The reproducibility manifest of section 13.4 lists each statistical function with its status and the version of its method sheet.
-- A session setting, `allow_experimental`, can be turned off by a host that wants only reviewed functions. A query that needs an experimental function then fails when it is bound, with a message that names the function.
+- A session setting, `allow_experimental`, can be turned off by a host that wants only reviewed functions. In JavaScript it is the option `allowExperimental` of the `Database`. A query that needs an experimental function then fails when it is bound, with a message that names the function.
 
 A function moves to `reviewed` one at a time. A change to its method or its defaults returns it to `experimental` until the new method sheet is signed. The statistician's time never blocks a merge, because a function can ship as experimental, and the orchestrator collects finished method sheets into a packet for review, separate from the maintainer's weekly packet.
 

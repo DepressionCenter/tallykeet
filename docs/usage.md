@@ -73,6 +73,27 @@ result.toRows();
 
 If you change the data of a table in place and do not call `touch`, a later statement can stop with the error code `TK6001`.
 
+### Import JSON Lines
+
+`import(name, input, { format: 'jsonl' })` reads JSON Lines, a text format with one JSON object on each line, and keeps the rows as a table. You give it the content of the file as text, as a `Uint8Array`, or as a stream of `Uint8Array` pieces. The engine never opens a file or an address itself.
+
+```js
+const text = '{"id": 1, "site": "north"}\n{"id": 2, "site": null}\n';
+const imported = await database.import('visits', text, { format: 'jsonl' });
+console.log(imported.rowCount);
+// 2
+console.log(database.querySync('SELECT COUNT(*) AS n FROM visits WHERE site IS NULL').toRows());
+// [ { n: 1 } ]
+```
+
+- The types of the columns follow the table under "Register data". A key that a line lacks is NULL.
+- The engine keeps its own copy of the rows, so you can drop the text afterward.
+- The limits of the `Database` apply. The size of the input and of the stored table count toward the memory limit.
+- An input that is not valid ends with the error code `TK6002`, and the message names the line. No message holds a value from the file.
+- A whole number above 9007199254740991 is refused, because JSON readers round such a number. Write a long identifier as text, in quotes. A number with a decimal point or an exponent, such as `6.02e23`, is accepted when a DOUBLE keeps every digit that the line writes.
+
+JSON Lines is the only format today. A host can add a format with an add-in. Pass it in the `addins` option of the `Database`, or call `database.use(addin)`. [Add an importer](how-to/add-an-importer.md) describes how to write one.
+
 ### Run a statement
 
 | Method | Behavior |
@@ -190,7 +211,13 @@ console.log(note.function, note.severity);
 // INV_LOGIT warning
 ```
 
-**Planned:** section 11.7 of the specification plans a setting with which a host refuses experimental functions. It is not built.
+A host that wants only reviewed functions creates the `Database` with `allowExperimental` set to `false`. A statement that uses an experimental function then stops with the error code `TK9001` before it reads any data, and the message names the function.
+
+```js
+const strict = new Database({ allowExperimental: false });
+```
+
+The page [Verification of functions](function-verification.md) lists every function and who has checked it.
 
 ### Rules that can surprise
 

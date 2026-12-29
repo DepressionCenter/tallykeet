@@ -2,7 +2,7 @@
 // src/core/addins.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Describes an add-in: code that a host application installs to add an importer, an exporter, a connector, a function pack, or a dialect.
 // Notes: See README file for documentation and full license information.
 //
@@ -49,13 +49,26 @@ export const CAPABILITIES = Object.freeze({
 });
 
 /**
+ * What the engine gives an importer for one import, so that the import keeps to the limits of the session.
+ * @typedef {object} ImportContext
+ * @property {(bytes: number) => void} reserve Counts memory that the importer holds while it works, such as decoded
+ *     text or parsed rows. It throws an error with the code RESOURCE_LIMIT when the import would pass its memory limit,
+ *     and the importer lets that error pass. The engine counts the input and the stored columns itself.
+ * @property {() => void} check Throws when the import was cancelled or ran past its time limit.
+ * @property {() => Promise<void>} pause Lets other work of the page run when the importer has worked for a while, and then
+ *     checks as check does. A request to cancel can arrive only during such a pause, so an importer that works through
+ *     a large input awaits it at intervals and lets the error pass.
+ */
+
+/**
  * Reads data in one format and returns it as batches of columns.
  * @typedef {object} Importer
  * @property {string} name Short name of the format, such as "csv". It becomes the table function read_<name>.
  * @property {Array<string>} [extensions] File name endings the importer handles, such as ".csv".
  * @property {(firstBytes: Uint8Array) => boolean} [detect] Says whether the start of a file is in this format.
- * @property {(input: Uint8Array|string|AsyncIterable<Uint8Array>, options: Record<string, unknown>) => import('./sources.js').AsyncSource} open
+ * @property {(input: Uint8Array|string|AsyncIterable<Uint8Array>, options: Record<string, unknown>, context: ImportContext) => import('./sources.js').AsyncSource} open
  *     Returns a source over the input. The engine checks every batch against the schema the source states.
+ *     An importer may leave the third argument out.
  */
 
 /**

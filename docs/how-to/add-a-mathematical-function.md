@@ -38,7 +38,8 @@ A function named `INV_LOGIT` has these three parts. The file names are the funct
 4. Write the method sheet. Copy `docs/templates/method-sheet.md` to `docs/methods` and fill in every heading. Add two or three results that a reader can check by hand.
 5. Add one entry to the list in `src/functions/math.js` with `experimentalFunction`. Give the name, the argument types, the result type, and a function that computes one value.
 6. Add one call of the function to `tests/harness/lib/statement-generator.mjs`. The generated statements then call it with NULL, NaN, and extreme values on the engine and on the slow interpreter.
-7. Run `npm run check`.
+7. Add a row for the function to [Verification of functions](../function-verification.md), with "Help wanted" in the two columns for people.
+8. Run `npm run check`.
 
 In a work package, the orchestrator does steps 1 to 3, so that the author of the code does not write its expected values.
 
@@ -48,6 +49,7 @@ You do not register a fixture file or a method sheet anywhere. The tests find th
 
 - `tests/engine/fixtures.test.mjs` runs every file under `tests/fixtures`. A DOUBLE result has to agree with the expected value within an absolute difference of 1e-12 plus a relative difference of 1e-9. Every other value has to be equal.
 - `tests/engine/math-functions.test.mjs` fails when an experimental function has no method sheet or no fixture file, and when the sheet states another review status than the engine.
+- A test fails when a function of the engine has no row in [Verification of functions](../function-verification.md).
 - A statement that uses the function returns the diagnostic `experimental_function`, which names the function. The binder adds it, and your entry needs no code for it.
 
 The tolerance lets a result below 1e-12 pass whatever its digits. When your function returns very small numbers, add a test that compares them by their ratio, as the last test for `INV_LOGIT` does.
@@ -69,6 +71,7 @@ You can now add a function whose answers a reference confirms and whose method a
 ### Additional resources
 
 - [Method sheet of INV_LOGIT](../methods/inv-logit.md)
+- [Verification of functions](../function-verification.md)
 - [Templates](../templates/README.md)
 - [Check a change before you commit](check-a-change.md)
 - [Run the test harness](run-the-test-harness.md)

@@ -2,7 +2,7 @@
 // tests/engine/public-interface.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Tests that the names the package exports, and the stable codes among them, stay as they are unless a change is made on purpose.
 // Notes: See README file for documentation and full license information.
 //
@@ -27,7 +27,7 @@ import * as tallykeet from '../../src/index.js';
 // A host application relies on these names. Adding one is fine. Removing or renaming
 // one breaks hosts, so it needs a decision record and a change to this list.
 const EXPORTED_NAMES = [
-    'ADDIN_INTERFACE_VERSION', 'ADDIN_KINDS', 'CAPABILITIES', 'DEFAULT_CALENDARS', 'DEFAULT_LIMITS', 'DEFAULT_PROFILE',
+    'ADDIN_INTERFACE_VERSION', 'ADDIN_KINDS', 'CAPABILITIES', 'DEFAULT_ALLOW_EXPERIMENTAL', 'DEFAULT_CALENDARS', 'DEFAULT_LIMITS', 'DEFAULT_PROFILE',
     'DEFAULT_SCHEMA', 'DEFAULT_TIME_ZONE', 'DIAGNOSTIC_CODES', 'DIAGNOSTIC_SEVERITIES', 'Database', 'ENGINE_VERSION',
     'ERROR_CATEGORIES', 'ERROR_CODES', 'FILTER_OPERATORS', 'FUNCTION_KINDS', 'FUNCTION_LANGUAGES', 'LINEAGE_KINDS',
     'LINEAGE_ROLES', 'MAX_DECIMAL_PRECISION', 'NULL_HANDLING', 'RELATION_KINDS', 'REVIEW_STATUSES', 'SAVED_QUERY_STATES',

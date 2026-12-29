@@ -2,7 +2,7 @@
 // src/index.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: The entry point of the package. It exports the Database class and the constants that a host application needs.
 // Notes: See README file for documentation and full license information.
 //
@@ -28,7 +28,7 @@ export { FUNCTION_KINDS, FUNCTION_LANGUAGES, NULL_HANDLING, REVIEW_STATUSES } fr
 export { LINEAGE_KINDS, LINEAGE_ROLES } from './core/lineage.js';
 export { FILTER_OPERATORS } from './core/sources.js';
 export { MAX_DECIMAL_PRECISION, SQL_TYPES } from './core/types.js';
-export { Database, DEFAULT_CALENDARS, DEFAULT_LIMITS, DEFAULT_PROFILE, DEFAULT_TIME_ZONE } from './database.js';
+export { Database, DEFAULT_ALLOW_EXPERIMENTAL, DEFAULT_CALENDARS, DEFAULT_LIMITS, DEFAULT_PROFILE, DEFAULT_TIME_ZONE } from './database.js';
 
 // The version of the engine. It stays 0.0.0 until the first release.
 export const ENGINE_VERSION = '0.0.0';
