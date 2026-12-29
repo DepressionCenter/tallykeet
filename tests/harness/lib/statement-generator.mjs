@@ -120,10 +120,11 @@ export function createSideRows(seed, rowCount) {
 /**
  * Creates a writer of statements over the table of createEdgeRows, registered as "m".
  * @param {number} seed
- * @param {{joins?: boolean, queries?: boolean, windows?: boolean, source?: string}} [options] With joins, the statements also read the table of createSideRows, registered as "s".
+ * @param {{joins?: boolean, queries?: boolean, windows?: boolean, functions?: boolean, source?: string}} [options] With joins, the statements also read the table of createSideRows, registered as "s".
  *     With queries, they read it too, and they hold subqueries in expressions, DISTINCT, UNION, and equalities between two tables in WHERE.
  *     With windows, they also use window functions.
  *     The source is what stands after FROM in a statement without joins, such as "o AS m" for a view or a stored table with the columns of "m".
+ *     With functions, they call GENERATE_SERIES in FROM and the functions of tests/harness/lib/host-functions.mjs.
  * @returns {() => string} Returns the next statement.
  */
 export function createStatementGenerator(seed, options = {}) {
@@ -132,6 +133,8 @@ export function createStatementGenerator(seed, options = {}) {
     const pick = (/** @type {ReadonlyArray<any>} */ values) => values[Math.floor(random() * values.length)];
     // True while a statement is written that reads both tables, so that it can name the columns of the second one.
     let readsSide = false;
+    // True while a statement is written that reads a series, whose column is named gid.
+    let readsSeries = false;
     // How many subqueries enclose the expression that is being written.
     let subqueryDepth = 0;
     const wantsSubquery = () => options.queries === true && subqueryDepth < 2 && chance(0.12);
@@ -143,13 +146,15 @@ export function createStatementGenerator(seed, options = {}) {
      * @returns {string}
      */
     const inSubquery = (side, write) => {
-        const readBefore = readsSide;
+        const [readBefore, seriesBefore] = [readsSide, readsSeries];
         readsSide = false;
+        readsSeries = false;
         subqueryDepth += 1;
         // The table s lacks the columns that a condition over m names, so its subqueries compare its own columns.
         const written = side ? write() : `${write()}${chance(0.5) ? ` WHERE ${condition(0)}` : ''}`;
         subqueryDepth -= 1;
         readsSide = readBefore;
+        readsSeries = seriesBefore;
         return written;
     };
 
@@ -178,7 +183,7 @@ export function createStatementGenerator(seed, options = {}) {
     };
 
     const numberLeaf = () => (wantsSubquery() ? numberSubquery() : chance(0.6)
-        ? pick(readsSide ? ['id', 'n', 'big', 'x', 'sid', 'sn', 'sn', 'sx'] : ['id', 'n', 'n', 'big', 'x', 'x'])
+        ? pick(readsSeries ? ['gid', 'gid', 'id', 'n', 'x'] : readsSide ? ['id', 'n', 'big', 'x', 'sid', 'sn', 'sn', 'sx'] : ['id', 'n', 'n', 'big', 'x', 'x'])
         : chance(0.03) ? pick(['2147483647', '9007199254740991']) : pick(['0', '1', '2', '3', '10', '5e-1', '2e0', '1e308']));
     const textLeaf = () => (chance(0.7) ? pick(readsSide ? ['grp', 'label', 'sgrp', 'sgrp'] : ['grp', 'label']) : pick(["'a'", "''", "'B'", "'north'", "' '"]));
     // The functions that replace a missing value, with NULL, an empty value, or a blank value counted as missing.
@@ -251,6 +256,9 @@ export function createStatementGenerator(seed, options = {}) {
             case 'truncate':
                 return `DATE_TRUNC('${pick(DATE_UNITS)}', ${moment(depth - 1)})`;
             case 'monthEnd':
+                if (options.functions === true && chance(0.7)) {
+                    return `HOST_MONTH_START(CAST(${moment(depth - 1)} AS DATE))`;
+                }
                 return `EOMONTH(${moment(depth - 1)})`;
             case 'cast':
                 return chance(0.5) ? `CAST(${moment(depth - 1)} AS ${pick(['DATE', 'TIMESTAMP', 'TIMESTAMP WITH TIME ZONE'])})` : `(${moment(depth - 1)})::${pick(['DATE', 'TIMESTAMP', 'TIMESTAMPTZ'])}`;
@@ -279,7 +287,7 @@ export function createStatementGenerator(seed, options = {}) {
             case 'negate':
                 return `(-${number(depth - 1)})`;
             case 'function':
-                return `INV_LOGIT(${number(depth - 1)})`;
+                return `${options.functions === true && chance(0.7) ? 'HOST_HALF' : 'INV_LOGIT'}(${number(depth - 1)})`;
             case 'case':
                 return `CASE WHEN ${condition(depth - 1)} THEN ${number(depth - 1)}${chance(0.7) ? ` ELSE ${number(depth - 1)}` : ''} END`;
             case 'coalesce':
@@ -298,6 +306,9 @@ export function createStatementGenerator(seed, options = {}) {
             case 'cast':
                 return `CAST(${moment(depth - 1)} AS TEXT)`;
             case 'upper':
+                if (options.functions === true && chance(0.7)) {
+                    return `HOST_LABEL(${text(depth - 1)}, ${text(depth - 1)})`;
+                }
                 return `UPPER(${text(depth - 1)})`;
             case 'lower':
                 return `LOWER(${text(depth - 1)})`;
@@ -388,6 +399,20 @@ export function createStatementGenerator(seed, options = {}) {
      */
     const relations = () => {
         readsSide = false;
+        readsSeries = false;
+        if (options.functions === true && chance(0.6)) {
+            readsSeries = true;
+            const end = () => pick(['1', '1', '0', '5', '9', '(-2)', '2 + 3', '3000000000 - 2999999993', 'NULL']);
+            const series = () => `GENERATE_SERIES(${end()}, ${end()}${pick(['', '', '', ', 2', ', -1', ', 1 + 2', ', NULL'])}) ${pick(['AS ', ''])}g (gid)`;
+            const side = () => pick(['JOIN', 'LEFT JOIN', 'RIGHT JOIN', 'FULL JOIN']);
+            const from = pick([
+                () => `FROM ${series()} ${side()} m ON gid = ${pick(['n', 'id', 'x', 'big'])}`,
+                () => `FROM m ${side()} ${series()} ON ${pick(['n', 'id'])} = gid AND ${condition(1)}`,
+                () => `FROM m CROSS JOIN ${series()}`,
+                () => `FROM m, (SELECT gid * 2 AS gid FROM ${series()} WHERE gid <> 1) AS q`
+            ])();
+            return { from, identifiers: ['id', 'gid'] };
+        }
         if (options.joins !== true && (options.queries !== true || chance(0.4))) {
             return { from: `FROM ${options.source ?? 'm'}`, identifiers: ['id'] };
         }
@@ -541,7 +566,8 @@ export function createStatementGenerator(seed, options = {}) {
             () => `COUNT(${anyValue(1)})`,
             () => `SUM(${number(1)})`,
             () => `AVG(${number(1)})`,
-            () => `${pick(['MIN', 'MAX'])}(${orderedValue(1)})`
+            () => `${pick(['MIN', 'MAX'])}(${orderedValue(1)})`,
+            ...(options.functions === true ? [() => `HOST_SPREAD(${number(1)})`, () => `HOST_LIST(${text(1)})`, () => `HOST_LAST_DAY(CAST(${moment(1)} AS DATE))`] : [])
         ])();
         const aggregates = Array.from({ length: 1 + Math.floor(random() * 3) }, aggregate);
         const items = [...distinctKeys.map((key, index) => `${key} AS k${index}`), ...aggregates.map((call, index) => `${call} AS a${index}`)];

@@ -55,6 +55,8 @@ import { constantVector, copyBytes, createValidity, isValid, makeVector, setNull
  * @property {() => import('../plan/bound.js').ConstantValue} value The value of a run of the form value or exists. Only for a run that is done.
  * @property {(values: ColumnVector) => ColumnVector} contains Tests for each value whether it is in the set, by the rules of IN. Only for a run of the form set that is done.
  * @property {() => void} close Gives back the memory and closes the plan. Calling it twice is harmless.
+ * @property {boolean} runsFirst True to run the subquery before the first row that could need it, without a trial. The planner sets it when an
+ *     expression around the subquery calls a function that can give another value each time. Such an expression could need the answer after a trial in which it did not.
  */
 
 /**
@@ -118,6 +120,7 @@ export function createSubqueryRun(form, root, position) {
     };
 
     return {
+        runsFirst: false,
         isDone: () => state === 'done',
         step(executionContext) {
             if (state === 'new') {
@@ -254,6 +257,10 @@ export function compileInSubquery(expression, operand, negate) {
 export function missingSubquery(expressions, runs, batch, context) {
     if (runs.every((run) => run.isDone())) {
         return null;
+    }
+    const first = batch.length === 0 ? undefined : runs.find((run) => run.runsFirst && !run.isDone());
+    if (first !== undefined) {
+        return first;
     }
     /** @type {{run: SubqueryRun|null}} */
     const missing = { run: null };

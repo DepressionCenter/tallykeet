@@ -332,6 +332,15 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
+ * A call of a table function. No argument reads a column, so each one has the same value for the whole statement.
+ * @typedef {object} BoundTableFunctionFields
+ * @property {'tableFunction'} kind
+ * @property {import('../core/functions.js').FunctionEntry} entry
+ * @property {Array<BoundExpression>} args
+ * @property {Array<import('../core/columns.js').ColumnSchema>} columns The columns of its rows, with the names that the statement gives them.
+ */
+
+/**
  * Two parts of FROM joined into one. The expressions read the rows of the whole FROM clause.
  * @typedef {object} BoundJoinFields
  * @property {'join'} kind
@@ -343,7 +352,7 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
- * @typedef {(BoundTableFields & ColumnRange)|(BoundSubqueryFields & ColumnRange)|(BoundJoinFields & ColumnRange)} BoundRelation
+ * @typedef {(BoundTableFields & ColumnRange)|(BoundSubqueryFields & ColumnRange)|(BoundTableFunctionFields & ColumnRange)|(BoundJoinFields & ColumnRange)} BoundRelation
  */
 
 /**
@@ -353,7 +362,7 @@ import { SQL_TYPES } from '../core/types.js';
  * @property {number} offset Rows to skip before the first one returned.
  * @property {Array<import('../core/lineage.js').LineageEdge>} rowLineage The columns that decide which rows the query returns and
  *     in which order. The lineage of every output holds them too. The names of the output are empty.
- * @property {number} relationCount How many tables and subqueries the query reads, those of its subqueries included.
+ * @property {number} relationCount How many tables, subqueries, and table functions the query reads, those of its subqueries included.
  * @property {Array<import('../core/diagnostics.js').Diagnostic>} diagnostics Notes that the binder found without reading data. A subquery
  *     holds none, because the statement around it holds its notes.
  */
@@ -420,7 +429,7 @@ export function tablesRead(statement, views) {
         } else if (relation.kind === 'join') {
             visit(relation.left);
             visit(relation.right);
-        } else {
+        } else if (relation.kind === 'subquery') {
             if (relation.view !== undefined && views !== undefined) {
                 views.add(relation.view);
             }
@@ -518,6 +527,15 @@ export function mapChildren(expression, replace) {
         default:
             return expression;
     }
+}
+
+/**
+ * Says whether an expression gives the same value whenever it is computed again for the same row.
+ * @param {BoundExpression} expression
+ * @returns {boolean} False when it calls a function that does not declare that it is deterministic.
+ */
+export function isDeterministic(expression) {
+    return (expression.kind !== 'call' || expression.entry.signature.deterministic === true) && childrenOf(expression).every(isDeterministic);
 }
 
 /**

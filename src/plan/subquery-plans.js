@@ -22,7 +22,7 @@
 
 import { compileExpression } from '../exec/expressions.js';
 import { createSubqueryGate, createSubqueryRun } from '../exec/subqueries.js';
-import { childrenOf, mapChildren } from './bound.js';
+import { childrenOf, isDeterministic, mapChildren } from './bound.js';
 
 /** @typedef {import('../core/operators.js').Operator} Operator */
 /** @typedef {import('../exec/expressions.js').CompiledExpression} CompiledExpression */
@@ -98,7 +98,13 @@ export function createSubqueryPlans(planInput) {
                 return compileExpression(expression);
             }
             const compiled = compileExpression(withRuns(expression));
-            runsByExpression.set(compiled, subqueries.map(runOf));
+            const runsHere = subqueries.map(runOf);
+            if (!isDeterministic(expression)) {
+                runsHere.forEach((run) => {
+                    run.runsFirst = true;
+                });
+            }
+            runsByExpression.set(compiled, runsHere);
             return compiled;
         },
         supply(input, expressions) {

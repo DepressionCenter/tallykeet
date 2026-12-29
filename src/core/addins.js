@@ -2,7 +2,7 @@
 // src/core/addins.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Describes an add-in: code that a host application installs to add an importer, an exporter, a connector, a function pack, or a dialect.
 // Notes: See README file for documentation and full license information.
 //
@@ -97,13 +97,19 @@ export const CAPABILITIES = Object.freeze({
  */
 
 /**
+ * A function that an add-in supplies. It needs a name, a kind from FUNCTION_KINDS, a signature, and an implementation.
+ * The implementation follows the same rules as a function that a host registers.
+ * @typedef {Pick<import('./functions.js').FunctionEntry, 'name'|'kind'|'signature'|'implementation'> & Partial<import('./functions.js').FunctionEntry>} AddinFunction
+ */
+
+/**
  * What an add-in receives when it is installed. It can add things and nothing else:
  * it cannot reach the catalog, other add-ins, or the engine's internals.
  * @typedef {object} AddinRegistry
  * @property {(importer: Importer) => void} importer Adds an importer.
  * @property {(exporter: Exporter) => void} exporter Adds an exporter.
  * @property {(connector: Connector) => void} connector Adds a connector.
- * @property {(entry: import('./functions.js').FunctionEntry) => void} function Adds a function.
+ * @property {(entry: AddinFunction) => void} function Adds a function. A scalar function is the only kind that can be added today.
  */
 
 /**

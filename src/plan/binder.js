@@ -36,7 +36,7 @@ import { BIGINT, BOOLEAN, commonDecimal, commonType, DATE, decimalType, DOUBLE, 
 import { SQL_TYPES } from '../core/types.js';
 import { addFunction, boundaryFunction, checkDays, dayFunction, daysBetween, elapsedFunction, intervalColumnFunction, intervalFunction, timestampDifference, truncateFunction } from '../functions/date-arithmetic.js';
 import { adviceForText, checkRelationCount, convertTo as convertExpression, outputFinder, parameterValue, readTexts as readTextExpressions, refuseBareParameter, requireAggregateTypes, rowCountOf } from './binding-rules.js';
-import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
+import { childrenOf, fingerprint, isDeterministic, isNullable, mapChildren } from './bound.js';
 import { edgesTo, throughSubquery, usedAs } from './lineage-sources.js';
 import { createScope, findColumn, findQualifier, joinScopes, relationScope, requirePresent, scopeOfName, splitCondition, withNullableColumns } from './scopes.js';
 import { checkSetOperator, combineQueries } from './set-operations.js';
@@ -67,7 +67,7 @@ import { createWindowBinder } from './windows.js';
 /**
  * Where an expression stands, which decides what it may contain.
  * @typedef {object} BindContext
- * @property {'SELECT'|'ON'|'WHERE'|'GROUP BY'|'HAVING'|'ORDER BY'} clause
+ * @property {'SELECT'|'FROM'|'ON'|'WHERE'|'GROUP BY'|'HAVING'|'ORDER BY'} clause
  * @property {number} visibleAliases How many SELECT items, counted from the first, may be used by their alias here.
  * @property {'allowed'|'forbidden'|'inside'} aggregates Whether an aggregate may appear: yes, no, or no because the expression is already inside one.
  * @property {boolean} [insideWindow] True inside a window function, where no other one can stand.
@@ -293,19 +293,22 @@ export function columnsNow(entry, environment, position) {
 }
 
 /**
- * Gives the columns of a query the names that stand after its own name, as in q (a, b).
- * @param {import('./bound.js').BoundQuery} statement
- * @param {ReadonlyArray<Identifier>|null} names The names, or null to keep the ones that the query gives.
- * @returns {import('./bound.js').BoundQuery}
+ * Gives columns the names that stand after the name of their relation, as in q (a, b).
+ * @template {{name: string}} Column
+ * @param {Array<Column>} columns
+ * @param {ReadonlyArray<Identifier>|null} names The names, or null to keep the ones that the columns have.
+ * @param {'query'|'function'} source What returns the columns, for an error message.
+ * @returns {Array<Column>}
  * @throws {TallykeetError} With the code PARSE_ERROR for a list that does not fit the columns.
  */
-function renameOutputs(statement, names) {
+function renameColumns(columns, names, source) {
     if (names === null) {
-        return statement;
+        return columns;
     }
-    if (names.length !== statement.outputs.length) {
-        throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `The query returns ${statement.outputs.length} columns, and the list after its name has ${names.length} names.`,
-            { position: names[0].position, suggestion: 'Write one name for each column of the query, or leave the list out.' });
+    if (names.length !== columns.length) {
+        const counted = (/** @type {number} */ count, /** @type {string} */ noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+        throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `The ${source} returns ${counted(columns.length, 'column')}, and the list after its name has ${counted(names.length, 'name')}.`,
+            { position: names[0].position, suggestion: `Write one name for each column of the ${source}, or leave the list out.` });
     }
     const seen = new Set();
     for (const { name, position } of names) {
@@ -314,8 +317,18 @@ function renameOutputs(statement, names) {
         }
         seen.add(name);
     }
+    return columns.map((column, index) => ({ ...column, name: names[index].name }));
+}
+
+/**
+ * Gives the columns of a query the names that stand after its own name.
+ * @param {import('./bound.js').BoundQuery} statement
+ * @param {ReadonlyArray<Identifier>|null} names
+ * @returns {import('./bound.js').BoundQuery}
+ */
+function renameOutputs(statement, names) {
     // Each output keeps its other properties, so the kind of the query stays the same.
-    return /** @type {import('./bound.js').BoundQuery} */ ({ ...statement, outputs: statement.outputs.map((output, index) => ({ ...output, name: names[index].name })) });
+    return /** @type {import('./bound.js').BoundQuery} */ ({ ...statement, outputs: renameColumns(statement.outputs, names, 'query') });
 }
 
 /**
@@ -448,6 +461,10 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
      * @returns {BoundExpression}
      */
     const bindColumn = (node, context) => {
+        if (context.clause === 'FROM') {
+            // The argument would then have another value for each row of the tables before the function, which is a lateral join.
+            throw notImplemented('pass a column to a table function', { position: node.position, suggestion: 'Pass a constant or a parameter.' });
+        }
         if (node.path.length > 2) {
             throw notImplemented('read a column through a schema name or inside a nested value', { position: node.position });
         }
@@ -980,22 +997,38 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
             }
             return clockValue(clockFunction);
         }
-        // A function that takes no number at all is refused like any other wrong use.
-        const takesDouble = environment.functions.entries().some((form) => [form.name, ...form.aliases].includes(name) && form.signature.args.includes(SQL_TYPES.DOUBLE));
-        if (takesDouble && args.some((arg) => isDecimal(arg.type))) {
-            throw notImplemented(`call ${name} with a value of the type DECIMAL`, { position: node.position, suggestion: 'To compute with the type DOUBLE, write a number with an exponent, such as 1.5e0, and convert a column with CAST(column_name AS DOUBLE).' });
-        }
+        refuseDecimals(name, args, node.position);
         const entry = environment.functions.resolve(node.name.name, args.map((arg) => arg.type), node.position);
         if (entry.kind !== FUNCTION_KINDS.SCALAR) {
             throw notImplemented(`call the ${entry.kind} function ${entry.name} here`, { position: node.position });
         }
         noteFunction(entry, node.position);
-        const converted = args.map((arg, index) => {
-            const wanted = entry.signature.args[index];
-            return wanted === SQL_TYPES.ANY || !isTemporal(arg.type) ? arg : convertTo(arg, typeNamed(wanted));
-        });
-        return { kind: 'call', entry, args: converted, type: typeNamed(entry.signature.returns ?? SQL_TYPES.NULL) };
+        return { kind: 'call', entry, args: argumentsFor(entry, args), type: typeNamed(entry.signature.returns ?? SQL_TYPES.NULL) };
     };
+
+    /**
+     * Refuses a DECIMAL for a function that takes a DOUBLE. A function that takes no number at all is refused like any other wrong use.
+     * @param {string} name The function name in upper case.
+     * @param {ReadonlyArray<BoundExpression>} args
+     * @param {SourcePosition} position
+     */
+    const refuseDecimals = (name, args, position) => {
+        const takesDouble = environment.functions.entries().some((form) => [form.name, ...form.aliases].some((word) => word.toUpperCase() === name) && form.signature.args.includes(SQL_TYPES.DOUBLE));
+        if (takesDouble && args.some((arg) => isDecimal(arg.type))) {
+            throw notImplemented(`call ${name} with a value of the type DECIMAL`, { position, suggestion: 'To compute with the type DOUBLE, write a number with an exponent, such as 1.5e0, and convert a column with CAST(column_name AS DOUBLE).' });
+        }
+    };
+
+    /**
+     * Converts the arguments of a call to the types that the function takes. Only a date or a time needs a conversion.
+     * @param {import('../core/functions.js').FunctionEntry} entry A form of the function that takes the arguments.
+     * @param {Array<BoundExpression>} args
+     * @returns {Array<BoundExpression>}
+     */
+    const argumentsFor = (entry, args) => args.map((arg, index) => {
+        const wanted = entry.signature.args[index];
+        return wanted === SQL_TYPES.ANY || !isTemporal(arg.type) ? arg : convertTo(arg, typeNamed(wanted));
+    });
 
     /**
      * @param {import('../sql/syntax.js').FunctionCall} node
@@ -1011,12 +1044,15 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
             throw groupingError(`The aggregate ${name} cannot be used in ${context.clause}, because ${context.clause} is applied before the rows are grouped.`, node.position,
                 context.clause === 'WHERE' ? 'Move the condition to HAVING, which is applied after the rows are grouped.' : undefined);
         }
-        const args = node.args.map((arg) => bindExpression(arg, { ...context, aggregates: 'inside' }));
-        requireAggregateTypes(name, args, node.position);
-        const entry = environment.functions.resolve(name, args.map((arg) => arg.type), node.position);
+        const given = node.args.map((arg) => bindExpression(arg, { ...context, aggregates: 'inside' }));
+        requireAggregateTypes(name, given, node.position);
+        const entry = environment.functions.resolve(name, given.map((arg) => arg.type), node.position);
         noteFunction(entry, node.position);
+        const args = argumentsFor(entry, given);
         const type = typeNamed(entry.signature.returns ?? SQL_TYPES.NULL);
-        const key = `${entry.name}(${args.map(fingerprint).join(',')})`;
+        // Two equal calls share one result, unless a function in them can give another value when it is called again.
+        const repeats = entry.signature.deterministic === true && args.every(isDeterministic);
+        const key = `${entry.name}(${args.map(fingerprint).join(',')})${repeats ? '' : ` ${aggregateCalls.length}`}`;
         let index = aggregateIndexes.get(key);
         if (index === undefined) {
             index = aggregateCalls.length;
@@ -1130,6 +1166,9 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
      * @returns {BoundExpression}
      */
     const bindSubqueryExpression = (node, context) => {
+        if (context.clause === 'FROM') {
+            throw notImplemented('pass a subquery to a table function', { position: node.position, suggestion: 'Run the subquery on its own, and pass its value as a parameter.' });
+        }
         const operand = node.kind === 'inSubquery' ? bindExpression(node.operand, context) : null;
         const names = context.scope ?? scope;
         const query = subqueries.queryOf(node, names, () => {
@@ -1190,6 +1229,37 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         return {
             relation: { kind: 'subquery', name: shown, ...(isView ? { view: name } : {}), statement: inner, offset, width: inner.outputs.length },
             scope: relationScope({ key: matchKey(shown), label: name === '' ? 'subquery' : `${isView ? 'view' : 'query'} "${name}"`, alias: alias === null ? null : alias.name }, inner.outputs, offset)
+        };
+    };
+
+    /**
+     * @param {import('../sql/syntax.js').TableFunctionReference} node
+     * @returns {{relation: import('./bound.js').BoundRelation, scope: import('./scopes.js').Scope}}
+     */
+    const bindTableFunction = (node) => {
+        const { functions } = environment;
+        const { name, position } = node.name;
+        const kind = functions.kindOf(name);
+        if (kind !== FUNCTION_KINDS.TABLE) {
+            const tableFunctions = functions.entries().filter((entry) => entry.kind === FUNCTION_KINDS.TABLE).map((entry) => entry.name);
+            throw new TallykeetError(ERROR_CODES.UNKNOWN_FUNCTION, `Tallykeet has no table function named "${name}".`,
+                { position, suggestion: kind === undefined ? suggestNames(name, new Set(tableFunctions)) : 'A function of that name gives one value and no rows. Call it in the SELECT list.' });
+        }
+        const given = node.args.map((arg) => bindExpression(arg, { clause: 'FROM', visibleAliases: 0, aggregates: 'forbidden' }));
+        refuseDecimals(name.toUpperCase(), given, position);
+        const entry = functions.resolve(name, given.map((arg) => arg.type), position);
+        noteFunction(entry, position);
+        countRelations(1, position);
+        const offset = fromColumns.length;
+        const own = (entry.signature.columns ?? []).map((column) => ({ name: column.name, type: typeNamed(column.type), nullable: column.nullable !== false }));
+        const columns = renameColumns(own, node.columns, 'function');
+        own.forEach((column, index) => {
+            fromColumns.push({ name: columns[index].name, sources: [{ relation: entry.name, column: column.name, role: LINEAGE_ROLES.VALUE, kind: LINEAGE_KINDS.OPAQUE, hop: 1, via: [] }] });
+        });
+        const alias = node.alias === null ? null : node.alias.name;
+        return {
+            relation: { kind: 'tableFunction', entry, args: argumentsFor(entry, given), columns, offset, width: columns.length },
+            scope: relationScope({ key: matchKey(alias ?? entry.name), label: `function ${entry.name}`, alias }, columns, offset)
         };
     };
 
@@ -1276,6 +1346,9 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
                 relation: { kind: 'table', entry, offset, width: entry.columns.length },
                 scope: noteRead(relationScope({ key: matchKey(alias ?? entry.name), label: `table "${entry.name}"`, alias }, entry.columns, offset), entry, notes)
             };
+        }
+        if (node.kind === 'tableFunction') {
+            return bindTableFunction(node);
         }
         if (node.kind === 'subquery') {
             return bindSubquery('', renameOutputs(bindQuery(node.query, environment, commonTables, notes, { ...place, repeatedLabels: false }), node.columns), node.alias, node.position);

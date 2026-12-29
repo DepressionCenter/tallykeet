@@ -1,0 +1,315 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright © 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Inputs and expected results for table functions in FROM. All data is synthetic. A case with \"expectedError\" gave an error in the reference as well, and the code is the one that the engine uses for a value that a function does not take.",
+  "feature": "Table functions in FROM, and GENERATE_SERIES over whole numbers",
+  "specification": "docs/decisions/0017-functions-of-the-host.md",
+  "expectedValuesFrom": {
+    "reference": "PostgreSQL",
+    "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+    "call": "Each statement ran through psql in a database with the locale C, and json_build_array wrote each row.",
+    "date": "2026-12-29",
+    "preparedBy": "The foundation author ran the reference before writing the code. No expected value was typed or changed by hand."
+  },
+  "tables": {
+    "visits": {
+      "grain": "One row per visit, with the number of the study day on which it happened. One visit has no day, and one has no score.",
+      "columns": ["visit_id", "day_no", "score"],
+      "rows": [
+        [1, 1, 4.5],
+        [2, 3, 7.25],
+        [3, 3, 0.5],
+        [4, 6, null],
+        [5, null, 2.5],
+        [6, 9, 1.5]
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "ascending",
+      "title": "Every whole number from the start to the stop, both included.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(1, 5) AS g (n) ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [1],
+        [2],
+        [3],
+        [4],
+        [5]
+      ]
+    },
+    {
+      "id": "step",
+      "title": "A step that does not land on the stop.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(0, 10, 3) AS g (n) ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [0],
+        [3],
+        [6],
+        [9]
+      ]
+    },
+    {
+      "id": "step-lands-on-stop",
+      "title": "A step that lands on the stop.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(0, 9, 3) AS g (n) ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [0],
+        [3],
+        [6],
+        [9]
+      ]
+    },
+    {
+      "id": "descending",
+      "title": "A step below zero counts down.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(5, 0, -2) AS g (n) ORDER BY n DESC",
+      "columns": ["n"],
+      "expected": [
+        [5],
+        [3],
+        [1]
+      ]
+    },
+    {
+      "id": "below-zero",
+      "title": "Numbers on both sides of zero.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(-3, 3, 2) AS g (n) ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [-3],
+        [-1],
+        [1],
+        [3]
+      ]
+    },
+    {
+      "id": "one-row",
+      "title": "The start equals the stop.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(3, 3) AS g (n)",
+      "columns": ["n"],
+      "expected": [
+        [3]
+      ]
+    },
+    {
+      "id": "large-step",
+      "title": "A step that is larger than the distance.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(1, 10, 100) AS g (n)",
+      "columns": ["n"],
+      "expected": [
+        [1]
+      ]
+    },
+    {
+      "id": "no-rows",
+      "title": "A start after the stop gives no row and does not count down.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(5, 1) AS g (n)",
+      "columns": ["n"],
+      "expected": []
+    },
+    {
+      "id": "no-rows-against-the-step",
+      "title": "A step below zero and a stop above the start.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(1, 5, -1) AS g (n)",
+      "columns": ["n"],
+      "expected": []
+    },
+    {
+      "id": "null-start",
+      "title": "A NULL start gives no row.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(NULL, 5) AS g (n)",
+      "columns": ["n"],
+      "expected": []
+    },
+    {
+      "id": "null-stop",
+      "title": "A NULL stop gives no row.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS c FROM GENERATE_SERIES(1, NULL) AS g (n)",
+      "columns": ["c"],
+      "expected": [
+        [0]
+      ]
+    },
+    {
+      "id": "null-step",
+      "title": "A NULL step gives no row.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS c FROM GENERATE_SERIES(1, 5, NULL) AS g (n)",
+      "columns": ["c"],
+      "expected": [
+        [0]
+      ]
+    },
+    {
+      "id": "step-zero",
+      "title": "A step of zero is an error.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(1, 5, 0) AS g (n)",
+      "columns": ["n"],
+      "expectedError": "TK7001"
+    },
+    {
+      "id": "computed-arguments",
+      "title": "An argument can be an expression over constants.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(1 + 1, 2 * 3, CASE WHEN TRUE THEN 2 ELSE 3 END) AS g (n) ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [2],
+        [4],
+        [6]
+      ]
+    },
+    {
+      "id": "end-of-integer",
+      "title": "The series ends at the largest INTEGER.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(2147483645, 2147483647, 2) AS g (n) ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [2147483645],
+        [2147483647]
+      ]
+    },
+    {
+      "id": "past-integer",
+      "title": "The series passes the largest INTEGER when one argument is a BIGINT.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(2147483646, 2147483649) AS g (n) ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [2147483646],
+        [2147483647],
+        [2147483648],
+        [2147483649]
+      ]
+    },
+    {
+      "id": "end-of-exact-numbers",
+      "title": "A series that would pass the largest BIGINT that the engine keeps exactly stops before it.",
+      "profile": "native",
+      "sql": "SELECT n FROM GENERATE_SERIES(9007199254740988, 9007199254740991, 2) AS g (n) ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [9007199254740988],
+        [9007199254740990]
+      ]
+    },
+    {
+      "id": "without-names",
+      "title": "A table function needs no alias.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS c FROM GENERATE_SERIES(1, 3)",
+      "columns": ["c"],
+      "expected": [
+        [3]
+      ]
+    },
+    {
+      "id": "alias-without-as",
+      "title": "The word AS can be left out.",
+      "profile": "native",
+      "sql": "SELECT g.n AS n FROM GENERATE_SERIES(1, 2) g (n) ORDER BY n",
+      "columns": ["n"],
+      "expected": [
+        [1],
+        [2]
+      ]
+    },
+    {
+      "id": "several-batches",
+      "title": "Aggregates over a long series.",
+      "profile": "native",
+      "sql": "SELECT COUNT(*) AS c, SUM(n) AS total, MIN(n) AS low, MAX(n) AS high FROM GENERATE_SERIES(1, 10000, 2) AS g (n)",
+      "columns": ["c", "total", "low", "high"],
+      "expected": [
+        [5000, 25000000, 1, 9999]
+      ]
+    },
+    {
+      "id": "filter-and-limit",
+      "title": "WHERE, OFFSET, and LIMIT over a series.",
+      "profile": "native",
+      "sql": "SELECT n * 10 AS tens FROM GENERATE_SERIES(1, 5000) AS g (n) WHERE n > 2500 ORDER BY tens DESC LIMIT 3 OFFSET 1",
+      "columns": ["tens"],
+      "expected": [
+        [49990],
+        [49980],
+        [49970]
+      ]
+    },
+    {
+      "id": "days-without-visits",
+      "title": "A left join keeps the days without a visit.",
+      "profile": "native",
+      "sql": "SELECT d.n AS day_no, COUNT(v.visit_id) AS visits, SUM(v.score) AS score FROM GENERATE_SERIES(1, 7) AS d (n) LEFT JOIN visits AS v ON v.day_no = d.n GROUP BY d.n ORDER BY day_no",
+      "columns": ["day_no", "visits", "score"],
+      "expected": [
+        [1, 1, 4.5],
+        [2, 0, null],
+        [3, 2, 7.75],
+        [4, 0, null],
+        [5, 0, null],
+        [6, 1, null],
+        [7, 0, null]
+      ]
+    },
+    {
+      "id": "grid",
+      "title": "Two series give a grid.",
+      "profile": "native",
+      "sql": "SELECT a.n AS x, b.n AS y FROM GENERATE_SERIES(1, 2) AS a (n) CROSS JOIN GENERATE_SERIES(10, 30, 10) AS b (n) ORDER BY x, y",
+      "columns": ["x", "y"],
+      "expected": [
+        [1, 10],
+        [1, 20],
+        [1, 30],
+        [2, 10],
+        [2, 20],
+        [2, 30]
+      ]
+    },
+    {
+      "id": "right-side",
+      "title": "A series on the right side of a full join.",
+      "profile": "native",
+      "sql": "SELECT v.visit_id AS visit, d.n AS n FROM visits AS v FULL JOIN GENERATE_SERIES(2, 6, 2) AS d (n) ON d.n = v.day_no ORDER BY n NULLS LAST, visit NULLS LAST",
+      "columns": ["visit", "n"],
+      "expected": [
+        [null, 2],
+        [null, 4],
+        [4, 6],
+        [1, null],
+        [2, null],
+        [3, null],
+        [5, null],
+        [6, null]
+      ]
+    },
+    {
+      "id": "inside-with",
+      "title": "A series in a query of WITH and in a subquery.",
+      "profile": "native",
+      "sql": "WITH days AS (SELECT n FROM GENERATE_SERIES(1, 4) AS g (n)) SELECT d.n AS n, q.m AS m FROM days AS d JOIN (SELECT n * 2 AS m FROM GENERATE_SERIES(1, 3) AS h (n)) AS q ON q.m = d.n ORDER BY n",
+      "columns": ["n", "m"],
+      "expected": [
+        [2, 2],
+        [4, 4]
+      ]
+    }
+  ]
+}

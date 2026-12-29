@@ -24,6 +24,7 @@
 import { aggregateFunctions } from './aggregates.js';
 import { dateFunctions } from './dates.js';
 import { mathFunctions } from './math.js';
+import { seriesFunctions } from './series.js';
 import { textFunctions } from './text.js';
 import { windowFunctions } from './windows.js';
 
@@ -34,5 +35,6 @@ export const BUILT_IN_FUNCTIONS = Object.freeze([
     ...dateFunctions,
     ...mathFunctions,
     ...aggregateFunctions,
-    ...windowFunctions
+    ...windowFunctions,
+    ...seriesFunctions
 ]);

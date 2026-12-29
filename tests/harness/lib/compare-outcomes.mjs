@@ -129,8 +129,8 @@ export async function runOnEngineAsync(database, sql) {
  * @param {Record<string, Array<Record<string, unknown>>>} tables
  * @param {string} sql
  * @param {Array<unknown>} [params] The values of the parameters of the statement.
- * @param {{timeZone?: string, clock?: {now: () => number}, before?: Array<string>}} [options] The options of the Database that ran the statement,
- *     and the statements that changed its session before.
+ * @param {{timeZone?: string, clock?: {now: () => number}, before?: Array<string>, functions?: ReadonlyArray<import('../../../src/core/functions.js').FunctionEntry>}} [options] The options of the Database that ran the statement,
+ *     the statements that changed its session before, and the entries of the functions of the host.
  * @returns {Outcome}
  */
 export function runOnInterpreter(tables, sql, params, options) {

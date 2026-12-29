@@ -82,6 +82,7 @@ The slow interpreter in `tests/harness/reference/slow-interpreter.mjs` runs a st
 - On 2,000 generated statements with subqueries in expressions, `DISTINCT`, and `UNION`.
 - On 1,600 generated statements with window functions, from four seeds. Many of their windows have rows that tie, and some read the groups of `GROUP BY`, the rows of a join, or a subquery.
 - On 600 generated queries, each read through a view and from a table that stores its rows, and on 600 statements over a view and over a stored table.
+- On 1,500 generated statements that call table functions and functions of a host. A third of them also hold subqueries and window functions.
 - On tables of 2,048, 2,049, and 5,000 rows, which end at a batch, just past a batch, and after several batches.
 - On hand-written tables: an empty one, one with key names such as `__proto__`, and one with values that are not finite.
 

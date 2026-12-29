@@ -72,6 +72,7 @@ No check here is a claim that a function suits a study. The engine makes no clai
 | `TOMORROW` | Clock | Tests with a fixed clock | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
 | `ROW_NUMBER` | Window function | PostgreSQL, by a fixture file | [Pull request 25](https://github.com/DepressionCenter/tallykeet/pull/25) | Help wanted | Not needed |
 | `LAG` | Window function | PostgreSQL, by a fixture file | [Pull request 25](https://github.com/DepressionCenter/tallykeet/pull/25) | Help wanted | Not needed |
+| `GENERATE_SERIES` | Table function | PostgreSQL, by a fixture file | [Pull request 27](https://github.com/DepressionCenter/tallykeet/pull/27) | Help wanted | Help wanted |
 
 `STARTS_WITH` and `ENDS_WITH` are other names for `STARTSWITH` and `ENDSWITH`, and the same rows cover them.
 

@@ -437,6 +437,15 @@ function scatterRows(target, indexes, source, validity) {
 }
 
 /**
+ * Estimates the memory of one text value.
+ * @param {string} text
+ * @returns {number} Bytes.
+ */
+export function textBytes(text) {
+    return TEXT_OVERHEAD_BYTES + 2 * text.length;
+}
+
+/**
  * Lists the columns by which the values of a vector are compared, sorted, and grouped.
  * @param {ColumnVector} vector
  * @returns {ReadonlyArray<ColumnVector>} The vector itself for a type with one array, and new columns for a type with several parts.
@@ -468,7 +477,7 @@ export function vectorBytes(vector) {
     if (Array.isArray(vector.values)) {
         const texts = textsOf(vector);
         for (let row = 0; row < vector.length; row += 1) {
-            bytes += TEXT_OVERHEAD_BYTES + 2 * texts[row].length;
+            bytes += textBytes(texts[row]);
         }
     } else {
         bytes += numbersOf(vector).BYTES_PER_ELEMENT * vector.length;

@@ -2,7 +2,7 @@
 // tests/engine/addins.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Tests the installing of add-ins, the import of JSON Lines, and the checks on what an importer returns.
 // Notes: See README file for documentation and full license information.
 //
@@ -96,7 +96,7 @@ test('an add-in is checked before it is installed, and a refused add-in leaves n
         [addinWith('a', open, { install: () => { throw new Error(SECRET); } }), ERROR_CODES.ADDIN_REJECTED, /The add-in "test-a" failed while it was installed/],
         [addinWith('a', open, { install: (registry) => registry.exporter(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install an exporter/],
         [addinWith('a', open, { install: (registry) => registry.connector(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a connector/],
-        [addinWith('a', open, { install: (registry) => registry.function(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a function/],
+        [addinWith('a', open, { install: (registry) => registry.function(/** @type {any} */ ({})) }), ERROR_CODES.ADDIN_REJECTED, /supplied a function that does not say its kind/],
         [addinWith('a', open, { install: /** @type {any} */ (async () => { throw new Error(SECRET); }) }), ERROR_CODES.ADDIN_REJECTED, /has an install function that works asynchronously/],
         // A property of an add-in can be a getter that throws.
         [{ get name() { throw new Error(SECRET); } }, ERROR_CODES.ADDIN_REJECTED, /An add-in failed while the engine checked or installed it/],

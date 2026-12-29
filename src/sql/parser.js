@@ -93,6 +93,10 @@ const EXTRACT_PARTS = new Set(['YEAR', 'QUARTER', 'MONTH', 'DAY', 'HOUR', 'MINUT
 
 const PART_FUNCTIONS = new Set(['DATE_PART', 'DATEPART']);
 
+// Words that the parser reads in a way of its own when a parenthesis follows. A function of the host with such a name would never be called.
+export const CALL_WORDS = Object.freeze([...RESERVED_WORDS, ...PART_FUNCTIONS, 'EXISTS',
+    'CAST', 'TRY_CAST', 'EXTRACT', 'ANY', 'SOME', 'TOP', 'ROLLUP', 'CUBE']);
+
 // Functions that are written without parentheses. A column with such a name goes in quotes.
 const BARE_FUNCTION_WORDS = new Set(['CURRENT_DATE', 'CURRENT_TIMESTAMP']);
 // The words that start a join, each with the type of the join.
@@ -121,10 +125,11 @@ export const MAX_EXPRESSION_DEPTH = 200;
 /**
  * Reads one statement into a syntax tree.
  *
- * The parser accepts a SELECT with WITH, joins and subqueries in FROM, WHERE, GROUP BY, HAVING, ORDER BY,
+ * The parser accepts a SELECT with WITH, joins, subqueries, and table functions in FROM, WHERE, GROUP BY, HAVING, ORDER BY,
  * LIMIT, and OFFSET, queries combined with UNION, INTERSECT, and EXCEPT, subqueries in expressions, and the statements SHOW,
- * DESCRIBE, EXPLAIN, CREATE TABLE AS, CREATE VIEW, DROP TABLE, and DROP VIEW. Any other part of SQL ends with an error, and nothing is skipped silently: a planned part that
- * is not built gives the code NOT_IMPLEMENTED, and text that is not SQL gives the code PARSE_ERROR.
+ * DESCRIBE, EXPLAIN, CREATE TABLE AS, CREATE VIEW, DROP TABLE, and DROP VIEW. Any other part of SQL ends with an error, and
+ * nothing is skipped silently: a planned part that is not built gives the code NOT_IMPLEMENTED, and text that is not SQL
+ * gives the code PARSE_ERROR.
  * @param {string} sql One statement. A semicolon at the end is allowed.
  * @returns {import('./syntax.js').ParsedStatement} The syntax tree, with source positions, and the parameters of the statement.
  * @throws {TallykeetError} With the code PARSE_ERROR, MULTIPLE_STATEMENTS, or NOT_IMPLEMENTED.
@@ -735,7 +740,35 @@ export function parseStatement(sql) {
         return isNameToken(peek()) ? parseIdentifier(expected) : null;
     };
 
-    /** @returns {import('./syntax.js').FromItem} A table, a subquery, or a join in parentheses. */
+    /**
+     * Reads the rest of a call of a table function after its name.
+     * @param {Identifier} name
+     * @returns {import('./syntax.js').TableFunctionReference}
+     */
+    const parseTableFunction = (name) => {
+        index += 1;
+        /** @type {Array<Expression>} */
+        const args = [];
+        if (!isOperator(peek(), ')')) {
+            do {
+                if (isWord(peek(), 'TABLE') && isNameToken(peekAt(1))) {
+                    throw unbuilt('pass a table to a table function', peek());
+                }
+                if (isNameToken(peek()) && isOperator(peekAt(1), '=') && isOperator(peekAt(2), '>')) {
+                    throw unbuilt('pass a value to a table function by the name of its argument', peek());
+                }
+                args.push(parseExpression());
+            } while (acceptOperator(','));
+        }
+        expectOperator(')', 'a comma or a closing parenthesis');
+        if (isWord(peek(), 'WITH') && isWord(peekAt(1), 'ORDINALITY')) {
+            throw unbuilt('number the rows of a table function with WITH ORDINALITY', peek());
+        }
+        const alias = parseRelationAlias('a name for the rows of the function');
+        return { kind: 'tableFunction', name, args, alias, columns: alias === null ? null : parseColumnNames(), position: name.position };
+    };
+
+    /** @returns {import('./syntax.js').FromItem} A table, a subquery, a table function, or a join in parentheses. */
     const parseRelation = () => {
         const start = peek();
         if (isWord(start, 'LATERAL')) {
@@ -761,7 +794,10 @@ export function parseStatement(sql) {
             path.push(parseIdentifier('a table name after the period'));
         }
         if (isOperator(peek(), '(')) {
-            throw unbuilt('call a table function', start);
+            if (path.length > 1) {
+                throw unbuilt('call a table function through a schema name', start);
+            }
+            return parseTableFunction(path[0]);
         }
         const alias = parseRelationAlias('a name for the table');
         if (alias !== null && isOperator(peek(), '(')) {

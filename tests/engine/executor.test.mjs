@@ -242,7 +242,7 @@ test('the registry chooses the form of a function that fits the argument types m
     assert.deepEqual(registry.resolve('YEAR', [DATE]).signature.args, ['DATE']);
     assert.deepEqual(registry.resolve('YEAR', [TIMESTAMP_WITH_TIME_ZONE]).signature.args, ['TIMESTAMP']);
     assert.deepEqual(registry.resolve('HOUR', [DATE]).signature.args, ['TIMESTAMP']);
-    assert.deepEqual(registry.names().sort(), ['AVG', 'COUNT', 'DAY', 'ENDSWITH', 'ENDSWITH_BLANK', 'EOMONTH', 'HOUR', 'INV_LOGIT', 'LAG', 'LOWER', 'MAX', 'MIN', 'MINUTE', 'MONTH', 'QUARTER', 'ROW_NUMBER', 'SECOND',
+    assert.deepEqual(registry.names().sort(), ['AVG', 'COUNT', 'DAY', 'ENDSWITH', 'ENDSWITH_BLANK', 'EOMONTH', 'GENERATE_SERIES', 'HOUR', 'INV_LOGIT', 'LAG', 'LOWER', 'MAX', 'MIN', 'MINUTE', 'MONTH', 'QUARTER', 'ROW_NUMBER', 'SECOND',
         'STARTSWITH', 'STARTSWITH_BLANK', 'SUM', 'UPPER', 'YEAR']);
 });
 

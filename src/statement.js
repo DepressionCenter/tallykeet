@@ -33,7 +33,7 @@ import { optimizeQuery } from './plan/optimizer.js';
 import { bindParameters } from './plan/parameters.js';
 import { planStatement } from './plan/planner.js';
 import { createListing } from './sources/listing.js';
-import { parseStatement } from './sql/parser.js';
+import { CALL_WORDS, parseStatement } from './sql/parser.js';
 
 /** @typedef {import('./plan/bound.js').BoundQuery} BoundQuery */
 /** @typedef {import('./plan/binder.js').BindEnvironment} BindEnvironment */
@@ -49,6 +49,10 @@ import { parseStatement } from './sql/parser.js';
  * @property {Array<string>} baseSources The names of the tables among them, sorted.
  * @property {import('./catalog/changes.js').PlannedChange|null} change What the statement changes in the session, or null for a statement that returns rows.
  */
+
+// The names that the function registry does not hold and that a function of the host cannot have, because the parser or the binder gives each one its meaning.
+/** @type {ReadonlyArray<string>} */
+export const RESERVED_FUNCTION_NAMES = Object.freeze([...CALL_WORDS, ...BINDER_FUNCTIONS.flatMap((entry) => [entry.name, ...entry.aliases])]);
 
 /**
  * Writes a plan as text, one line for each step. A step stands above the step whose rows it reads.

@@ -2,7 +2,7 @@
 // src/exec/operators/aggregate.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-29
 // Summary: The plan operator that groups rows by key values and computes aggregates for each group.
 // Notes: See README file for documentation and full license information.
 //
@@ -27,6 +27,7 @@
 // which is the group table and the state of every aggregate, and close gives the memory back.
 
 import { NOT_READY } from '../../core/operators.js';
+import { checkStatement } from '../driver.js';
 import { GroupTable } from '../group-table.js';
 import { BATCH_ROWS, sliceBatch, slotBytes } from '../vectors.js';
 
@@ -134,10 +135,18 @@ export function aggregateOperator(input, keys, steps, schema) {
                 // The result holds one slot for each group in every column, and a validity bitmap at most.
                 // It stays until its last batch is handed on, so it is counted before it is built.
                 const outputBytes = schema.reduce((bytes, column) => bytes + groupCount * slotBytes(column.type) + ((groupCount + 7) >> 3), 0);
-                context.reserve(outputBytes);
+                const executionContext = context;
+                executionContext.reserve(outputBytes);
                 reservedBytes += outputBytes;
                 const keyColumns = table === null ? [] : table.keyVectors();
-                output = { length: groupCount, columns: [...keyColumns, ...steps.map((step, index) => step.aggregate.final(states[index], groupCount))] };
+                const work = {
+                    check: () => checkStatement(executionContext),
+                    reserve(/** @type {number} */ bytes) {
+                        executionContext.reserve(bytes);
+                        reservedBytes += bytes;
+                    }
+                };
+                output = { length: groupCount, columns: [...keyColumns, ...steps.map((step, index) => step.aggregate.final(states[index], groupCount, work))] };
             }
             if (emitted >= output.length) {
                 return null;

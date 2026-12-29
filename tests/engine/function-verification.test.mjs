@@ -37,6 +37,10 @@ test('the page on the verification of functions has one row for each function, a
     const listed = rows.map((cells) => cells[0].replaceAll('`', ''));
     const expected = [...new Set([...BUILT_IN_FUNCTIONS.map((entry) => entry.name), ...BINDER_FUNCTIONS])];
     assert.deepEqual([...listed].sort(), expected.sort(), 'Add a row to docs/function-verification.md for a new function, and remove the row of a function that is gone.');
+    // The registry holds the table functions as well, so one without a row fails the check above. The page has to call it a table function.
+    const tableFunctions = new Set(BUILT_IN_FUNCTIONS.filter((entry) => entry.kind === FUNCTION_KINDS.TABLE).map((entry) => entry.name));
+    assert.ok(tableFunctions.has('GENERATE_SERIES'));
+    assert.deepEqual(new Set(rows.filter((cells) => cells[1] === 'Table function').map((cells) => cells[0].replaceAll('`', ''))), tableFunctions);
     for (const cells of rows) {
         assert.equal(cells.length, 6, cells[0]);
         // A cell for a person says that help is wanted, that no check is needed, or who did the check and when.

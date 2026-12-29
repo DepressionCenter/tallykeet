@@ -280,6 +280,17 @@
  */
 
 /**
+ * A call of a table function in FROM, such as GENERATE_SERIES(1, 10) AS g (n).
+ * @typedef {object} TableFunctionReference
+ * @property {'tableFunction'} kind
+ * @property {Identifier} name
+ * @property {Array<Expression>} args
+ * @property {Identifier|null} alias The name the statement gives the rows, or null.
+ * @property {Array<Identifier>|null} columns The names after the alias, as in g (n), or null.
+ * @property {SourcePosition} position
+ */
+
+/**
  * Two parts of FROM joined into one. A comma between two parts is a CROSS join.
  * @typedef {object} JoinReference
  * @property {'join'} kind
@@ -292,7 +303,7 @@
  */
 
 /**
- * @typedef {TableReference|SubqueryReference|JoinReference} FromItem
+ * @typedef {TableReference|SubqueryReference|TableFunctionReference|JoinReference} FromItem
  */
 
 /**
@@ -320,7 +331,7 @@
  * @property {Array<CommonTable>} with The definitions of the WITH clause. Empty when there is none.
  * @property {boolean} distinct True for SELECT DISTINCT.
  * @property {Array<SelectItem>} items The SELECT list. Never empty.
- * @property {FromItem|null} from The tables, subqueries, and joins, or null for a SELECT without FROM.
+ * @property {FromItem|null} from The tables, subqueries, table functions, and joins, or null for a SELECT without FROM.
  * @property {Expression|null} where
  * @property {Array<Expression>} groupBy Empty when there is no GROUP BY.
  * @property {Expression|null} having

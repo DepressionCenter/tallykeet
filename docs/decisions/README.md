@@ -35,6 +35,7 @@ A decision record states one choice that the whole engine depends on, the reason
 | [0014](0014-date-arithmetic.md) | Date arithmetic | Takes effect when its pull request is merged |
 | [0015](0015-relations-in-from.md) | Joins, subqueries in FROM, and WITH | Takes effect when its pull request is merged |
 | [0016](0016-storage-of-intervals-and-decimals.md) | Storage of intervals and decimals | Takes effect when its pull request is merged |
+| [0017](0017-functions-of-the-host.md) | Functions of the host and table functions | Takes effect when its pull request is merged |
 | [0019](0019-set-operations-and-subqueries.md) | Set operations, DISTINCT, and subqueries in expressions | Takes effect when its pull request is merged |
 | [0020](0020-window-functions.md) | Window functions | Takes effect when its pull request is merged |
 | [0021](0021-tables-and-views-of-the-session.md) | Tables and views that SQL creates | Takes effect when its pull request is merged |

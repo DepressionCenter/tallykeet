@@ -31,7 +31,7 @@ import { LINEAGE_ROLES } from '../core/lineage.js';
 import { typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { requireAggregateTypes } from './binding-rules.js';
-import { fingerprint } from './bound.js';
+import { fingerprint, isDeterministic } from './bound.js';
 
 /** @typedef {import('./bound.js').BoundExpression} BoundExpression */
 /** @typedef {import('./binder.js').BindContext} BindContext */
@@ -203,14 +203,17 @@ export function createWindowBinder(tools) {
             // Under the native profile NULLs sort last in both directions unless the statement says otherwise.
             const orderBy = node.orderBy.map((item) => ({ ...bindKey(item.expression, 'ORDER BY', inner), descending: item.descending, nullsFirst: item.nullsFirst === true }));
             requireDefaultFrame(node.frame);
-            const windowKey = JSON.stringify([partitionBy.map((key) => fingerprint(key.expression)), orderBy.map((key) => [fingerprint(key.expression), key.descending, key.nullsFirst])]);
+            // Two equal windows or calls share one result, unless a function in them can give another value when it is called again.
+            const sameEachTime = (/** @type {ReadonlyArray<PlacedExpression>} */ parts) => parts.every((part) => isDeterministic(part.expression));
+            const windowKey = JSON.stringify([partitionBy.map((key) => fingerprint(key.expression)), orderBy.map((key) => [fingerprint(key.expression), key.descending, key.nullsFirst]),
+                sameEachTime([...partitionBy, ...orderBy]) ? null : windows.length]);
             let window = windowIndexes.get(windowKey);
             if (window === undefined) {
                 window = windows.length;
                 windows.push({ partitionBy, orderBy });
                 windowIndexes.set(windowKey, window);
             }
-            const callKey = JSON.stringify([window, entry.name, args.map((arg) => fingerprint(arg.expression))]);
+            const callKey = JSON.stringify([window, entry.name, args.map((arg) => fingerprint(arg.expression)), sameEachTime(args) ? null : calls.length]);
             let index = callIndexes.get(callKey);
             if (index === undefined) {
                 index = calls.length;
