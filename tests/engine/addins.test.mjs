@@ -180,8 +180,8 @@ test('bytes and a stream of bytes are read as UTF-8, also when a piece ends insi
 
 test('an imported table gives the same answers as the same rows registered as objects', async () => {
     // JSON cannot hold NaN or an infinity, and JSON.stringify writes negative zero as 0, so those rows are left out.
-    // The table has more rows than one batch.
-    const rows = createEdgeRows(7, 5000).filter((row) => typeof row.x !== 'number' || (Number.isFinite(row.x) && !Object.is(row.x, -0)));
+    // A JavaScript Date becomes text in JSON, so the column of dates is left out as well. The table has more rows than one batch.
+    const rows = createEdgeRows(7, 5000).filter((row) => typeof row.x !== 'number' || (Number.isFinite(row.x) && !Object.is(row.x, -0))).map(({ at, ...row }) => row);
     const database = new Database();
     database.register('registered', rows);
     const imported = await database.import('imported', rows.map((row) => JSON.stringify(row)).join('\n'), { format: 'jsonl' });
@@ -411,7 +411,10 @@ test('an importer that returns something other than its schema says is an error 
         ['bigint', () => sourceOf([{ name: 'b', type: { name: 'BIGINT' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'BIGINT' }, length: 1, values: Float64Array.of(1.5), validity: null }] }]), /of the type BIGINT with a value that is not a whole number/],
         ['huge', () => sourceOf([], [{ length: 2000000, columns: [] }]), /returned a batch with more than 1048576 rows/],
         ['twice', () => sourceOf([...schema, ...schema], []), /two columns with one name/],
-        ['date', () => sourceOf([{ name: 'd', type: { name: 'DATE' }, nullable: true }], []), /stated a type for the column "d" that the engine cannot store yet/],
+        ['date', () => sourceOf([{ name: 'd', type: { name: 'INTERVAL' }, nullable: true }], []), /stated a type for the column "d" that the engine cannot store yet/],
+        ['day', () => sourceOf([{ name: 'd', type: { name: 'DATE' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'DATE' }, length: 1, values: Int32Array.of(2932897), validity: null }] }]), /of the type DATE with a value that names no date or time in the years 1 to 9999/],
+        ['clock', () => sourceOf([{ name: 'd', type: { name: 'TIME' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'TIME' }, length: 1, values: Float64Array.of(86400000000), validity: null }] }]), /of the type TIME with a value/],
+        ['moment', () => sourceOf([{ name: 'd', type: { name: 'TIMESTAMP' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'TIMESTAMP' }, length: 1, values: Float64Array.of(NaN), validity: null }] }]), /of the type TIMESTAMP with a value/],
         ['noschema', () => ({ describe: async () => SECRET, scan: async () => ({}) }), /stated no list of columns/],
         ['nosource', () => SECRET, /returned no source/],
         // A property of an importer's object can be a getter that throws.

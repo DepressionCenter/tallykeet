@@ -63,6 +63,10 @@ A batch is `{ length, columns }`. Each column is `{ type, length, values, validi
 | BIGINT | `Float64Array` with whole numbers up to 9007199254740991 |
 | DOUBLE | `Float64Array` |
 | TEXT | A plain array of text values |
+| DATE | `Int32Array` with the days since 1970-01-01 |
+| TIME | `Float64Array` with the whole microseconds since midnight |
+| TIMESTAMP | `Float64Array` with the whole microseconds from 1970-01-01 00:00 to the local time |
+| TIMESTAMP WITH TIME ZONE | `Float64Array` with the whole microseconds since 1970-01-01 00:00 in Coordinated Universal Time (UTC) |
 
 `validity` is `null` when no row is NULL. Otherwise it is a `Uint8Array` with one bit for each row, and a bit that is set means that the row has a value. Bit `i` is bit `i % 8` of byte `i >> 3`.
 

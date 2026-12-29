@@ -22,12 +22,14 @@
 
 
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
+import { SQL_TYPES } from '../core/types.js';
 import { describeToken, tokenize, TOKEN_KINDS } from './lexer.js';
 
 /** @typedef {import('./lexer.js').Token} Token */
 /** @typedef {import('./syntax.js').Expression} Expression */
 /** @typedef {import('./syntax.js').Identifier} Identifier */
 /** @typedef {import('./syntax.js').SourcePosition} SourcePosition */
+/** @typedef {import('../core/types.js').SqlTypeName} SqlTypeName */
 
 /* ### Words with a fixed meaning ### */
 
@@ -71,13 +73,26 @@ const MAX_PARAMETER_NUMBER = 65535;
 
 // Forms that look like a function call and need their own syntax.
 const UNBUILT_CALL_FORMS = new Map([
-    ['CAST', 'convert a value with CAST'],
-    ['TRY_CAST', 'convert a value with TRY_CAST'],
-    ['EXTRACT', 'take a part of a date with EXTRACT'],
     ['EXISTS', 'use a subquery']
 ]);
 
-const TYPED_LITERAL_WORDS = new Set(['DATE', 'TIME', 'TIMESTAMP', 'TIMESTAMPTZ', 'INTERVAL']);
+// The names of types, each with the type that it stands for.
+/** @type {Map<string, SqlTypeName>} */
+const TYPE_WORDS = new Map(/** @type {Array<[string, SqlTypeName]>} */ ([
+    ['BOOLEAN', SQL_TYPES.BOOLEAN], ['INTEGER', SQL_TYPES.INTEGER], ['INT', SQL_TYPES.INTEGER], ['BIGINT', SQL_TYPES.BIGINT],
+    ['REAL', SQL_TYPES.REAL], ['DOUBLE', SQL_TYPES.DOUBLE], ['DECIMAL', SQL_TYPES.DECIMAL], ['NUMERIC', SQL_TYPES.DECIMAL],
+    ['TEXT', SQL_TYPES.TEXT], ['VARCHAR', SQL_TYPES.TEXT], ['DATE', SQL_TYPES.DATE], ['TIME', SQL_TYPES.TIME],
+    ['TIMESTAMP', SQL_TYPES.TIMESTAMP], ['TIMESTAMPTZ', SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE], ['INTERVAL', SQL_TYPES.INTERVAL]
+]));
+
+// Types whose values can be written as the name of the type and a text.
+const TYPED_LITERAL_WORDS = new Set(['DATE', 'TIME', 'TIMESTAMP', 'TIMESTAMPTZ']);
+
+// The parts that EXTRACT takes. Each one is also the name of a function that takes the same part.
+const EXTRACT_PARTS = new Set(['YEAR', 'QUARTER', 'MONTH', 'DAY', 'HOUR', 'MINUTE', 'SECOND']);
+
+// Functions that are written without parentheses. A column with such a name goes in quotes.
+const BARE_FUNCTION_WORDS = new Set(['CURRENT_DATE', 'CURRENT_TIMESTAMP']);
 const JOIN_WORDS = new Set(['JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'CROSS', 'NATURAL', 'LATERAL']);
 const SET_OPERATION_WORDS = new Set(['UNION', 'INTERSECT', 'EXCEPT', 'MINUS']);
 const COMPARISON_OPERATORS = new Set(['=', '<>', '!=', '<', '<=', '>', '>=']);
@@ -390,11 +405,78 @@ export function parseStatement(sql) {
             depth -= 1;
             return { kind: 'unary', operator: token.text === '-' ? '-' : '+', operand, position: positionOf(token) };
         }
-        const primary = parsePrimary();
-        if (isOperator(peek(), '::')) {
-            throw unbuilt('convert a value to another type', peek());
+        let operand = parsePrimary();
+        let links = 0;
+        while (isOperator(peek(), '::')) {
+            const operator = advance();
+            // Each conversion wraps the one before it, so a chain counts toward the depth.
+            descend(operator);
+            links += 1;
+            operand = { kind: 'cast', operand, typeName: parseTypeName(), lenient: false, position: positionOf(operator) };
         }
-        return primary;
+        depth -= links;
+        return operand;
+    };
+
+    /**
+     * Counts the tokens of WITH TIME ZONE or WITHOUT TIME ZONE.
+     * @param {number} distance How many tokens ahead the first word would stand.
+     * @returns {number} 3, or 0 when other tokens stand there.
+     */
+    const zoneWordsAt = (distance) => ((isWord(peekAt(distance), 'WITH') || isWord(peekAt(distance), 'WITHOUT')) &&
+        isWord(peekAt(distance + 1), 'TIME') && isWord(peekAt(distance + 2), 'ZONE') ? 3 : 0);
+
+    /** @returns {SqlTypeName} */
+    const parseTypeName = () => {
+        const token = peek();
+        const typeName = token.kind === TOKEN_KINDS.WORD ? TYPE_WORDS.get(token.upper) : undefined;
+        if (typeName === undefined) {
+            throw unexpected(token, 'the name of a type, such as DATE or TEXT');
+        }
+        index += 1;
+        if (token.upper === 'DOUBLE') {
+            acceptWord('PRECISION');
+        }
+        if (isOperator(peek(), '(')) {
+            throw unbuilt('give a type a length or a precision', peek());
+        }
+        if ((token.upper !== 'TIME' && token.upper !== 'TIMESTAMP') || zoneWordsAt(0) === 0) {
+            return typeName;
+        }
+        const withZone = isWord(peek(), 'WITH');
+        if (withZone && token.upper === 'TIME') {
+            throw unbuilt('compute with the type TIME WITH TIME ZONE', token);
+        }
+        index += 3;
+        return withZone ? SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE : typeName;
+    };
+
+    /** @returns {Expression} */
+    const parseCast = () => {
+        const token = advance();
+        index += 1;
+        const operand = parseExpression();
+        expectWord('AS');
+        const typeName = parseTypeName();
+        expectOperator(')', 'a closing parenthesis');
+        return { kind: 'cast', operand, typeName, lenient: token.upper === 'TRY_CAST', position: positionOf(token) };
+    };
+
+    /**
+     * Reads EXTRACT(part FROM value), which means the same as the function with the name of the part.
+     * @returns {Expression}
+     */
+    const parseExtract = () => {
+        const token = advance();
+        index += 1;
+        const part = parseIdentifier('a part of a date, such as YEAR');
+        expectWord('FROM');
+        if (!EXTRACT_PARTS.has(part.name.toUpperCase())) {
+            throw unbuilt(`take a part other than ${[...EXTRACT_PARTS].join(', ')} from a date`, token);
+        }
+        const value = parseExpression();
+        expectOperator(')', 'a closing parenthesis');
+        return { kind: 'call', name: part, args: [value], star: false, position: positionOf(token) };
     };
 
     /** @returns {Expression} */
@@ -439,8 +521,20 @@ export function parseStatement(sql) {
             if (token.upper === 'CASE') {
                 return parseCase();
             }
-            if (TYPED_LITERAL_WORDS.has(token.upper) && following.kind === TOKEN_KINDS.TEXT) {
-                throw unbuilt('read a date, a time, or an interval', token);
+            if (TYPED_LITERAL_WORDS.has(token.upper) && peekAt(1 + zoneWordsAt(1)).kind === TOKEN_KINDS.TEXT) {
+                return { kind: 'typedText', typeName: parseTypeName(), value: advance().text, position };
+            }
+            if (token.upper === 'INTERVAL' && following.kind === TOKEN_KINDS.TEXT) {
+                throw unbuilt('read an interval', token);
+            }
+            if ((token.upper === 'CAST' || token.upper === 'TRY_CAST') && isOperator(following, '(')) {
+                return parseCast();
+            }
+            if (token.upper === 'EXTRACT' && isOperator(following, '(')) {
+                return parseExtract();
+            }
+            if (BARE_FUNCTION_WORDS.has(token.upper) && !isOperator(following, '(') && !isOperator(following, '.')) {
+                return { kind: 'call', name: parseIdentifier('a function'), args: [], star: false, position };
             }
             const unbuiltForm = UNBUILT_CALL_FORMS.get(token.upper);
             if (unbuiltForm !== undefined && isOperator(following, '(')) {

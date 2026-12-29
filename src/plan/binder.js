@@ -21,14 +21,16 @@
 // limitations under the License.
 
 
+import { MICROS_PER_DAY } from '../core/calendar.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from '../core/catalog.js';
+import { converterBetween, readWritten, unreadableText } from '../core/conversions.js';
 import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js';
 import { ERROR_CODES, internalError, notImplemented, TallykeetError } from '../core/errors.js';
 import { FUNCTION_KINDS, REVIEW_STATUSES } from '../core/functions.js';
 import { LINEAGE_KINDS, LINEAGE_ROLES } from '../core/lineage.js';
 import { MISSING_LEVELS } from '../core/missing-values.js';
 import { matchKey, suggestNames } from '../core/names.js';
-import { BIGINT, BOOLEAN, commonType, DOUBLE, INTEGER, isNullType, isNumeric, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, typeNamed } from '../core/type-rules.js';
+import { BIGINT, BOOLEAN, commonType, DATE, DOUBLE, INTEGER, isNullType, isNumeric, isTemporal, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, TIMESTAMP_WITH_TIME_ZONE, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
 
@@ -43,6 +45,8 @@ import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
  * @property {import('../core/catalog.js').Catalog} catalog The relations of the session.
  * @property {import('../functions/registry.js').FunctionRegistry} functions The functions of the session.
  * @property {Map<number|string, import('./bound.js').BoundConstant>} [parameters] The values of the parameters, by their keys. Absent for a statement without parameters.
+ * @property {import('../core/time-zones.js').TimeZone} timeZone The time zone of the session.
+ * @property {() => number} now Returns the instant at which the statement started, in microseconds. Every call returns the same instant.
  * @property {boolean} [allowExperimental] False when the host refuses functions whose method no statistician has reviewed. Defaults to true.
  */
 
@@ -78,6 +82,16 @@ export const MISSING_VALUE_FUNCTIONS = new Map([
     ['COALESCE_BLANK', { level: MISSING_LEVELS.BLANK, form: 'first' }]
 ]);
 
+// The functions that read the clock, each with the type of its value. The binder puts the value in their
+// place, so every one of them sees the same instant in one statement.
+/** @type {Map<string, SqlType>} */
+export const CLOCK_FUNCTIONS = new Map(/** @type {Array<[string, SqlType]>} */ ([
+    ['CURRENT_DATE', DATE],
+    ['TODAY', DATE],
+    ['CURRENT_TIMESTAMP', TIMESTAMP_WITH_TIME_ZONE],
+    ['NOW', TIMESTAMP_WITH_TIME_ZONE]
+]));
+
 // The scalar functions that the binder writes with parts of its own, so the function registry does not
 // hold them. ANY stands for one common type of the arguments, and "..." for more arguments of that type.
 /** @type {ReadonlyArray<{name: string, args: string, returns: string}>} */
@@ -86,8 +100,11 @@ export const BINDER_FUNCTIONS = Object.freeze([
     { name: 'NULLIF', args: 'ANY, ANY', returns: 'ANY' },
     ...[...MISSING_VALUE_FUNCTIONS].map(([name, { form }]) => (form === 'test'
         ? { name, args: 'ANY', returns: SQL_TYPES.BOOLEAN }
-        : { name, args: form === 'replace' ? 'ANY, ANY' : 'ANY, ...', returns: 'ANY' }))
+        : { name, args: form === 'replace' ? 'ANY, ANY' : 'ANY, ...', returns: 'ANY' })),
+    ...[...CLOCK_FUNCTIONS].map(([name, type]) => ({ name, args: '', returns: type.name }))
 ]);
+
+const COMPARISON_OPERATORS = new Set(['=', '<>', '<', '<=', '>', '>=']);
 
 /**
  * @param {SqlType} type
@@ -372,6 +389,118 @@ export function bindSelect(statement, environment) {
         return { kind: 'constant', value, type: value <= MAX_INTEGER ? INTEGER : BIGINT };
     };
 
+    /* ### Values of more than one type ### */
+
+    /**
+     * Converts an expression to a wider type for a point in time. Every other expression stays as it is, because
+     * a narrower number needs no conversion.
+     * @param {BoundExpression} expression
+     * @param {SqlType} type
+     * @returns {BoundExpression}
+     */
+    const convertTo = (expression, type) => {
+        if (!isTemporal(type) || expression.type.name === type.name || isNullType(expression.type)) {
+            return expression;
+        }
+        const convert = converterBetween(expression.type, type, environment.timeZone);
+        if (convert === null) {
+            throw internalError(`The binder found no conversion from ${expression.type.name} to ${type.name}.`);
+        }
+        if (expression.kind === 'constant') {
+            return { ...expression, value: expression.value === null ? null : /** @type {number} */ (convert(expression.value)), type };
+        }
+        return { kind: 'cast', operand: expression, convert, lenient: false, type };
+    };
+
+    /**
+     * Reads each text that stands next to a date or a time as a date or a time, as in day = '2026-12-31'.
+     * Only a text written in the statement or passed as a parameter is read. A text column needs a CAST.
+     * @param {Array<BoundExpression>} expressions Expressions that are compared with each other or that give one result.
+     * @param {Array<Expression>} nodes The syntax tree of each one.
+     * @returns {Array<BoundExpression>}
+     * @throws {TallykeetError} With the code INVALID_CAST for a text that names no value of the type.
+     */
+    const readTexts = (expressions, nodes) => {
+        /** @type {SqlType|null} */
+        let type = NULL_TYPE;
+        for (const expression of expressions) {
+            type = type !== null && isTemporal(expression.type) ? commonType(type, expression.type) : type;
+        }
+        if (type === null || isNullType(type)) {
+            return expressions;
+        }
+        const target = type;
+        return expressions.map((expression, index) => {
+            if (expression.kind !== 'constant' || typeof expression.value !== 'string') {
+                return expression;
+            }
+            const value = readWritten(expression.value, target, environment.timeZone);
+            if (value === undefined) {
+                throw unreadableText(target, nodes[index].position);
+            }
+            return { ...expression, value, type: target };
+        });
+    };
+
+    /**
+     * Writes advice for two types that do not fit, when one of them is text and the other is a date or a time.
+     * @param {ReadonlyArray<SqlType>} types
+     * @returns {string|undefined}
+     */
+    const adviceForText = (types) => {
+        const temporal = types.find(isTemporal);
+        return temporal !== undefined && types.some((type) => type.name === SQL_TYPES.TEXT)
+            ? `Convert the text first, such as with CAST(column_name AS ${temporal.name}).` : undefined;
+    };
+
+    /**
+     * @param {import('../sql/syntax.js').CastExpression} node
+     * @param {BindContext} context
+     * @returns {BoundExpression}
+     */
+    const bindCast = (node, context) => {
+        const operand = bindExpression(node.operand, context);
+        const type = typeNamed(node.typeName, { position: node.position });
+        if (operand.type.name === type.name) {
+            return operand;
+        }
+        if (isNullType(operand.type)) {
+            return { kind: 'constant', value: null, type };
+        }
+        const convert = converterBetween(operand.type, type, environment.timeZone);
+        if (convert !== null) {
+            return { kind: 'cast', operand, convert, lenient: node.lenient, type };
+        }
+        if (isTemporal(operand.type) || isTemporal(type)) {
+            throw typeMismatch(`A value of the type ${operand.type.name} cannot be converted to the type ${type.name}.`, node.position);
+        }
+        throw notImplemented(`convert a value of the type ${operand.type.name} to the type ${type.name}`, { position: node.position });
+    };
+
+    /**
+     * @param {import('../sql/syntax.js').TypedTextLiteral} node
+     * @returns {BoundExpression}
+     */
+    const bindTypedText = (node) => {
+        const type = typeNamed(node.typeName, { position: node.position });
+        const value = readWritten(node.value, type, environment.timeZone);
+        if (value === undefined) {
+            throw unreadableText(type, node.position);
+        }
+        return { kind: 'constant', value, type };
+    };
+
+    /**
+     * Puts the value of a function that reads the clock in the place of the function.
+     * @param {SqlType} type The type of the value, which is DATE or TIMESTAMP WITH TIME ZONE.
+     * @returns {BoundExpression}
+     */
+    const clockValue = (type) => {
+        const instant = environment.now();
+        const value = type.name === SQL_TYPES.DATE ? Math.floor(environment.timeZone.toLocal(instant) / MICROS_PER_DAY) : instant;
+        return { kind: 'constant', value, type };
+    };
+
     /**
      * @param {import('../sql/syntax.js').UnaryExpression} node
      * @param {BindContext} context
@@ -405,9 +534,12 @@ export function bindSelect(statement, environment) {
      * @returns {BoundExpression}
      */
     const bindBinary = (node, context) => {
-        const left = bindExpression(node.left, context);
-        const right = bindExpression(node.right, context);
         const operator = node.operator;
+        let left = bindExpression(node.left, context);
+        let right = bindExpression(node.right, context);
+        if (COMPARISON_OPERATORS.has(operator)) {
+            [left, right] = readTexts([left, right], [node.left, node.right]);
+        }
         const types = `${left.type.name} and ${right.type.name}`;
         if (operator === 'AND' || operator === 'OR') {
             if (!isCondition(left.type) || !isCondition(right.type)) {
@@ -420,11 +552,16 @@ export function bindSelect(statement, environment) {
         // Under the native profile the operator + joins two text values, as || does.
         if (operator === '||' || (operator === '+' && textOrNull && (isText(left.type) || isText(right.type)))) {
             if (!textOrNull) {
-                throw typeMismatch(`The operator || joins two text values, and it was given values of the types ${types}.`, node.position);
+                const date = [left.type, right.type].find(isTemporal);
+                throw typeMismatch(`The operator || joins two text values, and it was given values of the types ${types}.`, node.position,
+                    date === undefined ? undefined : `Convert the ${date.name} to text first, such as with CAST(column_name AS TEXT).`);
             }
             return { kind: 'concat', left, right, type: TEXT };
         }
         if (operator === '+' || operator === '-' || operator === '*' || operator === '/') {
+            if ((operator === '+' || operator === '-') && (isTemporal(left.type) || isTemporal(right.type))) {
+                throw notImplemented('add or subtract dates and times', { position: node.position });
+            }
             const type = commonType(left.type, right.type);
             if (type === null || !(isNumeric(type) || isNullType(type))) {
                 throw typeMismatch(`The operator ${operator} needs two numbers, and it was given values of the types ${types}.`, node.position,
@@ -433,31 +570,35 @@ export function bindSelect(statement, environment) {
             // Under the native profile a division gives a fraction, also for two whole numbers.
             return { kind: 'arithmetic', operator, left, right, type: operator === '/' ? DOUBLE : type };
         }
-        if (commonType(left.type, right.type) === null) {
+        const type = commonType(left.type, right.type);
+        if (type === null) {
             throw typeMismatch(`The operator ${operator} cannot compare values of the types ${types}.`, node.position,
-                'A number is never equal to a text value. Compare two values of the same type.');
+                adviceForText([left.type, right.type]) ?? 'Compare two values of the same type. A number is never equal to a text value.');
         }
-        return { kind: 'compare', operator, left, right, type: BOOLEAN };
+        return { kind: 'compare', operator, left: convertTo(left, type), right: convertTo(right, type), type: BOOLEAN };
     };
 
     /**
-     * Finds the one type that every expression of a list can take.
-     * @param {Array<BoundExpression>} expressions
+     * Gives the expressions of a list the one type that every one of them can take.
+     * @param {Array<BoundExpression>} given
+     * @param {Array<Expression>} nodes The syntax tree of each expression.
      * @param {string} construct The construct that holds them, for the error message.
      * @param {SourcePosition} position
-     * @returns {SqlType}
+     * @returns {{expressions: Array<BoundExpression>, type: SqlType}} The expressions in the same order, and the common type.
      */
-    const commonTypeOf = (expressions, construct, position) => {
+    const withCommonType = (given, nodes, construct, position) => {
+        const expressions = readTexts(given, nodes);
         /** @type {SqlType} */
         let type = NULL_TYPE;
         for (const expression of expressions) {
             const next = commonType(type, expression.type);
             if (next === null) {
-                throw typeMismatch(`The values of ${construct} need one common type, and they have the types ${type.name} and ${expression.type.name}.`, position);
+                throw typeMismatch(`The values of ${construct} need one common type, and they have the types ${type.name} and ${expression.type.name}.`, position,
+                    adviceForText([type, expression.type]));
             }
             type = next;
         }
-        return type;
+        return { expressions: expressions.map((expression) => convertTo(expression, type)), type };
     };
 
     /**
@@ -475,37 +616,47 @@ export function bindSelect(statement, environment) {
         });
         const otherwise = node.otherwise === null ? null : bindExpression(node.otherwise, context);
         const results = branches.map((branch) => branch.then);
-        const type = commonTypeOf(otherwise === null ? results : [...results, otherwise], 'THEN and ELSE in a CASE expression', node.position);
-        return { kind: 'case', branches, otherwise, type };
+        const resultNodes = node.branches.map((branch) => branch.then);
+        const { expressions, type } = withCommonType(otherwise === null ? results : [...results, otherwise],
+            node.otherwise === null ? resultNodes : [...resultNodes, node.otherwise], 'THEN and ELSE in a CASE expression', node.position);
+        return {
+            kind: 'case',
+            branches: branches.map((branch, index) => ({ when: branch.when, then: expressions[index] })),
+            otherwise: otherwise === null ? null : expressions[expressions.length - 1],
+            type
+        };
     };
 
     /**
      * Writes a function for empty and blank values with the parts that exist for NULL.
      * @param {string} name The function name in upper case, for an error message.
      * @param {{level: import('../core/missing-values.js').MissingLevel, form: 'test'|'replace'|'first'}} definition
-     * @param {Array<BoundExpression>} args
+     * @param {Array<BoundExpression>} given The arguments.
+     * @param {Array<Expression>} nodes The syntax tree of each argument.
      * @param {SourcePosition} position
      * @returns {BoundExpression}
      */
-    const bindMissingValueFunction = (name, definition, args, position) => {
+    const bindMissingValueFunction = (name, definition, given, nodes, position) => {
         /** @type {(operand: BoundExpression) => BoundExpression} */
         const nullIfMissing = (operand) => ({ kind: 'nullIfMissing', level: definition.level, operand, type: operand.type });
         if (definition.form === 'test') {
-            if (args.length !== 1) {
+            if (given.length !== 1) {
                 throw typeMismatch(`${name} needs one value.`, position);
             }
-            return { kind: 'isNull', operand: nullIfMissing(args[0]), negated: false, type: BOOLEAN };
+            return { kind: 'isNull', operand: nullIfMissing(given[0]), negated: false, type: BOOLEAN };
         }
         if (definition.form === 'replace') {
-            if (args.length !== 2) {
+            if (given.length !== 2) {
                 throw typeMismatch(`${name} needs two values: the one to test and its replacement.`, position);
             }
-            return { kind: 'coalesce', args: [nullIfMissing(args[0]), args[1]], type: commonTypeOf(args, name, position) };
+            const { expressions, type } = withCommonType(given, nodes, name, position);
+            return { kind: 'coalesce', args: [nullIfMissing(expressions[0]), expressions[1]], type };
         }
-        if (args.length === 0) {
+        if (given.length === 0) {
             throw typeMismatch(`${name} needs at least one value.`, position);
         }
-        return { kind: 'coalesce', args: args.map(nullIfMissing), type: commonTypeOf(args, name, position) };
+        const { expressions, type } = withCommonType(given, nodes, name, position);
+        return { kind: 'coalesce', args: expressions.map(nullIfMissing), type };
     };
 
     /**
@@ -531,23 +682,38 @@ export function bindSelect(statement, environment) {
             if (args.length === 0) {
                 throw typeMismatch('COALESCE needs at least one value.', node.position);
             }
-            return { kind: 'coalesce', args, type: commonTypeOf(args, 'COALESCE', node.position) };
+            const { expressions, type } = withCommonType(args, node.args, 'COALESCE', node.position);
+            return { kind: 'coalesce', args: expressions, type };
         }
         if (name === 'NULLIF') {
-            if (args.length !== 2 || commonType(args[0].type, args[1].type) === null) {
-                throw typeMismatch('NULLIF needs two values of one type.', node.position);
+            const [left, right] = readTexts(args, node.args);
+            const type = args.length === 2 ? commonType(left.type, right.type) : null;
+            // NULLIF returns its first value unchanged, so a date or a time is never converted to the type of the second value.
+            if (type === null || (isTemporal(left.type) && type.name !== left.type.name)) {
+                throw typeMismatch('NULLIF needs two values of one type.', node.position, adviceForText(args.map((arg) => arg.type)));
             }
-            return { kind: 'nullif', left: args[0], right: args[1], type: args[0].type };
+            return { kind: 'nullif', left, right: convertTo(right, left.type), type: left.type };
         }
         if (missingValueFunction !== undefined) {
-            return bindMissingValueFunction(name, missingValueFunction, args, node.position);
+            return bindMissingValueFunction(name, missingValueFunction, args, node.args, node.position);
+        }
+        const clockType = CLOCK_FUNCTIONS.get(name);
+        if (clockType !== undefined) {
+            if (args.length > 0) {
+                throw typeMismatch(`${name} takes no value.`, node.position);
+            }
+            return clockValue(clockType);
         }
         const entry = environment.functions.resolve(node.name.name, args.map((arg) => arg.type), node.position);
         if (entry.kind !== FUNCTION_KINDS.SCALAR) {
             throw notImplemented(`call the ${entry.kind} function ${entry.name} here`, { position: node.position });
         }
         noteFunction(entry, node.position);
-        return { kind: 'call', entry, args, type: typeNamed(entry.signature.returns ?? SQL_TYPES.NULL) };
+        const converted = args.map((arg, index) => {
+            const wanted = entry.signature.args[index];
+            return wanted === SQL_TYPES.ANY || !isTemporal(arg.type) ? arg : convertTo(arg, typeNamed(wanted));
+        });
+        return { kind: 'call', entry, args: converted, type: typeNamed(entry.signature.returns ?? SQL_TYPES.NULL) };
     };
 
     /**
@@ -616,6 +782,8 @@ export function bindSelect(statement, environment) {
                 return bindNumber(node);
             case 'text':
                 return { kind: 'constant', value: node.value, type: TEXT };
+            case 'typedText':
+                return bindTypedText(node);
             case 'boolean':
                 return { kind: 'constant', value: node.value, type: BOOLEAN };
             case 'null':
@@ -631,18 +799,24 @@ export function bindSelect(statement, environment) {
             case 'isNull':
                 return { kind: 'isNull', operand: bindExpression(node.operand, context), negated: node.negated, type: BOOLEAN };
             case 'in': {
-                const operand = bindExpression(node.operand, context);
-                const list = node.list.map((item) => bindExpression(item, context));
-                for (const item of list) {
+                const parts = [node.operand, ...node.list];
+                const values = readTexts(parts.map((part) => bindExpression(part, context)), parts);
+                const operand = values[0];
+                let type = operand.type;
+                for (const item of values.slice(1)) {
                     if (commonType(operand.type, item.type) === null) {
                         throw typeMismatch(`IN cannot compare a value of the type ${operand.type.name} with a value of the type ${item.type.name}.`, node.position,
-                            'A number is never equal to a text value. Compare values of the same type.');
+                            adviceForText([operand.type, item.type]) ?? 'Compare values of the same type. A number is never equal to a text value.');
                     }
+                    type = commonType(type, item.type) ?? type;
                 }
-                return { kind: 'in', operand, list, negated: node.negated, type: BOOLEAN };
+                const [value, ...list] = values.map((expression) => convertTo(expression, type));
+                return { kind: 'in', operand: value, list, negated: node.negated, type: BOOLEAN };
             }
             case 'case':
                 return bindCase(node, context);
+            case 'cast':
+                return bindCast(node, context);
             case 'call':
                 return bindCall(node, context);
             default:

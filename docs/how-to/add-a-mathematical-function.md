@@ -64,6 +64,8 @@ The tolerance lets a result below 1e-12 pass whatever its digits. When your func
 
 JSON cannot hold NaN or an infinity. Write each one as an object with one key: `{"number": "NaN"}`, `{"number": "Infinity"}`, or `{"number": "-Infinity"}`. This works in a table and in an expected row.
 
+Write an instant as an object too, such as `{"instant": "2026-12-31T14:30:00.000Z"}`.
+
 ### Conclusion
 
 You can now add a function whose answers a reference confirms and whose method a statistician can review. For a function on text that needs no review, copy an entry of `src/functions/text.js` and add a probe, as the [architecture page](../architecture.md) says.

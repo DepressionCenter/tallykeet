@@ -66,12 +66,14 @@ result.toRows();
 | Whole numbers that fit 32 bits | INTEGER |
 | Larger whole numbers | BIGINT |
 | Numbers with a fraction | DOUBLE |
+| JavaScript `Date` objects | TIMESTAMP WITH TIME ZONE |
 | No value in any row | NULL |
 
 - A missing key, `null`, and `undefined` are all NULL. Zero, `false`, and an empty text are values.
 - The value of a getter is read like any other, so objects of a framework work. If that code throws an error, the engine ends with the error code `TK6002` and does not show the original message. The original error is in `cause`, and it can hold a data value, so do not log it.
 - Text that looks like a number stays text, so an identifier such as `007` keeps its zeros.
-- The engine cannot store a date, a nested object, or a column that mixes numbers and text yet. It refuses such a table and names the column.
+- Text that looks like a date stays text too. "Work with dates and times" below shows how to convert it.
+- The engine cannot store a nested object or a column that mixes numbers and text yet. It refuses such a table and names the column.
 
 | Method | Purpose |
 |---|---|
@@ -148,7 +150,7 @@ database.querySync('SELECT day FROM readings WHERE participant = :who ORDER BY d
 - A value has the type that a column of such values has, as the table under "Register data" shows. Pass `null` for NULL.
 - A parameter is a value and never a table, a column, or a word of SQL. `ORDER BY ?` is an error. If a person chooses the column, compare the choice with a list of allowed names and write the name into the statement yourself.
 - To use one value in `SELECT` and in `GROUP BY`, write `$1` or a name in both places. Two question marks are two parameters.
-- A list, an object, or a date is not accepted as a value yet. Write one parameter for each item of a list, such as `IN (?, ?, ?)`.
+- A list or an object is not accepted as a value yet. Write one parameter for each item of a list, such as `IN (?, ?, ?)`.
 
 [Decision 0012](decisions/0012-parameters-and-inspection-statements.md) has the full rules.
 
@@ -187,6 +189,8 @@ The method `describe(sql, { params })` returns the columns of a statement as obj
 | `toColumns()` | The columns as arrays. A column of numbers with no NULL is a typed array. |
 | `diagnostics` | Notes about the result. Each has a `code`, a `severity`, a `count`, and a `message`. |
 
+A TIMESTAMP WITH TIME ZONE is a JavaScript `Date` in a row. A DATE, a TIME, and a TIMESTAMP are text, such as `2026-12-31`.
+
 The `lineage` of a column lists the table columns behind it. Each entry names the table and the column, and it says whether the value flows into the result or only filters, groups, or orders the rows.
 
 The engine reports three diagnostics today.
@@ -206,6 +210,9 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` with `ASC`, `DESC`, `NULLS FIRST`, and `NULLS LAST`, `LIMIT`, and `OFFSET`
 - The operators `+`, `-`, `*`, `/`, `||`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, and `NOT`
 - `IS NULL`, `IS NOT NULL`, `IN` and `NOT IN` with a list of values, and `CASE WHEN`
+- Dates and times such as `DATE '2026-12-31'`, and `CAST`, `TRY_CAST`, and `::` between text and the types for dates and times
+- `CURRENT_DATE`, `CURRENT_TIMESTAMP`, `TODAY()`, and `NOW()`
+- The functions `YEAR`, `QUARTER`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, and `SECOND`, and `EXTRACT` with one of these parts
 - The functions `COALESCE`, `NULLIF`, `UPPER`, and `LOWER`
 - The functions for empty and blank values in "Clean empty and blank values" below, and `STARTSWITH`, `ENDSWITH`, `STARTSWITH_BLANK`, and `ENDSWITH_BLANK`
 - The mathematical function `INV_LOGIT`, which is experimental
@@ -214,7 +221,48 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - Parameters, in place of a value and after `LIMIT` and `OFFSET`
 - `SHOW TABLES`, `SHOW FUNCTIONS`, `DESCRIBE`, and `EXPLAIN`
 
-Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Joins, subqueries, window functions, `DISTINCT`, `LIKE`, `CAST`, and dates are among the parts that are not built.
+Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Joins, subqueries, window functions, `DISTINCT`, `LIKE`, intervals, and `CAST` between numbers and text are among the parts that are not built.
+
+### Work with dates and times
+
+The engine has four types for dates and times. Three of them are what a calendar or a clock on the wall shows. The fourth one is an instant, which is one moment for the whole world.
+
+| Type | Written in a statement | In a result |
+|---|---|---|
+| DATE | `DATE '2026-12-31'` | Text |
+| TIME | `TIME '14:30:00'` | Text |
+| TIMESTAMP | `TIMESTAMP '2026-12-31 14:30:00'` | Text |
+| TIMESTAMP WITH TIME ZONE, an instant | `TIMESTAMP WITH TIME ZONE '2026-12-31 14:30:00-05:00'` | JavaScript `Date` |
+
+The day of an instant depends on the time zone. Set the option `timeZone` to the zone in which your days start. Without it, the engine uses Coordinated Universal Time (UTC), and an evening visit in Detroit counts on the next day.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database({ timeZone: 'America/Detroit' });
+database.register('visits', [
+    { id: 1, visited_at: new Date('2026-12-28T03:00:00Z'), entered: '2026-12-27' },
+    { id: 2, visited_at: new Date('2026-12-28T18:30:00Z'), entered: 'unknown' }
+]);
+const result = database.querySync(
+    'SELECT id, CAST(visited_at AS DATE) AS day, HOUR(visited_at) AS hour, TRY_CAST(entered AS DATE) AS entered_day FROM visits ORDER BY id'
+);
+console.log(result.toRows());
+// { id: 1, day: '2026-12-27', hour: 22, entered_day: '2026-12-27' }
+// { id: 2, day: '2026-12-28', hour: 13, entered_day: null }
+console.log(database.querySync("SELECT id FROM visits WHERE visited_at >= '2026-12-28'").toRows());
+// [ { id: 2 } ]
+```
+
+- `CAST(x AS DATE)` stops the statement when a text is not a date, with the error code `TK3002`. `TRY_CAST(x AS DATE)` gives NULL for such a text. `x::DATE` is a short form of `CAST`.
+- A text has to be written as `2026-12-31`, `14:30:00`, or `2026-12-31 14:30:00`, with a space or a `T` between the date and the time. Other forms, such as `12/31/2026`, are refused.
+- A text with an offset, such as `2026-12-28T03:00:00Z` from SharePoint, names an instant. Convert it with `CAST(x AS TIMESTAMP WITH TIME ZONE)`, and then take the day with a second `CAST`.
+- You can compare a date with a timestamp or an instant. The date stands for midnight in the time zone of the session.
+- A text that you write next to a date, as in `visited_at >= '2026-12-28'`, is read as a date. A text column has to be converted.
+- `TODAY()` and `CURRENT_DATE` give the day in the time zone of the session. `NOW()` and `CURRENT_TIMESTAMP` give the instant at which the statement started. Pass the option `clock` to make a report repeatable.
+- To get the rows of one day, write `visited_at >= DATE '2026-12-27' AND visited_at < DATE '2026-12-28'`. A condition with an inclusive last day, such as `visited_at <= '2026-12-27'`, leaves out everything after midnight of that day.
+
+Adding and subtracting dates, `DATEDIFF`, and periods such as "this fiscal year" are planned and not built. [Decision 0013](decisions/0013-dates-and-times.md) has the full rules.
 
 ### Clean empty and blank values
 
@@ -290,6 +338,7 @@ These rules come from the [decision records](decisions/README.md).
 - NULL sorts last in both directions unless the statement says `NULLS FIRST`.
 - Write a number with a fraction with an exponent, such as `1.5e0`. A number with a decimal point, such as `1.5`, is not built yet.
 - Adding or multiplying two INTEGER values is an error when the result does not fit 32 bits. Multiply one side by `1e0` to compute with DOUBLE.
+- The engine never reads the time zone of the computer. The day of an instant follows the option `timeZone`, and the default is UTC.
 - Text plus text joins the two. Text plus a number is an error.
 - Names match without regard to letter case.
 

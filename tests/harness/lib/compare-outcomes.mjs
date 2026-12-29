@@ -84,10 +84,11 @@ function outcomeOf(result) {
 /**
  * Creates a database of the engine that holds the given tables.
  * @param {Record<string, Array<Record<string, unknown>>>} tables The rows of each table, by table name.
+ * @param {import('../../../src/database.js').DatabaseOptions} [options]
  * @returns {Database}
  */
-export function databaseOf(tables) {
-    const database = new Database();
+export function databaseOf(tables, options) {
+    const database = new Database(options);
     for (const [name, rows] of Object.entries(tables)) {
         database.register(name, rows);
     }
@@ -128,11 +129,12 @@ export async function runOnEngineAsync(database, sql) {
  * @param {Record<string, Array<Record<string, unknown>>>} tables
  * @param {string} sql
  * @param {Array<unknown>} [params] The values of the parameters of the statement.
+ * @param {{timeZone?: string, clock?: {now: () => number}}} [options] The options of the Database that ran the statement.
  * @returns {Outcome}
  */
-export function runOnInterpreter(tables, sql, params) {
+export function runOnInterpreter(tables, sql, params, options) {
     try {
-        const result = runSlowly(sql, tables, params);
+        const result = runSlowly(sql, tables, params, options);
         return { error: null, columns: result.columns, rows: result.rows, diagnostics: countsByCode(result.diagnostics), ordered: result.ordered };
     } catch (error) {
         return failed(error);
@@ -144,10 +146,13 @@ export function runOnInterpreter(tables, sql, params) {
  * @param {unknown} left
  * @param {unknown} right
  * @param {string} type The SQL type name of the column.
- * @returns {boolean} NULL agrees only with NULL. NaN agrees with NaN, and negative zero with zero.
+ * @returns {boolean} NULL agrees only with NULL. Two JavaScript dates agree when they hold the same instant. NaN agrees with NaN, and negative zero with zero.
  *     Two DOUBLE values agree within the tolerance of section 22.2 of the specification.
  */
 export function valuesAgree(left, right, type) {
+    if (left instanceof Date && right instanceof Date) {
+        return left.getTime() === right.getTime();
+    }
     if (typeof left !== 'number' || typeof right !== 'number') {
         return left === right;
     }
@@ -171,17 +176,17 @@ function rowText(row) {
 }
 
 // The place of each kind of value in the order of orderOfValues.
-const KIND_RANKS = Object.freeze({ boolean: 1, number: 2, string: 3 });
+const KIND_RANKS = Object.freeze({ boolean: 1, number: 2, string: 3, object: 4 });
 
 /**
  * Puts two result values in an order that is the same on both sides of a comparison.
- * NULL comes first, then BOOLEAN values, then numbers with NaN after every other number, then text.
+ * NULL comes first, then BOOLEAN values, then numbers with NaN after every other number, then text, then JavaScript dates.
  * @param {unknown} left
  * @param {unknown} right
  * @returns {number} Negative, zero, or positive. Zero only for two values that are equal, with negative zero equal to zero.
  */
 function orderOfValues(left, right) {
-    const rank = (/** @type {unknown} */ value) => (value === null || value === undefined ? 0 : KIND_RANKS[/** @type {'boolean'|'number'|'string'} */ (typeof value)] ?? 4);
+    const rank = (/** @type {unknown} */ value) => (value === null || value === undefined ? 0 : KIND_RANKS[/** @type {'boolean'|'number'|'string'|'object'} */ (typeof value)] ?? 5);
     if (rank(left) !== rank(right)) {
         return rank(left) - rank(right);
     }

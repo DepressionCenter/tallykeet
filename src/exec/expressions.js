@@ -25,6 +25,7 @@
 // so the work for each row happens inside those loops and no source text is generated.
 
 import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js';
+import { unreadableText } from '../core/conversions.js';
 import { internalError } from '../core/errors.js';
 import { NULL_HANDLING } from '../core/functions.js';
 import { isNullType } from '../core/type-rules.js';
@@ -233,6 +234,60 @@ function compileCoalesce(expression) {
 }
 
 /**
+ * Compiles a conversion to another type. A constant is converted once for the whole statement.
+ * @param {import('../plan/bound.js').BoundCast} expression
+ * @returns {CompiledExpression}
+ */
+function compileCast(expression) {
+    const operand = compileExpression(expression.operand);
+    const { convert, lenient, type } = expression;
+    /** @param {ColumnVector} source @returns {ColumnVector} */
+    const convertVector = (source) => {
+        const length = source.length;
+        const from = /** @type {ArrayLike<number|string>} */ (source.values);
+        const values = /** @type {Array<number|string>} */ (/** @type {unknown} */ (allocateValues(type, length)));
+        // A bitmap of the result's own, which exists once a text that cannot be converted becomes NULL.
+        /** @type {Uint8Array|null} */
+        let ownValidity = null;
+        for (let row = 0; row < length; row += 1) {
+            if (!isValid(source.validity, row)) {
+                continue;
+            }
+            const converted = convert(from[row]);
+            if (converted !== undefined) {
+                values[row] = converted;
+                continue;
+            }
+            if (!lenient) {
+                throw unreadableText(type);
+            }
+            ownValidity = ownValidity ?? (source.validity === null ? createValidity(length, true) : source.validity.slice());
+            setNull(ownValidity, row);
+        }
+        return makeVector(type, /** @type {any} */ (values), ownValidity ?? source.validity, length);
+    };
+    // Only a text can fail to convert.
+    const total = operand.total && (lenient || operand.type.name !== SQL_TYPES.TEXT);
+    if (expression.operand.kind !== 'constant') {
+        return { type, total, evaluate: (batch, context) => convertVector(operand.evaluate(batch, context)) };
+    }
+    const constant = expression.operand;
+    /** @type {ColumnVector|null} */
+    let one = null;
+    return {
+        type,
+        total,
+        evaluate(batch) {
+            if (batch.length === 0) {
+                return constantVector(type, null, 0);
+            }
+            one = one ?? convertVector(constantVector(constant.type, constant.value, 1));
+            return constantVector(type, isValid(one.validity, 0) ? /** @type {number|string} */ (one.values[0]) : null, batch.length);
+        }
+    };
+}
+
+/**
  * Compiles a call of a built-in scalar function that takes one value for each argument.
  * The function is not called for a row in which an argument is NULL, unless its signature asks for that.
  * @param {import('../plan/bound.js').BoundCall} expression
@@ -293,8 +348,8 @@ export function compileExpression(expression) {
         // A column is the vector of the batch itself, so reading it adds no memory.
         return part;
     }
-    // A function and the joining of text create new text. Every other part that returns text passes on text that exists.
-    const createsText = expression.type.name === SQL_TYPES.TEXT && (expression.kind === 'call' || expression.kind === 'concat');
+    // A function, a conversion, and the joining of text create new text. Every other part that returns text passes on text that exists.
+    const createsText = expression.type.name === SQL_TYPES.TEXT && (expression.kind === 'call' || expression.kind === 'cast' || expression.kind === 'concat');
     return {
         type: part.type,
         total: part.total,
@@ -448,6 +503,8 @@ function compilePart(expression) {
             return compileCase(expression);
         case 'coalesce':
             return compileCoalesce(expression);
+        case 'cast':
+            return compileCast(expression);
         case 'call':
             return compileCall(expression);
         default:

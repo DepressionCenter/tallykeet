@@ -2,7 +2,7 @@
 // src/functions/aggregates.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Defines the built-in aggregates COUNT, SUM, AVG, MIN, and MAX.
 // Notes: See README file for documentation and full license information.
 //
@@ -29,7 +29,7 @@
 // type to the list at the end of this file.
 
 import { FUNCTION_KINDS, FUNCTION_LANGUAGES } from '../core/functions.js';
-import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, TEXT } from '../core/type-rules.js';
+import { BIGINT, BOOLEAN, DATE, DOUBLE, INTEGER, MAX_EXACT_BIGINT, TEXT, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { overflowError } from '../exec/kernels.js';
 import { allocateValues, createValidity, isValid, makeVector, numbersOf, setValid, textsOf } from '../exec/vectors.js';
@@ -323,7 +323,7 @@ function replacesBest(candidate, best, wantsLargest) {
 }
 
 /**
- * MIN and MAX of BOOLEAN, INTEGER, BIGINT, or DOUBLE values. A group with no value that is not NULL gives NULL.
+ * MIN and MAX of values that are stored as numbers, which are all types but TEXT. A group with no value that is not NULL gives NULL.
  * @param {SqlType} type The type of the argument and of the result.
  * @param {boolean} wantsLargest True for MAX.
  * @returns {GroupedAggregate<{best: Float64Array, seen: Uint8Array}>}
@@ -448,7 +448,7 @@ export const aggregateFunctions = Object.freeze([
     aggregateFunction('SUM', [SQL_TYPES.BIGINT], BIGINT, sumOf(BIGINT)),
     aggregateFunction('SUM', [SQL_TYPES.DOUBLE], DOUBLE, sumOf(DOUBLE)),
     ...[INTEGER, BIGINT, DOUBLE].map((type) => aggregateFunction('AVG', [type.name], DOUBLE, averageOf(type.name !== SQL_TYPES.DOUBLE))),
-    ...[BOOLEAN, INTEGER, BIGINT, DOUBLE].flatMap((type) => [
+    ...[BOOLEAN, INTEGER, BIGINT, DOUBLE, DATE, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE].flatMap((type) => [
         aggregateFunction('MIN', [type.name], type, extremeOfNumbers(type, false)),
         aggregateFunction('MAX', [type.name], type, extremeOfNumbers(type, true))
     ]),

@@ -57,6 +57,15 @@
  */
 
 /**
+ * A date or a time written as a type name and a text, such as DATE '2026-12-31'.
+ * @typedef {object} TypedTextLiteral
+ * @property {'typedText'} kind
+ * @property {import('../core/types.js').SqlTypeName} typeName
+ * @property {string} value The text without its quotes.
+ * @property {SourcePosition} position
+ */
+
+/**
  * @typedef {object} BooleanLiteral
  * @property {'boolean'} kind
  * @property {boolean} value
@@ -150,7 +159,17 @@
  */
 
 /**
- * A function call.
+ * A conversion to another type, written with CAST, with TRY_CAST, or with the operator "::".
+ * @typedef {object} CastExpression
+ * @property {'cast'} kind
+ * @property {Expression} operand
+ * @property {import('../core/types.js').SqlTypeName} typeName
+ * @property {boolean} lenient True for TRY_CAST, which gives NULL for a value that cannot be converted.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A function call. CURRENT_DATE and CURRENT_TIMESTAMP are calls that are written without parentheses.
  * @typedef {object} FunctionCall
  * @property {'call'} kind
  * @property {Identifier} name
@@ -160,7 +179,7 @@
  */
 
 /**
- * @typedef {NumberLiteral|TextLiteral|BooleanLiteral|NullLiteral|ParameterReference|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|FunctionCall} Expression
+ * @typedef {NumberLiteral|TextLiteral|TypedTextLiteral|BooleanLiteral|NullLiteral|ParameterReference|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|CastExpression|FunctionCall} Expression
  */
 
 /**

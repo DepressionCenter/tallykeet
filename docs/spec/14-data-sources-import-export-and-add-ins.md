@@ -125,7 +125,7 @@ The shapes map to relations as follows.
 | An asynchronous iterable | The same, through the asynchronous call |
 | JSON text | Parsed, then treated as the value it holds |
 
-Values map to types as follows. A `Date` becomes a timestamp. A `BigInt` becomes a 64-bit or a decimal integer. `null` and `undefined` both become NULL, and a missing key can be told apart from a null on request. A nested object or array stays a nested value that path access and `UNNEST` can reach, as in section 14.4. A string that looks like a number or a date stays text unless the schema says otherwise, which keeps identifiers and leading zeros intact. A function or a symbol is skipped with a warning.
+Values map to types as follows. A `Date` becomes a TIMESTAMP WITH TIME ZONE. A `BigInt` becomes a 64-bit or a decimal integer. `null` and `undefined` both become NULL, and a missing key can be told apart from a null on request. A nested object or array stays a nested value that path access and `UNNEST` can reach, as in section 14.4. A string that looks like a number or a date stays text unless the schema says otherwise, which keeps identifiers and leading zeros intact. A function or a symbol is skipped with a warning.
 
 Three table functions look inside a single value, modeled on SQLite's `json_each` and `json_tree`:
 

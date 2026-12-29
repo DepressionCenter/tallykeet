@@ -24,6 +24,7 @@
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { matchKey, suggestNames } from '../core/names.js';
 import { wideningDistance } from '../core/type-rules.js';
+import { SQL_TYPES } from '../core/types.js';
 
 /** @typedef {import('../core/functions.js').FunctionEntry} FunctionEntry */
 /** @typedef {import('../core/types.js').SqlType} SqlType */
@@ -46,6 +47,20 @@ import { wideningDistance } from '../core/type-rules.js';
  */
 function describeArguments(typeNames) {
     return typeNames.length === 0 ? 'no arguments' : `(${typeNames.join(', ')})`;
+}
+
+/**
+ * Measures how far a value's type is from the type that one form of a function takes.
+ * @param {SqlType} from The type of the value.
+ * @param {string} to The type name in the signature.
+ * @param {import('../core/functions.js').FunctionSignature} signature
+ * @returns {number} As wideningDistance returns it.
+ */
+function argumentDistance(from, to, signature) {
+    if (signature.readsLocalTime === true && to === SQL_TYPES.TIMESTAMP && from.name === SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE) {
+        return 1;
+    }
+    return wideningDistance(from, to);
 }
 
 /**
@@ -89,7 +104,7 @@ export function createFunctionRegistry(entries) {
                 }
                 let distance = 0;
                 for (let index = 0; index < parameters.length && distance >= 0; index += 1) {
-                    const step = wideningDistance(argTypes[index], parameters[index]);
+                    const step = argumentDistance(argTypes[index], parameters[index], form.signature);
                     distance = step < 0 ? -1 : distance + step;
                 }
                 if (distance >= 0 && distance < bestDistance) {

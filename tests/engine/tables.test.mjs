@@ -2,7 +2,7 @@
 // tests/engine/tables.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Tests for registering tables: the types the engine finds, NULL and hostile keys, new revisions, and data it cannot store yet.
 // Notes: See README file for documentation and full license information.
 //
@@ -110,7 +110,8 @@ test('data that the engine cannot store yet is refused when it is registered, an
         [[{ v: true }, { v: 0 }], /values of more than one kind/, /column "v"/],
         [[{ v: { name: secret } }], /cannot store a nested value yet/, /column "v" of the table "t"/],
         [[{ v: [secret] }], /cannot store a nested value yet/, /column "v"/],
-        [[{ v: new Date(0) }], /cannot store a date yet/, /column "v"/],
+        [[{ v: new Date(0) }, { v: secret }], /values of more than one kind/, /column "v"/],
+        [[{ v: [secret] }, { v: new Date(0) }], /cannot store a nested value yet/, /column "v"/],
         [[{ v: () => secret }], /cannot store a function or a symbol yet/, /column "v"/],
         [[{ v: 1 }, secret], /cannot read rows that are not plain objects yet/, /table "t" has such a row/],
         [[[1, 2]], /rows that are not plain objects/, /table "t"/],

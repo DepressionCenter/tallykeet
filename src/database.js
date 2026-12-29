@@ -24,9 +24,11 @@ import { runImporter } from './addins/import.js';
 import { jsonLinesAddin } from './addins/json-lines.js';
 import { createAddinStore } from './addins/registry.js';
 import { createCatalog } from './catalog/memory-catalog.js';
+import { microsOfMilliseconds } from './core/calendar.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from './core/catalog.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from './core/errors.js';
 import { matchKey } from './core/names.js';
+import { createTimeZone } from './core/time-zones.js';
 import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from './exec/driver.js';
 import { createResultCollector } from './exec/result.js';
 import { BUILT_IN_FUNCTIONS } from './functions/builtins.js';
@@ -108,7 +110,7 @@ const DAYS_IN_MONTH = Object.freeze([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
  * @typedef {object} ResultColumn
  * @property {number} position Position in the result, starting at 1.
  * @property {string} name The column label.
- * @property {import('./core/types.js').SqlType} type The SQL type.
+ * @property {import('./core/types.js').SqlType} type The SQL type. For a TIMESTAMP WITH TIME ZONE it also names the time zone of the session.
  * @property {boolean} nullable False only when no row can be NULL.
  * @property {Array<import('./core/lineage.js').LineageEdge>} lineage The source columns behind this column.
  */
@@ -120,6 +122,7 @@ const DAYS_IN_MONTH = Object.freeze([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
  * @property {number} rowCount Number of rows.
  * @property {Array<import('./core/diagnostics.js').Diagnostic>} diagnostics Notes about the result.
  * @property {() => Array<Record<string, unknown>>} toRows Returns the rows as objects keyed by column label. NULL is always null.
+ *     A TIMESTAMP WITH TIME ZONE is a JavaScript Date, and a DATE, a TIME, or a TIMESTAMP is text such as "2026-12-31 14:30:00".
  * @property {() => Record<string, unknown>} toColumns Returns the columns as arrays keyed by column label. A column of numbers
  *     with no NULL is a typed array. Every other column is a plain array in which each NULL is null. The arrays belong to the result.
  */
@@ -164,6 +167,36 @@ function checkPositiveInteger(value, optionName) {
         throw invalidOption(`The option ${optionName} must be a whole number above zero.`);
     }
     return value;
+}
+
+/**
+ * Creates a function that reads a clock on its first call and returns that reading on every later call, so
+ * that every part of one statement sees the same instant.
+ * @param {import('./core/platform.js').Clock} clock
+ * @returns {() => number} Returns microseconds since 1970-01-01 UTC.
+ */
+function oneReading(clock) {
+    /** @type {number|null} */
+    let reading = null;
+    return () => {
+        if (reading === null) {
+            /** @type {unknown} */
+            let given;
+            /** @type {unknown} */
+            let cause;
+            try {
+                given = clock.now();
+            } catch (error) {
+                cause = error;
+            }
+            reading = typeof given === 'number' ? microsOfMilliseconds(given) : null;
+            if (reading === null) {
+                throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The clock of the Database gave no time in the years 1 to 9999.',
+                    { suggestion: 'The now function of the option clock has to return milliseconds since 1970-01-01 UTC, as Date.now does.', cause });
+            }
+        }
+        return reading;
+    };
 }
 
 /**
@@ -271,6 +304,9 @@ export class Database {
     /** @type {import('./core/platform.js').Clock} */
     #clock;
 
+    /** @type {import('./core/time-zones.js').TimeZone} */
+    #timeZone;
+
     /** @type {import('./addins/registry.js').AddinStore} */
     #addins = createAddinStore();
 
@@ -284,6 +320,7 @@ export class Database {
             throw invalidOption('The option clock must be an object with a now function that returns milliseconds since 1970-01-01 UTC.');
         }
         this.#clock = options.clock ?? { now: () => Date.now() };
+        this.#timeZone = createTimeZone(this.#options.timeZone);
         // The importers that ship with the engine use the same interface as an add-in of the host.
         this.#addins.install(jsonLinesAddin(), [], true);
         if (options.addins !== undefined || options.grants !== undefined) {
@@ -686,7 +723,13 @@ export class Database {
      * @returns {import('./plan/binder.js').BindEnvironment} What the binder reads besides the statement.
      */
     #environment() {
-        return { catalog: this.#catalog, functions: this.#functions, allowExperimental: this.#options.allowExperimental };
+        return {
+            catalog: this.#catalog,
+            functions: this.#functions,
+            timeZone: this.#timeZone,
+            now: oneReading(this.#clock),
+            allowExperimental: this.#options.allowExperimental
+        };
     }
 
     /**

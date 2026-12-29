@@ -61,7 +61,7 @@ A statement passes through five stages. Each stage has one entry function.
 | Planner | `src/plan/planner.js` | Builds a chain of operators and compiles each expression into a function that computes a whole batch. |
 | Executor | `src/exec` | Pulls batches of column vectors through the operators and collects the result. |
 
-`src/statement.js` takes a statement through these stages. It pairs the parameters with their values before the binder runs, in `src/plan/parameters.js`, and the binder treats each one as a constant. `SHOW`, `DESCRIBE`, and `EXPLAIN` become a small table that holds their rows, and the same executor reads it.
+`src/statement.js` takes a statement through these stages. It pairs the parameters with their values before the binder runs, in `src/plan/parameters.js`, and the binder treats each one as a constant. The binder also puts the time of the clock in the place of a function such as `NOW()`, from one reading for the whole statement. `SHOW`, `DESCRIBE`, and `EXPLAIN` become a small table that holds their rows, and the same executor reads it.
 
 The plan of a statement is a chain, read from the source upward: scan, filter for `WHERE`, hash aggregate, filter for `HAVING`, project, sort, and limit. The planner leaves out a step that the statement does not need. The scan reads only the columns that the statement uses.
 
@@ -73,6 +73,7 @@ The plan of a statement is a chain, read from the source upward: scan, filter fo
 - A batch holds up to 2,048 rows as vectors of equal length. Operators exchange batches.
 - An expression is compiled once into a closure. The closure calls a loop in `src/exec/kernels.js` once for each batch. The work for each row happens inside those loops, and the engine generates no source text.
 - `CASE` and `COALESCE` compute a branch only for the rows that take it. A division in a branch that a row skips therefore reports nothing for that row.
+- A conversion is a part of its own in a bound expression. The binder adds one where a statement compares a date with an instant, so the executor always compares two numbers of one kind. [Decision 0013](decisions/0013-dates-and-times.md) has the rules.
 - The source for an array of objects builds a typed column the first time a statement reads it and keeps it for later statements.
 - The grouping operator counts its group table, the state of every aggregate, and its result. The sort counts the rows that it holds. Text that an operator keeps counts in full, with two bytes for each character, also when the rows of the host hold the same text.
 - The result counts every batch that it gathers. When the statement ends it also counts the arrays of the result, before it builds them, because the batches and the arrays exist together for a moment. It then checks for cancellation and the time limit once more.
@@ -118,6 +119,7 @@ Each of these files is written as the example for more of its kind.
 |---|---|---|
 | A scalar function | An entry of `src/functions/text.js` | None for a function in an existing family. A new family file needs one line in `src/functions/builtins.js`. |
 | A statistical or mathematical function | The entry of `INV_LOGIT` in `src/functions/math.js`, after its fixture file and its method sheet | None in the engine. [Add a mathematical function](how-to/add-a-mathematical-function.md) has the steps. |
+| A function of a date | An entry of `src/functions/dates.js`. A function that sets `readsLocalTime` also takes an instant and gets its local time. | None |
 | An importer for a file format | `src/addins/json-lines.js` | One line in the constructor of the `Database`. [Add an importer](how-to/add-an-importer.md) has the rules. |
 | An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | A definition in the slow interpreter, and a call in the statement generator |
 | An operator that works one batch at a time | `src/exec/operators/filter.js` | The planner |
@@ -146,6 +148,9 @@ Each file under `src/core` describes one kind of thing that the parts of the eng
 | `errors.js` | The error class, the error categories, and the stable error codes |
 | `diagnostics.js` | A note that a successful query returns about its own result |
 | `lineage.js` | A record that says which source column an output column came from |
+| `calendar.js` | The arithmetic of the calendar, and the reading and writing of dates and times as text. It knows no time zone. |
+| `time-zones.js` | The offset of a time zone at an instant. It asks the platform through `Intl` and keeps the answers for each day. |
+| `conversions.js` | The conversions between text and the types for dates and times, and the form in which a host gets a value |
 | `missing-values.js` | The definition of an empty and a blank value, and the list of blank characters. [Decision 0009](decisions/0009-empty-and-blank-values.md) fixes both. |
 | `names.js` | Matching of names without regard to letter case, and the search for a close name |
 | `addins.js` | An importer, an exporter, or a connector that a host installs, and the version of that interface |

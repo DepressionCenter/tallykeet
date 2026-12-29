@@ -2,7 +2,7 @@
 // src/exec/vectors.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Creates, slices, gathers, and joins column vectors and their validity bitmaps.
 // Notes: See README file for documentation and full license information.
 //
@@ -104,7 +104,7 @@ export function intersectValidity(left, right, length) {
 /* ### Vectors ### */
 
 /**
- * Reads the values of a vector whose type is BOOLEAN, INTEGER, BIGINT, or DOUBLE.
+ * Reads the values of a vector whose type is stored as numbers, which is every type but TEXT.
  * @param {ColumnVector} vector
  * @returns {NumberArray}
  */
@@ -352,10 +352,11 @@ export function vectorBytes(vector) {
 }
 
 /**
- * Reads one row of a vector as a JavaScript value.
+ * Reads one row of a vector as the value that a built-in scalar function takes.
  * @param {ColumnVector} vector
  * @param {number} row
- * @returns {number|string|boolean|null} null for a NULL, true or false for a BOOLEAN, a number or a text value otherwise.
+ * @returns {number|string|boolean|null} null for a NULL, true or false for a BOOLEAN, a text value for TEXT, and a number for
+ *     every other type. A date is its count of days, and a time or a timestamp is its count of microseconds.
  */
 export function valueAt(vector, row) {
     if (!isValid(vector.validity, row) || vector.type.name === SQL_TYPES.NULL) {

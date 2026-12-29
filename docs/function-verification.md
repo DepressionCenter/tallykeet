@@ -52,10 +52,21 @@ No check here is a claim that a function suits a study. The engine makes no clai
 | `ENDSWITH` | Text function | DuckDB, by SQL probes | [Pull request 13](https://github.com/DepressionCenter/tallykeet/pull/13) | Help wanted | Not needed |
 | `STARTSWITH_BLANK` | Text function | DuckDB, by SQL probes | [Pull request 13](https://github.com/DepressionCenter/tallykeet/pull/13) | Help wanted | Not needed |
 | `ENDSWITH_BLANK` | Text function | DuckDB, by SQL probes | [Pull request 13](https://github.com/DepressionCenter/tallykeet/pull/13) | Help wanted | Not needed |
+| `YEAR` | Part of a date | DuckDB, by a fixture file | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `QUARTER` | Part of a date | DuckDB, by a fixture file | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `MONTH` | Part of a date | DuckDB, by a fixture file | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `DAY` | Part of a date | DuckDB, by a fixture file | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `HOUR` | Part of a date | DuckDB, by a fixture file | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `MINUTE` | Part of a date | DuckDB, by a fixture file | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `SECOND` | Part of a date | DuckDB, by a fixture file | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `CURRENT_DATE` | Clock | Tests with a fixed clock | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `CURRENT_TIMESTAMP` | Clock | Tests with a fixed clock | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `TODAY` | Clock | Tests with a fixed clock | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `NOW` | Clock | Tests with a fixed clock | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
 
 `STARTS_WITH` and `ENDS_WITH` are other names for `STARTSWITH` and `ENDSWITH`, and the same rows cover them.
 
-"Not needed" marks a function on text or on NULL that has no statistical method. The maintainer can change a cell to "Help wanted" when a review by a statistician would still help.
+"Not needed" marks a function on text, on NULL, or on dates that has no statistical method. The maintainer can change a cell to "Help wanted" when a review by a statistician would still help.
 
 ### Record of a check
 

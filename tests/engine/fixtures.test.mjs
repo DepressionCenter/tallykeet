@@ -98,7 +98,8 @@ for (const fileName of fileNames) {
     test(`the engine gives the results of the fixture file ${fileName}`, () => {
         const fixture = JSON.parse(readFileSync(new URL(fileName, FIXTURE_FOLDER), 'utf8'));
         checkOrigin(fixture, fileName);
-        const database = new Database();
+        // A file about dates names the time zone in which its reference ran.
+        const database = new Database({ timeZone: fixture.timeZone });
         for (const [tableName, table] of Object.entries(/** @type {Record<string, {columns: Array<string>, rows: Array<Array<unknown>>}>} */ (fixture.tables))) {
             database.register(tableName, table.rows.map((row, rowIndex) =>
                 Object.fromEntries(table.columns.map((column, index) => [column, decodeValue(row[index], `${fileName}, table "${tableName}", row ${rowIndex + 1}`)]))));
@@ -113,7 +114,8 @@ test('a value of a fixture file that is no plain value and no special number is 
     assert.ok(Number.isNaN(decodeValue({ number: 'NaN' }, 'here')));
     assert.equal(decodeValue({ number: '-Infinity' }, 'here'), -Infinity);
     assert.equal(decodeValue(null, 'here'), null);
-    for (const value of [{ number: '1e999' }, { number: 5 }, { nan: true }, [1], { number: 'NaN', other: 1 }]) {
+    assert.deepEqual(decodeValue({ instant: '2026-12-31T14:30:00.000Z' }, 'here'), new Date(Date.UTC(2026, 11, 31, 14, 30)));
+    for (const value of [{ number: '1e999' }, { number: 5 }, { nan: true }, [1], { number: 'NaN', other: 1 }, { instant: '2026-12-31' }, { instant: 5 }]) {
         assert.throws(() => decodeValue(value, 'here'), /here holds a value/);
     }
 });

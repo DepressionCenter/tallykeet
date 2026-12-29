@@ -2,7 +2,7 @@
 // src/exec/group-table.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Gives each distinct combination of key values a group number, with a hash table on typed arrays.
 // Notes: See README file for documentation and full license information.
 //
@@ -164,7 +164,7 @@ export class GroupTable {
                     }
                 }
             }
-            if (vector.type.name === SQL_TYPES.DOUBLE || vector.type.name === SQL_TYPES.BIGINT) {
+            if (vector.storage === 'float64') {
                 // The two halves of the 64-bit pattern of each number.
                 const bits = this.#codeBits[key];
                 for (let row = 0; row < length; row += 1) {
