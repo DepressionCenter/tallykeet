@@ -2,7 +2,7 @@
 // tests/engine/executor.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Tests for the parts of the executor: vectors, the loops over vectors, the group table, the aggregates, the function registry, and the drivers.
 // Notes: See README file for documentation and full license information.
 //
@@ -231,6 +231,7 @@ test('the registry chooses the form of a function that fits the argument types m
     const registry = createFunctionRegistry(BUILT_IN_FUNCTIONS);
     assert.equal(registry.kindOf('upper'), FUNCTION_KINDS.SCALAR);
     assert.equal(registry.kindOf('Sum'), FUNCTION_KINDS.AGGREGATE);
+    assert.equal(registry.kindOf('Lag'), FUNCTION_KINDS.WINDOW);
     assert.equal(registry.kindOf('nothing'), undefined);
     assert.equal(registry.resolve('SUM', [INTEGER]).signature.returns, 'BIGINT');
     assert.equal(registry.resolve('sum', [DOUBLE]).signature.returns, 'DOUBLE');
@@ -241,7 +242,7 @@ test('the registry chooses the form of a function that fits the argument types m
     assert.deepEqual(registry.resolve('YEAR', [DATE]).signature.args, ['DATE']);
     assert.deepEqual(registry.resolve('YEAR', [TIMESTAMP_WITH_TIME_ZONE]).signature.args, ['TIMESTAMP']);
     assert.deepEqual(registry.resolve('HOUR', [DATE]).signature.args, ['TIMESTAMP']);
-    assert.deepEqual(registry.names().sort(), ['AVG', 'COUNT', 'DAY', 'ENDSWITH', 'ENDSWITH_BLANK', 'EOMONTH', 'HOUR', 'INV_LOGIT', 'LOWER', 'MAX', 'MIN', 'MINUTE', 'MONTH', 'QUARTER', 'SECOND',
+    assert.deepEqual(registry.names().sort(), ['AVG', 'COUNT', 'DAY', 'ENDSWITH', 'ENDSWITH_BLANK', 'EOMONTH', 'HOUR', 'INV_LOGIT', 'LAG', 'LOWER', 'MAX', 'MIN', 'MINUTE', 'MONTH', 'QUARTER', 'ROW_NUMBER', 'SECOND',
         'STARTSWITH', 'STARTSWITH_BLANK', 'SUM', 'UPPER', 'YEAR']);
 });
 

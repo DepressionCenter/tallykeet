@@ -1,0 +1,910 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright \u00a9 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Inputs and expected results for the window functions ROW_NUMBER, LAG, and SUM. All data is synthetic.",
+  "feature": "Window functions with PARTITION BY and ORDER BY",
+  "specification": "docs/decisions/0020-window-functions.md",
+  "expectedValuesFrom": {
+    "reference": "PostgreSQL",
+    "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+    "call": "Each statement ran through psql in a database with the locale C, and json_build_array wrote each row.",
+    "date": "2026-12-29",
+    "preparedBy": "The foundation author ran the reference before writing the code, except for the cases lag-decimal, lag-interval, order-by-interval, partition-by-decimal, subquery-in-argument, subquery-in-order, inside-subquery, distinct, and union, which joined later. No expected value was typed or changed by hand."
+  },
+  "tables": {
+    "walks": {
+      "grain": "One row for each id.",
+      "columns": ["id", "person", "day", "steps", "pace", "note", "back"],
+      "rows": [
+        [1, "P02", 3, 4200, 5.5, "rain", 1],
+        [2, "P01", 1, 1000, 4.25, null, 2],
+        [3, "P01", 2, 1500, null, "sun", 1],
+        [4, "P02", 1, 3000, 5.5, "sun", 0],
+        [5, "P01", 2, 700, 6.75, "", 3],
+        [6, null, 1, 900, 4.5, "wind", -1],
+        [7, "P02", 2, null, 6, "rain", null],
+        [8, "P01", 4, 2500, 0.1, "sun", 2],
+        [9, null, 5, 800, 0.2, null, 1],
+        [10, "P03", null, 1200, 5, "fog", 1],
+        [11, "P02", 3, -200, 0.5, "fog", 2],
+        [12, "P01", null, 50, 3.5, "rain", 1]
+      ]
+    },
+    "odd": {
+      "grain": "One row for each id.",
+      "columns": ["id", "x", "g", "word"],
+      "rows": [
+        [1, {"number": "NaN"}, 0, "b"],
+        [2, 1.5, {"number": "NaN"}, "B"],
+        [3, null, 0.5, null],
+        [4, {"number": "Infinity"}, {"number": "NaN"}, ""],
+        [5, 2.5, 0, "a"],
+        [6, {"number": "NaN"}, null, "ab"],
+        [7, -1, 0.5, "b"]
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "number-partitioned",
+      "title": "ROW_NUMBER counts the rows of each partition from 1.",
+      "profile": "native",
+      "sql": "SELECT id AS id, ROW_NUMBER() OVER (PARTITION BY person ORDER BY day, id) AS n FROM walks ORDER BY id",
+      "columns": ["id", "n"],
+      "expected": [
+        [1, 3],
+        [2, 1],
+        [3, 2],
+        [4, 1],
+        [5, 3],
+        [6, 1],
+        [7, 2],
+        [8, 4],
+        [9, 2],
+        [10, 1],
+        [11, 4],
+        [12, 5]
+      ]
+    },
+    {
+      "id": "number-whole",
+      "title": "Without PARTITION BY the whole result is one partition.",
+      "profile": "native",
+      "sql": "SELECT id AS id, ROW_NUMBER() OVER (ORDER BY steps DESC NULLS LAST, id) AS n FROM walks ORDER BY id",
+      "columns": ["id", "n"],
+      "expected": [
+        [1, 1],
+        [2, 6],
+        [3, 4],
+        [4, 2],
+        [5, 9],
+        [6, 7],
+        [7, 12],
+        [8, 3],
+        [9, 8],
+        [10, 5],
+        [11, 11],
+        [12, 10]
+      ]
+    },
+    {
+      "id": "number-nulls-first",
+      "title": "NULLS FIRST places a NULL sort key before the others.",
+      "profile": "native",
+      "sql": "SELECT id AS id, ROW_NUMBER() OVER (PARTITION BY person ORDER BY day DESC NULLS FIRST, id DESC) AS n FROM walks ORDER BY id",
+      "columns": ["id", "n"],
+      "expected": [
+        [1, 2],
+        [2, 5],
+        [3, 4],
+        [4, 4],
+        [5, 3],
+        [6, 2],
+        [7, 3],
+        [8, 2],
+        [9, 1],
+        [10, 1],
+        [11, 1],
+        [12, 1]
+      ]
+    },
+    {
+      "id": "number-expressions",
+      "title": "A partition and a sort key can be expressions.",
+      "profile": "native",
+      "sql": "SELECT id AS id, ROW_NUMBER() OVER (PARTITION BY COALESCE(day, 0) + 1 ORDER BY 0 - id) AS n FROM walks ORDER BY id",
+      "columns": ["id", "n"],
+      "expected": [
+        [1, 2],
+        [2, 3],
+        [3, 3],
+        [4, 2],
+        [5, 2],
+        [6, 1],
+        [7, 1],
+        [8, 1],
+        [9, 1],
+        [10, 2],
+        [11, 1],
+        [12, 1]
+      ]
+    },
+    {
+      "id": "number-text",
+      "title": "Text sorts by code unit.",
+      "profile": "native",
+      "sql": "SELECT id AS id, ROW_NUMBER() OVER (ORDER BY word, id) AS n FROM odd ORDER BY id",
+      "columns": ["id", "n"],
+      "expected": [
+        [1, 5],
+        [2, 2],
+        [3, 7],
+        [4, 1],
+        [5, 3],
+        [6, 4],
+        [7, 6]
+      ]
+    },
+    {
+      "id": "number-nan",
+      "title": "NaN sorts after every number and before NULL.",
+      "profile": "native",
+      "sql": "SELECT id AS id, ROW_NUMBER() OVER (ORDER BY x, id) AS n FROM odd ORDER BY id",
+      "columns": ["id", "n"],
+      "expected": [
+        [1, 5],
+        [2, 2],
+        [3, 7],
+        [4, 4],
+        [5, 3],
+        [6, 6],
+        [7, 1]
+      ]
+    },
+    {
+      "id": "partition-nan",
+      "title": "All NaN values form one partition, and NULL forms another.",
+      "profile": "native",
+      "sql": "SELECT id AS id, ROW_NUMBER() OVER (PARTITION BY g ORDER BY id) AS n FROM odd ORDER BY id",
+      "columns": ["id", "n"],
+      "expected": [
+        [1, 1],
+        [2, 1],
+        [3, 1],
+        [4, 2],
+        [5, 2],
+        [6, 1],
+        [7, 2]
+      ]
+    },
+    {
+      "id": "lag-plain",
+      "title": "LAG reads the row before the current one, and it gives NULL for the first row.",
+      "profile": "native",
+      "sql": "SELECT id AS id, LAG(steps) OVER (PARTITION BY person ORDER BY day, id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, null],
+        [2, null],
+        [3, 1000],
+        [4, null],
+        [5, 1500],
+        [6, null],
+        [7, 3000],
+        [8, 700],
+        [9, 900],
+        [10, null],
+        [11, 4200],
+        [12, 2500]
+      ]
+    },
+    {
+      "id": "lag-offset",
+      "title": "The second value says how many rows LAG goes back.",
+      "profile": "native",
+      "sql": "SELECT id AS id, LAG(steps, 2) OVER (PARTITION BY person ORDER BY day, id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, 3000],
+        [2, null],
+        [3, null],
+        [4, null],
+        [5, 1000],
+        [6, null],
+        [7, null],
+        [8, 1500],
+        [9, null],
+        [10, null],
+        [11, null],
+        [12, 700]
+      ]
+    },
+    {
+      "id": "lag-default",
+      "title": "The third value takes the place of a row that does not exist, and not of a NULL.",
+      "profile": "native",
+      "sql": "SELECT id AS id, LAG(steps, 1, -1) OVER (PARTITION BY person ORDER BY day, id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, null],
+        [2, -1],
+        [3, 1000],
+        [4, -1],
+        [5, 1500],
+        [6, -1],
+        [7, 3000],
+        [8, 700],
+        [9, 900],
+        [10, -1],
+        [11, 4200],
+        [12, 2500]
+      ]
+    },
+    {
+      "id": "lag-default-column",
+      "title": "The third value is computed for the current row.",
+      "profile": "native",
+      "sql": "SELECT id AS id, LAG(steps, 2, id * 10) OVER (PARTITION BY person ORDER BY day, id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, 3000],
+        [2, 20],
+        [3, 30],
+        [4, 40],
+        [5, 1000],
+        [6, 60],
+        [7, 70],
+        [8, 1500],
+        [9, 90],
+        [10, 100],
+        [11, null],
+        [12, 700]
+      ]
+    },
+    {
+      "id": "lag-offset-column",
+      "title": "The second value is computed for the current row. Zero is the current row, a negative number is a later row, and NULL gives NULL.",
+      "profile": "native",
+      "sql": "SELECT id AS id, LAG(steps, back, 7) OVER (PARTITION BY person ORDER BY day, id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, null],
+        [2, 7],
+        [3, 1000],
+        [4, 3000],
+        [5, 7],
+        [6, 800],
+        [7, null],
+        [8, 1500],
+        [9, 900],
+        [10, 7],
+        [11, null],
+        [12, 2500]
+      ]
+    },
+    {
+      "id": "lag-text",
+      "title": "LAG of a text gives a text, and a default can be a text.",
+      "profile": "native",
+      "sql": "SELECT id AS id, LAG(note, 1, 'none') OVER (PARTITION BY person ORDER BY day, id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, "rain"],
+        [2, "none"],
+        [3, null],
+        [4, "none"],
+        [5, "sun"],
+        [6, "none"],
+        [7, "sun"],
+        [8, ""],
+        [9, "wind"],
+        [10, "none"],
+        [11, "rain"],
+        [12, "sun"]
+      ]
+    },
+    {
+      "id": "lag-expression",
+      "title": "LAG takes an expression and is a part of one.",
+      "profile": "native",
+      "sql": "SELECT id AS id, steps - LAG(steps + 1) OVER (PARTITION BY person ORDER BY day, id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, null],
+        [2, null],
+        [3, 499],
+        [4, null],
+        [5, -801],
+        [6, null],
+        [7, null],
+        [8, 1799],
+        [9, -101],
+        [10, null],
+        [11, -4401],
+        [12, -2451]
+      ]
+    },
+    {
+      "id": "lag-condition",
+      "title": "LAG of a condition gives a condition.",
+      "profile": "native",
+      "sql": "SELECT id AS id, LAG(steps > 1000) OVER (ORDER BY id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, null],
+        [2, true],
+        [3, false],
+        [4, true],
+        [5, true],
+        [6, false],
+        [7, false],
+        [8, null],
+        [9, true],
+        [10, false],
+        [11, true],
+        [12, false]
+      ]
+    },
+    {
+      "id": "sum-partition",
+      "title": "Without ORDER BY the sum covers the whole partition.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(steps) OVER (PARTITION BY person) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, 7000],
+        [2, 5750],
+        [3, 5750],
+        [4, 7000],
+        [5, 5750],
+        [6, 1700],
+        [7, 7000],
+        [8, 5750],
+        [9, 1700],
+        [10, 1200],
+        [11, 7000],
+        [12, 5750]
+      ]
+    },
+    {
+      "id": "sum-all",
+      "title": "An empty OVER covers every row.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(steps) OVER () AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, 15650],
+        [2, 15650],
+        [3, 15650],
+        [4, 15650],
+        [5, 15650],
+        [6, 15650],
+        [7, 15650],
+        [8, 15650],
+        [9, 15650],
+        [10, 15650],
+        [11, 15650],
+        [12, 15650]
+      ]
+    },
+    {
+      "id": "sum-running",
+      "title": "With ORDER BY the sum runs up to the current row.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(steps) OVER (PARTITION BY person ORDER BY day, id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, 7200],
+        [2, 1000],
+        [3, 2500],
+        [4, 3000],
+        [5, 3200],
+        [6, 900],
+        [7, 3000],
+        [8, 5700],
+        [9, 1700],
+        [10, 1200],
+        [11, 7000],
+        [12, 5750]
+      ]
+    },
+    {
+      "id": "sum-peers",
+      "title": "Rows with equal sort keys are peers, and each one gets the sum up to the last of them.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(steps) OVER (PARTITION BY person ORDER BY day) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, 7000],
+        [2, 1000],
+        [3, 3200],
+        [4, 3000],
+        [5, 3200],
+        [6, 900],
+        [7, 3000],
+        [8, 5700],
+        [9, 1700],
+        [10, 1200],
+        [11, 7000],
+        [12, 5750]
+      ]
+    },
+    {
+      "id": "sum-peers-whole",
+      "title": "Peers without a partition, with NULL sort keys last.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(steps) OVER (ORDER BY day) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, 11100],
+        [2, 4900],
+        [3, 7100],
+        [4, 4900],
+        [5, 7100],
+        [6, 4900],
+        [7, 7100],
+        [8, 13600],
+        [9, 14400],
+        [10, 15650],
+        [11, 11100],
+        [12, 15650]
+      ]
+    },
+    {
+      "id": "sum-frame-written",
+      "title": "The frame that is used without a frame can also be written.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(steps) OVER (ORDER BY day RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS a, SUM(steps) OVER (ORDER BY day RANGE UNBOUNDED PRECEDING) AS b, SUM(steps) OVER (ORDER BY day RANGE UNBOUNDED PRECEDING EXCLUDE NO OTHERS) AS c FROM walks ORDER BY id",
+      "columns": ["id", "a", "b", "c"],
+      "expected": [
+        [1, 11100, 11100, 11100],
+        [2, 4900, 4900, 4900],
+        [3, 7100, 7100, 7100],
+        [4, 4900, 4900, 4900],
+        [5, 7100, 7100, 7100],
+        [6, 4900, 4900, 4900],
+        [7, 7100, 7100, 7100],
+        [8, 13600, 13600, 13600],
+        [9, 14400, 14400, 14400],
+        [10, 15650, 15650, 15650],
+        [11, 11100, 11100, 11100],
+        [12, 15650, 15650, 15650]
+      ]
+    },
+    {
+      "id": "sum-null",
+      "title": "A sum over no value is NULL.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(steps) OVER (ORDER BY id) AS v FROM walks WHERE id >= 7 ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [7, null],
+        [8, 2500],
+        [9, 3300],
+        [10, 4500],
+        [11, 4300],
+        [12, 4350]
+      ]
+    },
+    {
+      "id": "sum-double",
+      "title": "A sum of numbers with a fraction.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(pace) OVER (PARTITION BY person ORDER BY day, id) AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, 17],
+        [2, 4.25],
+        [3, 4.25],
+        [4, 5.5],
+        [5, 11],
+        [6, 4.5],
+        [7, 11.5],
+        [8, 11.1],
+        [9, 4.7],
+        [10, 5],
+        [11, 17.5],
+        [12, 14.6]
+      ]
+    },
+    {
+      "id": "sum-nan",
+      "title": "NaN and infinity stay in the running sum.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(x) OVER (ORDER BY id DESC) AS v FROM odd ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, {"number": "NaN"}],
+        [2, {"number": "NaN"}],
+        [3, {"number": "NaN"}],
+        [4, {"number": "NaN"}],
+        [5, {"number": "NaN"}],
+        [6, {"number": "NaN"}],
+        [7, -1]
+      ]
+    },
+    {
+      "id": "sum-nan-peers",
+      "title": "Two NaN sort keys are peers, and zero and NULL each have a place.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(id) OVER (ORDER BY g) AS v FROM odd ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, 6],
+        [2, 22],
+        [3, 16],
+        [4, 22],
+        [5, 6],
+        [6, 28],
+        [7, 16]
+      ]
+    },
+    {
+      "id": "several-windows",
+      "title": "One statement can use several windows and several functions over one window.",
+      "profile": "native",
+      "sql": "SELECT id AS id, ROW_NUMBER() OVER (PARTITION BY person ORDER BY day, id) AS n, LAG(id) OVER (PARTITION BY person ORDER BY day, id) AS before, SUM(steps) OVER (PARTITION BY person ORDER BY day, id) AS running, SUM(steps) OVER (PARTITION BY note) AS by_note, ROW_NUMBER() OVER (ORDER BY id DESC) AS down FROM walks ORDER BY id",
+      "columns": ["id", "n", "before", "running", "by_note", "down"],
+      "expected": [
+        [1, 3, 7, 7200, 4250, 12],
+        [2, 1, null, 1000, 1800, 11],
+        [3, 2, 2, 2500, 7000, 10],
+        [4, 1, null, 3000, 7000, 9],
+        [5, 3, 3, 3200, 700, 8],
+        [6, 1, null, 900, 900, 7],
+        [7, 2, 4, 3000, 4250, 6],
+        [8, 4, 5, 5700, 7000, 5],
+        [9, 2, 6, 1700, 1800, 4],
+        [10, 1, null, 1200, 1000, 3],
+        [11, 4, 1, 7000, 1000, 2],
+        [12, 5, 8, 5750, 4250, 1]
+      ]
+    },
+    {
+      "id": "in-order-by",
+      "title": "A window function can be a sort key.",
+      "profile": "native",
+      "sql": "SELECT id AS id FROM walks ORDER BY ROW_NUMBER() OVER (PARTITION BY person ORDER BY id DESC), id",
+      "columns": ["id"],
+      "expected": [
+        [9],
+        [10],
+        [11],
+        [12],
+        [6],
+        [7],
+        [8],
+        [4],
+        [5],
+        [1],
+        [3],
+        [2]
+      ]
+    },
+    {
+      "id": "after-where-before-limit",
+      "title": "Windows see the rows that WHERE keeps, and LIMIT takes rows after them.",
+      "profile": "native",
+      "sql": "SELECT id AS id, SUM(steps) OVER () AS v FROM walks WHERE day = 2 ORDER BY id LIMIT 1",
+      "columns": ["id", "v"],
+      "expected": [
+        [3, 2200]
+      ]
+    },
+    {
+      "id": "case-around",
+      "title": "A window function inside CASE and COALESCE.",
+      "profile": "native",
+      "sql": "SELECT id AS id, CASE WHEN ROW_NUMBER() OVER (PARTITION BY person ORDER BY day, id) = 1 THEN 'first' ELSE COALESCE(LAG(note) OVER (PARTITION BY person ORDER BY day, id), '-') END AS v FROM walks ORDER BY id",
+      "columns": ["id", "v"],
+      "expected": [
+        [1, "rain"],
+        [2, "first"],
+        [3, "-"],
+        [4, "first"],
+        [5, "sun"],
+        [6, "first"],
+        [7, "sun"],
+        [8, ""],
+        [9, "wind"],
+        [10, "first"],
+        [11, "rain"],
+        [12, "sun"]
+      ]
+    },
+    {
+      "id": "first-of-group",
+      "title": "A subquery keeps the first row of each partition.",
+      "profile": "native",
+      "sql": "SELECT q.id AS id, q.steps AS steps FROM (SELECT id, steps, ROW_NUMBER() OVER (PARTITION BY person ORDER BY steps DESC NULLS LAST, id) AS n FROM walks) AS q WHERE q.n = 1 ORDER BY id",
+      "columns": ["id", "steps"],
+      "expected": [
+        [1, 4200],
+        [6, 900],
+        [8, 2500],
+        [10, 1200]
+      ]
+    },
+    {
+      "id": "grouped-total",
+      "title": "A sum over the sums of the groups.",
+      "profile": "native",
+      "sql": "SELECT person AS person, SUM(steps) AS total, SUM(SUM(steps)) OVER () AS everyone FROM walks GROUP BY person ORDER BY person",
+      "columns": ["person", "total", "everyone"],
+      "expected": [
+        ["P01", 5750, 15650],
+        ["P02", 7000, 15650],
+        ["P03", 1200, 15650],
+        [null, 1700, 15650]
+      ]
+    },
+    {
+      "id": "grouped-running",
+      "title": "A running sum over groups.",
+      "profile": "native",
+      "sql": "SELECT day AS day, SUM(SUM(steps)) OVER (ORDER BY day) AS running FROM walks GROUP BY day ORDER BY day",
+      "columns": ["day", "running"],
+      "expected": [
+        [1, 4900],
+        [2, 7100],
+        [3, 11100],
+        [4, 13600],
+        [5, 14400],
+        [null, 15650]
+      ]
+    },
+    {
+      "id": "grouped-number",
+      "title": "ROW_NUMBER can sort by an aggregate.",
+      "profile": "native",
+      "sql": "SELECT person AS person, ROW_NUMBER() OVER (ORDER BY COUNT(*) DESC, person) AS n FROM walks GROUP BY person ORDER BY person",
+      "columns": ["person", "n"],
+      "expected": [
+        ["P01", 1],
+        ["P02", 2],
+        ["P03", 4],
+        [null, 3]
+      ]
+    },
+    {
+      "id": "grouped-having",
+      "title": "HAVING removes groups before the window sees them.",
+      "profile": "native",
+      "sql": "SELECT person AS person, LAG(MAX(steps)) OVER (ORDER BY person) AS before, SUM(COUNT(*)) OVER () AS kept FROM walks GROUP BY person HAVING COUNT(*) > 1 ORDER BY person",
+      "columns": ["person", "before", "kept"],
+      "expected": [
+        ["P01", null, 11],
+        ["P02", 2500, 11],
+        [null, 4200, 11]
+      ]
+    },
+    {
+      "id": "grouped-key",
+      "title": "A window over an expression of GROUP BY.",
+      "profile": "native",
+      "sql": "SELECT day + 1 AS next, ROW_NUMBER() OVER (PARTITION BY COUNT(*) ORDER BY day + 1) AS n, LAG(day + 1, 1, 0) OVER (ORDER BY day + 1) AS before FROM walks GROUP BY day + 1 ORDER BY next",
+      "columns": ["next", "n", "before"],
+      "expected": [
+        [2, 1, 0],
+        [3, 2, 2],
+        [4, 1, 3],
+        [5, 1, 4],
+        [6, 2, 5],
+        [null, 2, 6]
+      ]
+    },
+    {
+      "id": "grouped-one",
+      "title": "One group without GROUP BY gives one row.",
+      "profile": "native",
+      "sql": "SELECT SUM(SUM(steps)) OVER () AS v, ROW_NUMBER() OVER () AS n FROM walks",
+      "columns": ["v", "n"],
+      "expected": [
+        [15650, 1]
+      ]
+    },
+    {
+      "id": "joined",
+      "title": "A window over the rows of a join.",
+      "profile": "native",
+      "sql": "SELECT w.id AS id, o.x AS x, SUM(o.id) OVER (PARTITION BY w.person ORDER BY w.id) AS v FROM walks w LEFT JOIN odd o ON o.id = w.day ORDER BY w.id",
+      "columns": ["id", "x", "v"],
+      "expected": [
+        [1, null, 3],
+        [2, {"number": "NaN"}, 1],
+        [3, 1.5, 3],
+        [4, {"number": "NaN"}, 4],
+        [5, 1.5, 5],
+        [6, {"number": "NaN"}, 1],
+        [7, 1.5, 6],
+        [8, {"number": "Infinity"}, 9],
+        [9, 2.5, 6],
+        [10, null, null],
+        [11, null, 9],
+        [12, null, 9]
+      ]
+    },
+    {
+      "id": "no-rows",
+      "title": "Windows over no rows give no rows.",
+      "profile": "native",
+      "sql": "SELECT ROW_NUMBER() OVER (ORDER BY id) AS n, SUM(steps) OVER () AS v FROM walks WHERE id > 100",
+      "columns": ["n", "v"],
+      "expected": []
+    },
+    {
+      "id": "no-from",
+      "title": "A statement without FROM has one row.",
+      "profile": "native",
+      "sql": "SELECT ROW_NUMBER() OVER () AS n, LAG(5, 1, 6) OVER () AS v, SUM(3) OVER () AS s",
+      "columns": ["n", "v", "s"],
+      "expected": [
+        [1, 6, 3]
+      ]
+    },
+    {
+      "id": "lag-decimal",
+      "title": "LAG returns a DECIMAL with every digit of its scale.",
+      "profile": "native",
+      "sql": "SELECT id, LAG(CAST(steps AS DECIMAL(9, 2)), 1, CAST(0 AS DECIMAL(9, 2))) OVER (PARTITION BY person ORDER BY id) AS v FROM walks ORDER BY id",
+      "columns": ["id","v"],
+      "expected": [
+        [1,"0.00"],
+        [2,"0.00"],
+        [3,"1000.00"],
+        [4,"4200.00"],
+        [5,"1500.00"],
+        [6,"0.00"],
+        [7,"3000.00"],
+        [8,"700.00"],
+        [9,"900.00"],
+        [10,"0.00"],
+        [11,null],
+        [12,"2500.00"]
+      ]
+    },
+    {
+      "id": "lag-interval",
+      "title": "LAG returns an interval.",
+      "profile": "native",
+      "sql": "SELECT id, LAG(TIMESTAMP '2026-01-05 12:00:00' - CASE WHEN day = 1 THEN TIMESTAMP '2026-01-01' WHEN day = 2 THEN TIMESTAMP '2026-01-06 01:30:00' END) OVER (ORDER BY id) AS v FROM walks ORDER BY id",
+      "columns": ["id","v"],
+      "expected": [
+        [1,null],
+        [2,null],
+        [3,"P4DT12H"],
+        [4,"PT-13H-30M"],
+        [5,"P4DT12H"],
+        [6,"PT-13H-30M"],
+        [7,"P4DT12H"],
+        [8,"PT-13H-30M"],
+        [9,null],
+        [10,null],
+        [11,null],
+        [12,null]
+      ]
+    },
+    {
+      "id": "order-by-interval",
+      "title": "A window sorts intervals by their length, where a month counts as 30 days.",
+      "profile": "native",
+      "sql": "SELECT id, ROW_NUMBER() OVER (ORDER BY CASE WHEN day = 1 THEN INTERVAL '1' MONTH WHEN day = 2 THEN INTERVAL '29' DAY WHEN day = 3 THEN INTERVAL '31' DAY END DESC NULLS LAST, id) AS v FROM walks ORDER BY id",
+      "columns": ["id","v"],
+      "expected": [
+        [1,1],
+        [2,3],
+        [3,6],
+        [4,4],
+        [5,7],
+        [6,5],
+        [7,8],
+        [8,9],
+        [9,10],
+        [10,11],
+        [11,2],
+        [12,12]
+      ]
+    },
+    {
+      "id": "partition-by-decimal",
+      "title": "Equal DECIMAL values fall into one partition.",
+      "profile": "native",
+      "sql": "SELECT id, ROW_NUMBER() OVER (PARTITION BY CAST(pace AS DECIMAL(5, 1)) ORDER BY id) AS v FROM walks ORDER BY id",
+      "columns": ["id","v"],
+      "expected": [
+        [1,1],
+        [2,1],
+        [3,1],
+        [4,2],
+        [5,1],
+        [6,1],
+        [7,1],
+        [8,1],
+        [9,1],
+        [10,1],
+        [11,1],
+        [12,1]
+      ]
+    },
+    {
+      "id": "subquery-in-argument",
+      "title": "A subquery stands inside the argument of a window function.",
+      "profile": "native",
+      "sql": "SELECT id, SUM(steps - (SELECT MIN(steps) FROM walks)) OVER (PARTITION BY person ORDER BY id) AS v FROM walks ORDER BY id",
+      "columns": ["id","v"],
+      "expected": [
+        [1,4400],
+        [2,1200],
+        [3,2900],
+        [4,7600],
+        [5,3800],
+        [6,1100],
+        [7,7600],
+        [8,6500],
+        [9,2100],
+        [10,1400],
+        [11,7600],
+        [12,6750]
+      ]
+    },
+    {
+      "id": "subquery-in-order",
+      "title": "A subquery stands in the ORDER BY of a window.",
+      "profile": "native",
+      "sql": "SELECT id, ROW_NUMBER() OVER (ORDER BY day IN (SELECT day FROM walks WHERE person = 'P02') DESC NULLS LAST, id) AS v FROM walks ORDER BY id",
+      "columns": ["id","v"],
+      "expected": [
+        [1,1],
+        [2,2],
+        [3,3],
+        [4,4],
+        [5,5],
+        [6,6],
+        [7,7],
+        [8,9],
+        [9,10],
+        [10,11],
+        [11,8],
+        [12,12]
+      ]
+    },
+    {
+      "id": "inside-subquery",
+      "title": "IN reads the result of a window function in a subquery.",
+      "profile": "native",
+      "sql": "SELECT id FROM walks WHERE id IN (SELECT ROW_NUMBER() OVER (ORDER BY id) + 9 FROM walks) ORDER BY id",
+      "columns": ["id"],
+      "expected": [
+        [10],
+        [11],
+        [12]
+      ]
+    },
+    {
+      "id": "distinct",
+      "title": "DISTINCT removes repeated rows after the window is computed.",
+      "profile": "native",
+      "sql": "SELECT DISTINCT person, SUM(steps) OVER (PARTITION BY person) AS total FROM walks ORDER BY person",
+      "columns": ["person","total"],
+      "expected": [
+        ["P01",5750],
+        ["P02",7000],
+        ["P03",1200],
+        [null,1700]
+      ]
+    },
+    {
+      "id": "union",
+      "title": "Each side of a UNION has its own windows.",
+      "profile": "native",
+      "sql": "SELECT ROW_NUMBER() OVER (ORDER BY id) AS v FROM walks WHERE id < 4 UNION SELECT ROW_NUMBER() OVER (ORDER BY id DESC) FROM walks WHERE id > 7 ORDER BY v",
+      "columns": ["v"],
+      "expected": [
+        [1],
+        [2],
+        [3],
+        [4],
+        [5]
+      ]
+    }
+  ]
+}

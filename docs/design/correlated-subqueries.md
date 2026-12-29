@@ -64,7 +64,7 @@ A subquery with a `GROUP BY` of its own is different. It has no row for a key wi
 
 A subquery for one value that returns two rows is an error with the code `TK4001`, but only when an outer row needs the answer. The rewrite keeps a count for each key. An expression above the join raises the error when the count is above 1. That expression can fail, so the executor computes it only for the rows that reach it.
 
-A subquery with `ORDER BY` and `LIMIT 1` needs the first row of each key. That needs a row number within a group, so it uses the cached runs below until window functions can supply it.
+A subquery with `ORDER BY` and `LIMIT 1` needs the first row of each key. That needs a row number within a group, as `ROW_NUMBER` with a partition gives it. The first version uses the cached runs below for it.
 
 #### Parts that can fail
 

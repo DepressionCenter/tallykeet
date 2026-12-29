@@ -189,12 +189,25 @@ test('the conditions that stay in WHERE keep their grouping, so a wide condition
     }
 });
 
+test('a rewritten subquery serves every part of a window as well as the SELECT list, and runs once', () => {
+    const run = createRunner(TABLES);
+    const subquery = '(SELECT COUNT(*) FROM a, b WHERE id = pid)';
+    for (const window of [`LAG(k + ${subquery}) OVER (ORDER BY id)`, `SUM(k) OVER (PARTITION BY k > ${subquery})`, `ROW_NUMBER() OVER (ORDER BY k + ${subquery}, id)`]) {
+        const sql = `SELECT ${subquery} AS n, ${window} AS w FROM a ORDER BY id`;
+        const { outcome, isRewritten } = compareRules(run, sql);
+        assert.equal(outcome.error, null, sql);
+        assert.equal(isRewritten, true, sql);
+        assert.equal(outcome.plan.filter((line) => line.includes('Run once')).length, 1, outcome.plan.join('\n'));
+        assert.equal(outcome.plan.filter((line) => line.includes('CROSS')).length, 0, outcome.plan.join('\n'));
+    }
+});
+
 test('5,000 generated statements end the same way with the rules of the optimizer and without them', () => {
     let rewritten = 0;
     let failed = 0;
     for (const seed of [71, 72, 73, 74, 75]) {
         const run = createRunner({ m: createEdgeRows(seed, 40), s: createSideRows(seed, 14) });
-        const next = createStatementGenerator(seed, { queries: true });
+        const next = createStatementGenerator(seed, { queries: true, windows: seed === 75 });
         for (let count = 0; count < 1000; count += 1) {
             const { outcome, isRewritten } = compareRules(run, next());
             rewritten += isRewritten ? 1 : 0;

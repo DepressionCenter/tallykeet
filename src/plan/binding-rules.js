@@ -24,9 +24,9 @@
 // SELECT and the file that combines two queries apply the same rules.
 
 import { converterBetween, readWritten, unreadableText } from '../core/conversions.js';
-import { ERROR_CODES, internalError, TallykeetError } from '../core/errors.js';
+import { ERROR_CODES, internalError, notImplemented, TallykeetError } from '../core/errors.js';
 import { matchKey } from '../core/names.js';
-import { commonType, isNullType, isTemporal, NULL_TYPE, sharesNumbers, typeText } from '../core/type-rules.js';
+import { commonType, isDecimal, isNullType, isTemporal, NULL_TYPE, sharesNumbers, typeText } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 
 /** @typedef {import('../core/types.js').SqlType} SqlType */
@@ -102,6 +102,24 @@ export function rowCountOf(node, clause, environment) {
         throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `The number after ${clause} is too large.`, { position: node.position });
     }
     return count;
+}
+
+/* ### Aggregates ### */
+
+/**
+ * Refuses an aggregate over a type that no aggregate but COUNT computes yet.
+ * @param {string} name The name of the aggregate in upper case.
+ * @param {ReadonlyArray<BoundExpression>} args
+ * @param {SourcePosition} position
+ * @throws {TallykeetError} With the code NOT_IMPLEMENTED for an interval and for a DECIMAL.
+ */
+export function requireAggregateTypes(name, args, position) {
+    if (name !== 'COUNT' && args.some((arg) => arg.type.name === SQL_TYPES.INTERVAL)) {
+        throw notImplemented(`compute ${name} over intervals`, { position, suggestion: 'Use TIME_BETWEEN(HOUR, start, end) to get each length as a number.' });
+    }
+    if (name !== 'COUNT' && args.some((arg) => isDecimal(arg.type))) {
+        throw notImplemented(`compute ${name} over values of the type DECIMAL`, { position, suggestion: 'To compute with the type DOUBLE, convert the values with CAST(column_name AS DOUBLE).' });
+    }
 }
 
 /* ### Names of result columns ### */

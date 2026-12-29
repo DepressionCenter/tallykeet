@@ -25,6 +25,7 @@ import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { UNIT_FUNCTIONS, unitNamed } from '../core/date-units.js';
 import { SQL_TYPES } from '../core/types.js';
 import { describeToken, tokenize, TOKEN_KINDS } from './lexer.js';
+import { parseWindow } from './window-syntax.js';
 
 /** @typedef {import('./lexer.js').Token} Token */
 /** @typedef {import('./syntax.js').Expression} Expression */
@@ -500,7 +501,7 @@ export function parseStatement(sql) {
      * @param {string} part
      * @param {Expression} value
      * @param {SourcePosition} position
-     * @returns {Expression}
+     * @returns {import('./syntax.js').FunctionCall}
      */
     const partOfDate = (part, value, position) => {
         const name = part.toUpperCase();
@@ -639,20 +640,22 @@ export function parseStatement(sql) {
         }
         expectOperator(')', 'a comma or a closing parenthesis');
         const after = peek();
-        if (isWord(after, 'OVER')) {
-            throw unbuilt('use window functions', after);
-        }
         if (isWord(after, 'FILTER') && isOperator(peekAt(1), '(')) {
             throw unbuilt('filter the rows of one aggregate with FILTER', after);
         }
         if (isWord(after, 'WITHIN')) {
             throw unbuilt('use WITHIN GROUP', after);
         }
-        const part = args[0];
-        if (isPartFunction(name.name) && args.length === 2 && part.kind === 'text') {
-            return partOfDate(part.value, args[1], name.position);
+        if ((isWord(after, 'IGNORE') || isWord(after, 'RESPECT')) && isWord(peekAt(1), 'NULLS')) {
+            throw unbuilt(`use ${after.upper} NULLS`, after);
         }
-        return { kind: 'call', name, args, star, position: name.position };
+        const part = args[0];
+        /** @type {import('./syntax.js').FunctionCall} */
+        const call = isPartFunction(name.name) && args.length === 2 && part.kind === 'text'
+            ? partOfDate(part.value, args[1], name.position) : { kind: 'call', name, args, star, position: name.position };
+        return isWord(after, 'OVER')
+            ? parseWindow({ peek, peekAt, advance, isWord, isOperator, isNameToken, acceptWord, acceptOperator, expectWord, expectOperator, unexpected, unbuilt, positionOf, parseExpression, parseOrderItem }, call)
+            : call;
     };
 
     /** @returns {Expression} */
@@ -1125,8 +1128,11 @@ export function parseStatement(sql) {
             } while (acceptOperator(','));
         }
         const having = acceptWord('HAVING') ? parseExpression() : null;
-        if (isWord(peek(), 'WINDOW') || isWord(peek(), 'QUALIFY')) {
-            throw unbuilt('use window functions', peek());
+        if (isWord(peek(), 'WINDOW')) {
+            throw unbuilt('name a window with WINDOW', peek());
+        }
+        if (isWord(peek(), 'QUALIFY')) {
+            throw unbuilt('filter rows with QUALIFY', peek());
         }
         return { kind: 'select', with: [], distinct, items, from, where, groupBy, having, orderBy: [], limit: null, offset: null, position: positionOf(selectToken) };
     };

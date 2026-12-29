@@ -2,7 +2,7 @@
 // src/functions/builtins.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Lists every built-in function, one family of functions for each file.
 // Notes: See README file for documentation and full license information.
 //
@@ -25,6 +25,7 @@ import { aggregateFunctions } from './aggregates.js';
 import { dateFunctions } from './dates.js';
 import { mathFunctions } from './math.js';
 import { textFunctions } from './text.js';
+import { windowFunctions } from './windows.js';
 
 // A new family of functions gets a file of its own and one line here.
 /** @type {ReadonlyArray<import('../core/functions.js').FunctionEntry>} */
@@ -32,5 +33,6 @@ export const BUILT_IN_FUNCTIONS = Object.freeze([
     ...textFunctions,
     ...dateFunctions,
     ...mathFunctions,
-    ...aggregateFunctions
+    ...aggregateFunctions,
+    ...windowFunctions
 ]);

@@ -35,12 +35,13 @@ import { readDecimalLiteral } from '../core/decimals.js';
 import { BIGINT, BOOLEAN, commonDecimal, commonType, DATE, decimalType, DOUBLE, INTEGER, INTERVAL, isDecimal, isNullType, isNumeric, isTemporal, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, sharesNumbers, TEXT, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, typeNamed, typeText } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { addFunction, boundaryFunction, checkDays, dayFunction, daysBetween, elapsedFunction, intervalColumnFunction, intervalFunction, timestampDifference, truncateFunction } from '../functions/date-arithmetic.js';
-import { adviceForText, checkRelationCount, convertTo as convertExpression, outputFinder, parameterValue, readTexts as readTextExpressions, refuseBareParameter, rowCountOf } from './binding-rules.js';
+import { adviceForText, checkRelationCount, convertTo as convertExpression, outputFinder, parameterValue, readTexts as readTextExpressions, refuseBareParameter, requireAggregateTypes, rowCountOf } from './binding-rules.js';
 import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
 import { edgesTo, throughSubquery, usedAs } from './lineage-sources.js';
 import { createScope, findColumn, findQualifier, joinScopes, relationScope, scopeOfName, splitCondition, withNullableColumns } from './scopes.js';
 import { checkSetOperator, combineQueries } from './set-operations.js';
 import { createSubqueryList, sourcesOfSubquery } from './subquery-expressions.js';
+import { createWindowBinder } from './windows.js';
 
 /** @typedef {import('../core/types.js').SqlType} SqlType */
 /** @typedef {import('../sql/syntax.js').Expression} Expression */
@@ -67,6 +68,7 @@ import { createSubqueryList, sourcesOfSubquery } from './subquery-expressions.js
  * @property {'SELECT'|'ON'|'WHERE'|'GROUP BY'|'HAVING'|'ORDER BY'} clause
  * @property {number} visibleAliases How many SELECT items, counted from the first, may be used by their alias here.
  * @property {'allowed'|'forbidden'|'inside'} aggregates Whether an aggregate may appear: yes, no, or no because the expression is already inside one.
+ * @property {boolean} [insideWindow] True inside a window function, where no other one can stand.
  * @property {import('./scopes.js').Scope} [scope] The columns that can be named here. Defaults to those of the whole FROM clause.
  */
 
@@ -90,6 +92,7 @@ import { createSubqueryList, sourcesOfSubquery } from './subquery-expressions.js
  * @property {number|import('./bound.js').BoundSubquery} column Position of the column in the rows of FROM, or a subquery whose answer is used.
  * @property {boolean} inAggregate
  * @property {boolean} inTest
+ * @property {string} [windowRole] For a use in a window function, one of LINEAGE_ROLES.
  */
 
 /**
@@ -895,6 +898,10 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         if (kind === FUNCTION_KINDS.AGGREGATE) {
             return bindAggregate(node, name, context);
         }
+        if (kind === FUNCTION_KINDS.WINDOW) {
+            throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `${name} is a window function, so it needs OVER.`,
+                { position: node.position, suggestion: `Write the window after the call, such as ${name}(...) OVER (ORDER BY column_name).` });
+        }
         if (node.star) {
             throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `An asterisk cannot be the argument of ${name}.`, { position: node.position, suggestion: 'Only COUNT(*) takes an asterisk.' });
         }
@@ -966,12 +973,7 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
                 context.clause === 'WHERE' ? 'Move the condition to HAVING, which is applied after the rows are grouped.' : undefined);
         }
         const args = node.args.map((arg) => bindExpression(arg, { ...context, aggregates: 'inside' }));
-        if (name !== 'COUNT' && args.some((arg) => isInterval(arg.type))) {
-            throw notImplemented(`compute ${name} over intervals`, { position: node.position, suggestion: 'Use TIME_BETWEEN(HOUR, start, end) to get each length as a number.' });
-        }
-        if (name !== 'COUNT' && args.some((arg) => isDecimal(arg.type))) {
-            throw notImplemented(`compute ${name} over values of the type DECIMAL`, { position: node.position, suggestion: 'To compute with the type DOUBLE, convert the values with CAST(column_name AS DOUBLE).' });
-        }
+        requireAggregateTypes(name, args, node.position);
         const entry = environment.functions.resolve(name, args.map((arg) => arg.type), node.position);
         noteFunction(entry, node.position);
         const type = typeNamed(entry.signature.returns ?? SQL_TYPES.NULL);
@@ -984,6 +986,15 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         }
         return { kind: 'aggregate', index, type };
     };
+
+    const windows = createWindowBinder({
+        functions: environment.functions,
+        isBinderFunction: (name) => UNIT_FUNCTION_ALIASES.has(name) || BINDER_FUNCTIONS.some((definition) => definition.name === name),
+        bindExpression: (node, context) => bindExpression(node, context),
+        withCommonType,
+        noteFunction,
+        refuseBareParameter
+    });
 
     /**
      * Binds one expression of the syntax tree over the rows of the table.
@@ -1066,6 +1077,8 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
             case 'exists':
             case 'inSubquery':
                 return bindSubqueryExpression(node, context);
+            case 'window':
+                return windows.bind(node, context);
             default:
                 throw new TallykeetError(ERROR_CODES.PARSE_ERROR, 'An asterisk can stand only for a whole item of the SELECT list or for the rows in COUNT(*).', { position: node.position });
         }
@@ -1362,6 +1375,13 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
             uses.push({ column: expression.subquery, inAggregate, inTest });
         } else if (expression.kind === 'aggregate') {
             aggregateCalls[expression.index].args.forEach((arg) => collectUses(arg, true, inTest, uses));
+        } else if (expression.kind === 'window') {
+            windows.partsOf(expression.index).forEach((part) => {
+                /** @type {Array<ColumnUse>} */
+                const inner = [];
+                collectUses(part.expression, inAggregate, inTest, inner);
+                inner.forEach((use) => uses.push({ ...use, windowRole: part.role }));
+            });
         } else if (expression.kind === 'case') {
             expression.branches.forEach((branch) => {
                 collectUses(branch.when, inAggregate, true, uses);
@@ -1422,8 +1442,8 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         const uses = [];
         collectUses(item.expression, false, false, uses);
         return edgesTo([
-            ...uses.flatMap((use) => sourcesOf(use.column, use.inTest ? LINEAGE_ROLES.CONDITION : LINEAGE_ROLES.VALUE,
-                isCopy ? LINEAGE_KINDS.COPY : use.inAggregate ? LINEAGE_KINDS.AGGREGATE : LINEAGE_KINDS.EXPRESSION)),
+            ...uses.flatMap((use) => sourcesOf(use.column, use.inTest ? LINEAGE_ROLES.CONDITION : use.windowRole ?? LINEAGE_ROLES.VALUE,
+                isCopy ? LINEAGE_KINDS.COPY : use.windowRole !== undefined ? LINEAGE_KINDS.WINDOW : use.inAggregate ? LINEAGE_KINDS.AGGREGATE : LINEAGE_KINDS.EXPRESSION)),
             ...rowSources
         ], item.name, ordinal);
     };
@@ -1433,6 +1453,8 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
 
     const groups = keys.length > 0 || aggregateCalls.length > 0 || having !== null;
     const keyIndexes = new Map(keys.map((key, index) => [fingerprint(key), index]));
+    // The results of the window functions stand behind the columns of the rows that the window step reads.
+    const windowOffset = groups ? keys.length + aggregateCalls.length : fromColumns.length;
 
     /**
      * Rewrites an expression over the rows of FROM as an expression over the grouped rows, which
@@ -1450,6 +1472,9 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         if (expression.kind === 'aggregate') {
             return { kind: 'column', index: keys.length + expression.index, type: expression.type, nullable: aggregateCalls[expression.index].nullable };
         }
+        if (expression.kind === 'window') {
+            return windows.columnOf(expression.index, windowOffset);
+        }
         if (expression.kind === 'column') {
             throw groupingError(`The column "${fromColumns[expression.index].name}" has to appear in GROUP BY or inside an aggregate, because the statement groups its rows.`, position,
                 `Add "${fromColumns[expression.index].name}" to GROUP BY, or wrap it in an aggregate such as MAX.`);
@@ -1457,13 +1482,18 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         return mapChildren(expression, (child) => overGroups(child, position));
     };
 
-    const finalItems = groups ? items.map((item) => ({ ...item, expression: overGroups(item.expression, item.position) })) : items;
+    /** @type {(expression: BoundExpression) => BoundExpression} */
+    const overWindows = (expression) => (expression.kind === 'window' ? windows.columnOf(expression.index, windowOffset) : mapChildren(expression, overWindows));
+    /** @type {(expression: BoundExpression, position: SourcePosition) => BoundExpression} */
+    const overFinalRows = (expression, position) => (groups ? overGroups(expression, position) : windows.count() > 0 ? overWindows(expression) : expression);
+
+    const finalItems = items.map((item) => ({ ...item, expression: overFinalRows(item.expression, item.position) }));
     const finalHaving = having !== null ? overGroups(having, /** @type {Expression} */ (statement.having).position) : null;
     const finalOrder = order.map((entry, index) => {
         if (entry.expression === null) {
             return entry;
         }
-        const expression = groups ? overGroups(entry.expression, statement.orderBy[index].position) : entry.expression;
+        const expression = overFinalRows(entry.expression, statement.orderBy[index].position);
         // A sort key that computes the same thing as a result column sorts by that column.
         const sameAsOutput = finalItems.findIndex((item) => fingerprint(item.expression) === fingerprint(expression));
         if (sameAsOutput < 0 && statement.distinct) {
@@ -1480,6 +1510,7 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         aggregate: groups ? { keys, calls: aggregateCalls } : null,
         having: finalHaving,
         distinct: statement.distinct,
+        window: windows.step(windowOffset, overFinalRows),
         outputs: finalItems.map((item, index) => ({ name: item.name, expression: item.expression, type: item.expression.type, nullable: isNullable(item.expression), lineage: lineages[index] })),
         order: finalOrder,
         subqueries: subqueries.all(),

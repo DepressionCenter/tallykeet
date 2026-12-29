@@ -33,7 +33,7 @@ No check here is a claim that a function suits a study. The engine makes no clai
 | Function | Kind | Reference check | AI cross-model review | Data architect or software engineer | Statistician or mathematician |
 |---|---|---|---|---|---|
 | `COUNT` | Aggregate | DuckDB, by SQL probes | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9) | Help wanted | Help wanted |
-| `SUM` | Aggregate | DuckDB, by SQL probes | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9) | Help wanted | Help wanted |
+| `SUM` | Aggregate | DuckDB, by SQL probes. With `OVER`: PostgreSQL, by a fixture file. | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9). With `OVER`: [Pull request 25](https://github.com/DepressionCenter/tallykeet/pull/25). | Help wanted | Help wanted |
 | `AVG` | Aggregate | DuckDB, by SQL probes | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9) | Help wanted | Help wanted |
 | `MIN` | Aggregate | DuckDB, by SQL probes | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9) | Help wanted | Help wanted |
 | `MAX` | Aggregate | DuckDB, by SQL probes | [Pull request 9](https://github.com/DepressionCenter/tallykeet/pull/9) | Help wanted | Help wanted |
@@ -70,10 +70,14 @@ No check here is a claim that a function suits a study. The engine makes no clai
 | `TIME_BETWEEN` | Date arithmetic | PostgreSQL, by a fixture file | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
 | `YESTERDAY` | Clock | Tests with a fixed clock | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
 | `TOMORROW` | Clock | Tests with a fixed clock | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
+| `ROW_NUMBER` | Window function | PostgreSQL, by a fixture file | [Pull request 25](https://github.com/DepressionCenter/tallykeet/pull/25) | Help wanted | Not needed |
+| `LAG` | Window function | PostgreSQL, by a fixture file | [Pull request 25](https://github.com/DepressionCenter/tallykeet/pull/25) | Help wanted | Not needed |
 
 `STARTS_WITH` and `ENDS_WITH` are other names for `STARTSWITH` and `ENDSWITH`, and the same rows cover them.
 
-"Not needed" marks a function on text, on NULL, or on dates that has no statistical method. The maintainer can change a cell to "Help wanted" when a review by a statistician would still help.
+An aggregate that can be used with `OVER` has a second reference for that form, because other code computes it. An aggregate without the words "With `OVER`" in its row cannot be used that way.
+
+"Not needed" marks a function that has no statistical method, such as a function on text, on NULL, on dates, or on the place of a row. The maintainer can change a cell to "Help wanted" when a review by a statistician would still help.
 
 ### Record of a check
 

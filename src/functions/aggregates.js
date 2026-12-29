@@ -2,7 +2,7 @@
 // src/functions/aggregates.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Defines the built-in aggregates COUNT, SUM, AVG, MIN, and MAX.
 // Notes: See README file for documentation and full license information.
 //
@@ -26,7 +26,8 @@
 // state to another, final returns one value for each group, and bytes reports the memory
 // that the state holds. The state holds one slot for each group in arrays indexed by
 // group number, and it grows as groups appear. Then add one entry for each argument
-// type to the list at the end of this file.
+// type to the list at the end of this file. SUM shows the optional part overFrame, with
+// which an aggregate can be used with OVER.
 
 import { FUNCTION_KINDS, FUNCTION_LANGUAGES } from '../core/functions.js';
 import { BIGINT, BOOLEAN, DATE, DOUBLE, INTEGER, MAX_EXACT_BIGINT, TEXT, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE } from '../core/type-rules.js';
@@ -254,6 +255,25 @@ function totalOf(state, group) {
 }
 
 /**
+ * Reads the sum of one group as the result of SUM.
+ * @param {Totals} state
+ * @param {number} group
+ * @param {SqlType} type The type of the result.
+ * @returns {number|null} Null for a group with no value that is not NULL.
+ * @throws {import('../core/errors.js').TallykeetError} With the code NUMERIC_OVERFLOW when a sum of whole numbers is outside the range of BIGINT.
+ */
+function finishedSum(state, group, type) {
+    if (state.counts[group] === 0) {
+        return null;
+    }
+    const total = totalOf(state, group);
+    if (type.name === SQL_TYPES.BIGINT && (total > MAX_EXACT_BIGINT || total < -MAX_EXACT_BIGINT)) {
+        throw overflowError('SUM', type);
+    }
+    return total;
+}
+
+/**
  * SUM adds the values that are not NULL. A group with no such value gives NULL.
  * @param {SqlType} type The type of the result. A BIGINT result is the sum of whole numbers,
  *     and it is an error when the finished sum is outside the range that a BIGINT holds exactly.
@@ -267,16 +287,26 @@ function sumOf(type) {
             const totals = new Float64Array(groupCount);
             const seen = new Uint8Array(groupCount);
             for (let group = 0; group < groupCount; group += 1) {
-                if (state.counts[group] > 0) {
-                    const total = totalOf(state, group);
-                    if (whole && (total > MAX_EXACT_BIGINT || total < -MAX_EXACT_BIGINT)) {
-                        throw overflowError('SUM', type);
-                    }
+                const total = finishedSum(state, group, type);
+                if (total !== null) {
                     totals[group] = total;
                     seen[group] = 1;
                 }
             }
             return makeVector(type, totals, validityOfSeen(seen, groupCount), groupCount);
+        },
+        // A frame is a state with one group.
+        overFrame: {
+            init: () => ({ sums: new Float64Array(1), carries: new Float64Array(1), counts: new Float64Array(1) }),
+            step(state, value) {
+                if (whole) {
+                    addWhole(state.sums, state.carries, 0, /** @type {number} */ (value));
+                } else {
+                    state.sums[0] += /** @type {number} */ (value);
+                }
+                state.counts[0] += 1;
+            },
+            final: (state) => finishedSum(state, 0, type)
         }
     };
 }

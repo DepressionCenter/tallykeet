@@ -2,7 +2,7 @@
 // src/core/diagnostics.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Describes a diagnostic, which is a note that a successful query returns about its own result.
 // Notes: See README file for documentation and full license information.
 //
@@ -40,7 +40,7 @@ export const DIAGNOSTIC_CODES = Object.freeze({
     DIVISION_BY_ZERO: 'division_by_zero',
     // The result used a statistical function that no statistician has reviewed.
     EXPERIMENTAL_FUNCTION: 'experimental_function',
-    // A window frame counted in rows ran over tied sort keys, so the result depends on row order.
+    // A window function counted rows, as ROW_NUMBER and LAG do, in a window whose sort keys tie. Its result then depends on the order of those rows.
     UNSTABLE_FRAME_ORDER: 'unstable_frame_order',
     // Values were rounded when data was imported.
     IMPORT_VALUES_ROUNDED: 'import_values_rounded',

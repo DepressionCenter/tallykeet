@@ -120,8 +120,9 @@ export function createSideRows(seed, rowCount) {
 /**
  * Creates a writer of statements over the table of createEdgeRows, registered as "m".
  * @param {number} seed
- * @param {{joins?: boolean, queries?: boolean}} [options] With joins, the statements also read the table of createSideRows, registered as "s".
+ * @param {{joins?: boolean, queries?: boolean, windows?: boolean}} [options] With joins, the statements also read the table of createSideRows, registered as "s".
  *     With queries, they read it too, and they hold subqueries in expressions, DISTINCT, UNION, and equalities between two tables in WHERE.
+ *     With windows, they also use window functions.
  * @returns {() => string} Returns the next statement.
  */
 export function createStatementGenerator(seed, options = {}) {
@@ -458,6 +459,57 @@ export function createStatementGenerator(seed, options = {}) {
         return chance(0.4) ? query : `${query} ORDER BY ${columns.map((column) => `${column}${direction()}`).join(', ')}${limit()}`;
     };
 
+    /**
+     * Writes one window function with its window. A window often has rows that tie, and often an identifier that tells them apart.
+     * @param {() => string} value Writes a value of any type.
+     * @param {() => string} amount Writes a number.
+     * @param {ReadonlyArray<string>} keys Expressions for the partition and the order. The first one is a whole number, which is also used as an offset.
+     * @param {string} identifiers The sort keys that leave no two rows tied.
+     * @returns {string}
+     */
+    const windowCall = (value, amount, keys, identifiers) => {
+        const call = pick([
+            () => 'ROW_NUMBER()',
+            () => `LAG(${value()})`,
+            () => `LAG(${amount()}, ${pick(['0', '1', '2', '-1', '(0 - 3)', 'NULL', keys[0]])})`,
+            () => `LAG(${amount()}, ${pick(['1', '5'])}, ${amount()})`,
+            () => `SUM(${amount()})`,
+            () => `SUM(${amount()})`
+        ])();
+        const partition = chance(0.6) ? `PARTITION BY ${pick(keys)}${chance(0.3) ? `, ${pick(keys)}` : ''} ` : '';
+        const order = chance(0.8) ? `ORDER BY ${pick(keys)}${direction()}${chance(0.5) ? `, ${identifiers}` : ''}` : '';
+        return `${call} OVER (${partition}${order}${chance(0.15) ? ' RANGE UNBOUNDED PRECEDING' : ''})`;
+    };
+
+    /** @returns {string} A statement with window functions over the rows of FROM. */
+    const windowed = () => {
+        const { from, identifiers } = relations();
+        const keys = ['n', 'grp', 'x', 'big', 'flag', 'label', 'at', 'UPPER(grp)', '(x * 0)', '(n > 0)', 'CAST(at AS DATE)', 'CAST(n AS DECIMAL(12, 1))', "(CAST(at AS TIMESTAMP) - TIMESTAMP '2026-03-08')", ...(readsSide ? ['sgrp', 'sn', 'sx'] : [])].slice(readsSide ? 1 : 0);
+        const call = () => windowCall(() => anyValue(1), () => number(1), keys[0] === 'n' ? keys : ['sn', ...keys], identifiers.join(', '));
+        const items = Array.from({ length: 1 + Math.floor(random() * 3) }, (_, index) => `${pick([call, call, () => `(${call()}) IS NULL`, () => `COALESCE(${call()}, NULL)`, () => anyValue(1)])()} AS c${index}`);
+        const where = chance(0.4) ? ` WHERE ${condition(1)}` : '';
+        const order = chance(0.7) ? ` ORDER BY ${chance(0.3) ? `${call()}, ` : ''}${identifiers.join(', ')}${limit()}` : '';
+        const query = `SELECT ${options.queries === true && order === '' && chance(0.3) ? 'DISTINCT ' : ''}${items.join(', ')} ${from}${where}${order}`;
+        if (options.queries !== true || chance(0.7)) {
+            return query;
+        }
+        return pick([
+            () => `SELECT * FROM (${query}) AS q`,
+            () => `(${query}) ${pick(['UNION', 'UNION ALL'])} (${query})`,
+            () => `SELECT id FROM m WHERE id IN (SELECT ROW_NUMBER() OVER (ORDER BY id DESC) ${from}${where}) ORDER BY id`
+        ])();
+    };
+
+    /** @returns {string} A statement with window functions over the groups of GROUP BY. */
+    const windowedGroups = () => {
+        const { from } = relations();
+        const key = pick(readsSide ? ['sgrp', 'sn', 'flag'] : ['grp', 'flag', 'label', 'x', '(n > 0)']);
+        const aggregate = () => pick([() => 'COUNT(*)', () => `SUM(${number(1)})`, () => 'MAX(id)', () => 'COUNT(x)'])();
+        const call = () => windowCall(() => pick([key, aggregate()]), aggregate, ['COUNT(*)', key, aggregate()], key);
+        const having = chance(0.3) ? ' HAVING COUNT(*) > 1' : '';
+        return `SELECT ${key} AS k, ${aggregate()} AS a, ${call()} AS w, ${call()} AS v ${from} GROUP BY ${key}${having}${chance(0.6) ? ` ORDER BY k${limit()}` : ''}`;
+    };
+
     /** @returns {string} A statement that does not group. */
     const plain = () => {
         const { from, identifiers } = relations();
@@ -503,7 +555,12 @@ export function createStatementGenerator(seed, options = {}) {
         return `SELECT ${items.join(', ')} ${from}${where}${groupBy}${having} ORDER BY ${order.join(', ')}${limit()}`;
     };
 
-    return () => (options.queries === true && chance(0.3) ? combined() : chance(0.55) ? plain() : grouped());
+    return () => {
+        if (options.windows === true && chance(0.8)) {
+            return chance(0.7) ? windowed() : windowedGroups();
+        }
+        return options.queries === true && chance(0.3) ? combined() : chance(0.55) ? plain() : grouped();
+    };
 }
 
 /**

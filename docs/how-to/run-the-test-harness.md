@@ -45,8 +45,8 @@ A probe is one SQL statement with the rows it must return. The harness has four 
 `npm run probes` prints one summary for each set, such as this one:
 
 ```text
-Correctness probes: 30 of 59 passed, 0 returned wrong rows, 28 ended with an error, and 1 did not apply.
-  11 probes ended with this error: Tallykeet cannot use window functions yet. This part of the engine is not built.
+Correctness probes: 33 of 59 passed, 0 returned wrong rows, 25 ended with an error, and 1 did not apply.
+  2 probes ended with this error: Tallykeet cannot compute the window function RANK yet. This part of the engine is not built.
 ```
 
 The summary has one line for each different error.
@@ -74,10 +74,13 @@ A statement that needs a part of the engine that is not built is reported as not
 
 ### Comparison with the slow interpreter
 
-The slow interpreter in `tests/harness/reference/slow-interpreter.mjs` runs a statement one row at a time, in the plainest code that follows from the SQL definition. The [architecture page](../architecture.md) describes it. `npm test` compares the engine with it in four ways:
+The slow interpreter in `tests/harness/reference/slow-interpreter.mjs` runs a statement one row at a time, in the plainest code that follows from the SQL definition. The [architecture page](../architecture.md) describes it. `npm test` compares the engine with it in these ways:
 
 - On every probe statement.
 - On 2,000 statements that `tests/harness/lib/statement-generator.mjs` writes from four seeds. They read a table of 40 rows that holds NULL, an empty text, NaN, the infinities, negative zero, and the largest whole numbers of each type.
+- On 1,000 generated statements that join two tables or read a subquery in `FROM`.
+- On 2,000 generated statements with subqueries in expressions, `DISTINCT`, and `UNION`.
+- On 1,600 generated statements with window functions, from four seeds. Many of their windows have rows that tie, and some read the groups of `GROUP BY`, the rows of a join, or a subquery.
 - On tables of 2,048, 2,049, and 5,000 rows, which end at a batch, just past a batch, and after several batches.
 - On hand-written tables: an empty one, one with key names such as `__proto__`, and one with values that are not finite.
 
