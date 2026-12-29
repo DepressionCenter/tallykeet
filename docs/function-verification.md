@@ -21,7 +21,7 @@ Each function can pass four checks. The first two happen before a function is me
 
 | Check | Meaning |
 |---|---|
-| Reference check | Automated tests compare the answers of the function with a reference that is not part of this project, such as PostgreSQL, DuckDB, or SciPy. The tests run on every change. |
+| Reference check | Automated tests compare the function with saved answers from a reference that is not part of this project, such as PostgreSQL, the SQL Server manual, DuckDB, or SciPy. The tests run on every change to the code, and the reference itself does not. |
 | AI cross-model review | An AI model other than the one that wrote the code reviewed the change that added the function, and every finding was resolved. |
 | Data architect or software engineer | A person read the code and the tests of the function and tried it on data of their own. |
 | Statistician or mathematician | A person with training in statistics or mathematics confirmed that the method is right and that its description is complete. |

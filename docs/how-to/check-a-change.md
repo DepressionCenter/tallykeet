@@ -75,6 +75,7 @@ GitHub Actions runs the same commands on a pull request. Each run uses paid minu
 - A pull request starts one job, on Node.js 20, which is the oldest version the package supports.
 - The job starts only when the pull request changes a file under `src`, `tests`, or `scripts`, a package file, `tsconfig.json`, or the workflow itself. A change to documentation alone starts no job.
 - The job checks the pull request as merged into its target branch. No second run follows the merge.
+- No database engine runs in the job. The tests compare the engine with answers that are saved in the repository.
 - A second workflow, `.github/workflows/release.yml`, runs only when the maintainer publishes a release.
 - To check Node.js 20, 22, and 24 at once, open the Actions tab, choose "Checks", and choose "Run workflow".
 

@@ -33,7 +33,7 @@ This page is section 24 of the Tallykeet technical specification. It covers the 
 | A user-defined function is slow, wrong, or hostile | A frozen page or a wrong answer | SQL functions by default, JavaScript from the host only, type checks, the allow-list, and worker execution |
 | A stale materialized view is read as current | Wrong numbers | Refresh on read by default, and a freshness report on every result |
 | The maintainer has at most 10 hours per week | Gate items queue up, and agents build on work that nobody has approved | Ordinary packages merge on tests and two model reviews. One gate packet per week is sized to the hours. The orchestrator slows the work that produces gate items when the queue grows. |
-| Test corpora or containers have license terms that block their use | Gaps in verification | Confirm in Phase 0 and otherwise use the engine's own cases plus PGlite and DuckDB. |
+| Test corpora or containers have license terms that block their use | Gaps in verification | Confirm in Phase 0 and otherwise use the engine's own cases, the examples in the vendor's manual, and the other references of section 22.1. |
 | A query from an untrusted report uses too much memory or time | A frozen page | Limits, worker execution, and cancellation |
 | Privatium apps see different answers from the node and the page | Confusion | The recommendation in section 19.3, with the SQLite profile as the alternative |
 | The name is taken before the package is published | Renaming work | Reserve `tallykeet` on npm and on GitHub in Phase 0, and check trademarks |

@@ -110,7 +110,10 @@ An agent never marks a feature as supported, in the documentation or in a compat
 
 #### Tests and expected values
 
-- A reference decides whether an answer is right, and no agent's opinion replaces it. Section 22 of the specification lists the references: DuckDB for the native profile, a database of each vendor for its profile, and R or SciPy for statistics. A hand calculation counts when the brief or the method sheet shows it.
+- A reference decides whether an answer is right, and no agent's opinion replaces it. A hand calculation counts when the brief or the method sheet shows it.
+- No single database is the reference. Pick the one that suits the question from PostgreSQL, SQL Server, Oracle, Snowflake, SQLite, and DuckDB, and use R or SciPy for statistics. Ask more than one where the systems are known to disagree. An example with its result in the vendor's manual counts when you cannot run the database. Section 22.1 of the specification says what each reference suits.
+- Run a database only on a development machine, and save its answers in the repository. Never add a database engine to a workflow, to `npm run check`, or to `package.json`.
+- Give a rule its own reason in a decision record. That another system does the same is no reason by itself.
 - The author of a piece of code does not write its expected values. Someone else prepares the fixture file before the code, and the file records the reference, its version, and the exact call.
 - Never change an expected value to make a test pass. When you believe an expected value is wrong, report it in the pull request and stop work on that case.
 - The slow interpreter in `tests/harness/reference/slow-interpreter.mjs` runs a statement one row at a time, and the tests compare the engine with it. A change that adds an aggregate, a form of expression, or a clause adds it to the slow interpreter and to the statement generator in the same pull request. Write it there from the SQL definition, in the plainest code, and never copy a loop from the executor.
