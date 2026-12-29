@@ -30,5 +30,9 @@ export { FILTER_OPERATORS } from './core/sources.js';
 export { MAX_DECIMAL_PRECISION, SQL_TYPES } from './core/types.js';
 export { Database, DEFAULT_ALLOW_EXPERIMENTAL, DEFAULT_CALENDARS, DEFAULT_LIMITS, DEFAULT_PROFILE, DEFAULT_TIME_ZONE } from './database.js';
 
-// The version of the engine. It stays 0.0.0 until the first release.
-export const ENGINE_VERSION = '0.0.0';
+/**
+ * The version of the engine, such as "1.2.3". The build takes it from package.json and puts it in the
+ * place of the name below. A page that loads the source files without a build gets "development".
+ * @type {string}
+ */
+export const ENGINE_VERSION = /** @type {{TALLYKEET_BUILD_VERSION?: string}} */ (globalThis).TALLYKEET_BUILD_VERSION ?? 'development';

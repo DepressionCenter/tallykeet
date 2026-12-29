@@ -17,7 +17,7 @@ This record fixes the language the engine is written in, the way its types are c
 
 ### Status
 
-Accepted on 2026-12-27 by the maintainer, who merged the pull request that added this record.
+Accepted on 2026-12-27 by the maintainer, who merged the pull request that added this record. [Decision 0010](0010-versions-and-built-files.md) replaced item 6 on 2026-12-28.
 
 ### Context
 

@@ -23,11 +23,13 @@ A decision record states one choice that the whole engine depends on, the reason
 | [0002](0002-null-and-comparison-rules.md) | Rules for NULL, text, and comparison | Accepted on 2026-12-27 |
 | [0003](0003-native-profile-rules.md) | Rules of the native profile | Accepted on 2026-12-27 |
 | [0004](0004-calendars.md) | Calendars and period boundaries | Accepted on 2026-12-27 |
-| [0005](0005-source-language-and-tools.md) | Source language, type check, and build tools | Accepted on 2026-12-27 |
+| [0005](0005-source-language-and-tools.md) | Source language, type check, and build tools | Accepted on 2026-12-27. Record 0010 replaced item 6. |
 | [0006](0006-interface-conventions.md) | Error codes, default settings, and the default schema | Accepted on 2026-12-27 |
-| [0007](0007-values-labels-and-unbuilt-sql.md) | Types of values, result labels, and SQL that is not built | Proposed |
-| [0008](0008-parts-of-an-expression-that-are-computed.md) | Parts of an expression that are computed | Proposed |
-| [0009](0009-empty-and-blank-values.md) | Empty and blank values | Proposed |
+| [0007](0007-values-labels-and-unbuilt-sql.md) | Types of values, result labels, and SQL that is not built | Accepted on 2026-12-28 |
+| [0008](0008-parts-of-an-expression-that-are-computed.md) | Parts of an expression that are computed | Accepted on 2026-12-28 |
+| [0009](0009-empty-and-blank-values.md) | Empty and blank values | Accepted on 2026-12-28 |
+| [0010](0010-versions-and-built-files.md) | Versions, built files, and releases | Accepted on 2026-12-28 |
+| [0011](0011-registered-objects-that-run-code.md) | Registered objects that run code when they are read | Accepted on 2026-12-28 |
 
 A record with the status "Proposed" takes effect when the pull request that adds it is merged. Until then it describes what the code of that pull request assumes.
 

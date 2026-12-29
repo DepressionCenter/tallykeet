@@ -3,7 +3,7 @@ This file is part of Tallykeet
 README.md
 Author(s): Gabriel Mongefranco.
 Created: 2026-12-27
-Last Modified: 2026-12-27
+Last Modified: 2026-12-28
 Summary: Provides an overview of the project, in Markdown format.
 Notes: See README file for documentation and full license information.
 
@@ -38,8 +38,8 @@ Tallykeet is designed to let you query local files, join tables, and calculate s
 
 
 ## Quick Start Guide
-+ Install Node.js 20 or later. In this folder, run `npm ci` and then `npm run build`.
-+ Load `dist/tallykeet.js` as a module, or `dist/tallykeet.iife.js` as a script that defines the global name `Tallykeet`.
++ Download a file from the [`dist`](./dist) folder. `tallykeet.js` is a module, and `tallykeet.iife.js` is a script that defines the global name `Tallykeet`. Each has a minified form that ends in `.min.js`.
++ To try the engine without writing code, open `tests/browser/index.html` in a browser.
 + Register an array of objects as a table, and query it with SQL:
 
 ```js

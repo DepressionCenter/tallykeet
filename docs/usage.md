@@ -17,10 +17,18 @@ This page shows you how to register data, run an SQL statement, and read the res
 
 ### Requirements
 
-You need Node.js 20 or later, or a current browser. The package is not published yet, so you load it from this repository.
+You need Node.js 20 or later, or a current browser. The package is not in the npm registry. Take a built file from the `dist` folder of this repository or from a release on GitHub. You need no other file.
 
-1. Run `npm ci` once.
-2. Run `npm run build`. It writes two files to the `dist` folder: `tallykeet.js` is a module, and `tallykeet.iife.js` is a script that defines the global name `Tallykeet`.
+| File | Use |
+|---|---|
+| `tallykeet.js` | A module, in readable form. Load it with `import`. |
+| `tallykeet.min.js` | The same module in minified form, for production |
+| `tallykeet.iife.js` | A script that defines the global name `Tallykeet`, in readable form. Load it with a `script` element. |
+| `tallykeet.iife.min.js` | The same script in minified form, for production |
+
+The files in `dist` belong to the last version, and the source can be newer. To use the newest source, run `npm ci` once and then `npm run build`, which writes the same four files to the `build` folder. The constant `ENGINE_VERSION` says which version you loaded, and a build of your own ends in `+development`.
+
+To try the engine without writing code, open `tests/browser/index.html` in a browser.
 
 ### Run a first statement
 
@@ -61,6 +69,7 @@ result.toRows();
 | No value in any row | NULL |
 
 - A missing key, `null`, and `undefined` are all NULL. Zero, `false`, and an empty text are values.
+- The value of a getter is read like any other, so objects of a framework work. If that code throws an error, the engine ends with the error code `TK6002` and does not show the original message. The original error is in `cause`, and it can hold a data value, so do not log it.
 - Text that looks like a number stays text, so an identifier such as `007` keeps its zeros.
 - The engine cannot store a date, a nested object, or a column that mixes numbers and text yet. It refuses such a table and names the column.
 

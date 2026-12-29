@@ -2,7 +2,7 @@
 // scripts/check-forbidden-constructs.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Command-line program that checks the engine's source files, and the built files when they exist, for forbidden constructs.
 // Notes: See README file for documentation and full license information.
 //
@@ -26,12 +26,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { findForbiddenConstructs } from './lib/forbidden-constructs.mjs';
-import { BUILD_FOLDER, listSourceFiles, REPOSITORY_ROOT } from './lib/source-files.mjs';
+import { BUILD_FOLDER, listSourceFiles, RELEASE_FOLDER, REPOSITORY_ROOT } from './lib/source-files.mjs';
 
 const sourceFiles = listSourceFiles();
-const builtFiles = existsSync(BUILD_FOLDER)
-    ? readdirSync(BUILD_FOLDER).filter((name) => name.endsWith('.js')).map((name) => join(BUILD_FOLDER, name))
-    : [];
+const builtFiles = [BUILD_FOLDER, RELEASE_FOLDER].filter((folder) => existsSync(folder))
+    .flatMap((folder) => readdirSync(folder).filter((name) => name.endsWith('.js')).map((name) => join(folder, name)));
 
 const findings = [
     ...sourceFiles.flatMap((file) => findForbiddenConstructs(readFileSync(file, 'utf8'), relative(REPOSITORY_ROOT, file))),
