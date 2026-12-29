@@ -13,7 +13,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-This page shows you how to register data, run an SQL statement, and read the result with the parts of Tallykeet that exist today. The engine runs a `SELECT` over one table. It is for developers who embed the engine in an application and for contributors who test it.
+This page shows you how to register data, run an SQL statement, and read the result with the parts of Tallykeet that exist today. The engine runs a `SELECT` over tables, joins, and subqueries. It is for developers who embed the engine in an application and for contributors who test it.
 
 ### Requirements
 
@@ -206,7 +206,8 @@ The engine reports three diagnostics today.
 The parser accepts the parts below. The single-table probes in the test harness compare each of them with a reference database.
 
 - `SELECT` with expressions, aliases, `*`, and a table name before `*`
-- `FROM` with one registered table and an alias, or no `FROM`
+- `FROM` with tables, subqueries, and joins of the types `INNER`, `LEFT`, `RIGHT`, `FULL`, and `CROSS`, with `ON` or `USING`, or no `FROM`
+- `WITH` before a `SELECT`, without `RECURSIVE`
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` with `ASC`, `DESC`, `NULLS FIRST`, and `NULLS LAST`, `LIMIT`, and `OFFSET`
 - The operators `+`, `-`, `*`, `/`, `||`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, and `NOT`
 - `IS NULL`, `IS NOT NULL`, `IN` and `NOT IN` with a list of values, and `CASE WHEN`
@@ -223,7 +224,37 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - Parameters, in place of a value and after `LIMIT` and `OFFSET`
 - `SHOW TABLES`, `SHOW FUNCTIONS`, `DESCRIBE`, and `EXPLAIN`
 
-Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Joins, subqueries, window functions, `DISTINCT`, `LIKE`, columns of intervals, and `CAST` between numbers and text are among the parts that are not built.
+Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Subqueries outside `FROM`, `UNION`, window functions, `DISTINCT`, `LIKE`, columns of intervals, and `CAST` between numbers and text are among the parts that are not built.
+
+### Combine tables
+
+The examples below use people and their visits. One person has no visit.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+database.register('people', [{ id: 1, name: 'Ada' }, { id: 2, name: 'Ben' }]);
+database.register('visits', [{ id: 1, score: 5 }, { id: 1, score: 8 }]);
+const result = database.querySync(`
+    WITH totals AS (SELECT id, COUNT(*) AS visits, AVG(score) AS mean FROM visits GROUP BY id)
+    SELECT p.name, t.visits, t.mean
+    FROM people AS p LEFT JOIN totals AS t ON t.id = p.id
+    ORDER BY p.name
+`);
+console.log(result.toRows());
+// [ { name: 'Ada', visits: 2, mean: 6.5 }, { name: 'Ben', visits: null, mean: null } ]
+```
+
+- `JOIN` returns the pairs of rows that meet the condition. `LEFT JOIN` also keeps each row of the left table that has no partner, with NULL in the columns of the right table. `RIGHT JOIN` and `FULL JOIN` do the same for the right table and for both.
+- NULL equals nothing, so a row with a NULL key has no partner.
+- `USING (id)` joins on a column that both tables have, and `SELECT *` then returns that column once.
+- Put a condition on the right table of a `LEFT JOIN` after `ON`. In `WHERE` it also removes the rows without a partner.
+- When two tables have a column of the same name, write the table in front of it, such as `p.id`. `SELECT *` over two such columns is an error, because a row object can hold only one of them.
+- A join without an equality between the two tables compares every row with every row. That is slow for large tables.
+- The parts of a statement may nest at most 200 deep, and a statement may read at most 1,000 tables and subqueries.
+
+[Decision 0015](decisions/0015-relations-in-from.md) has the full rules.
 
 ### Work with dates and times
 

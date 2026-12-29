@@ -13,7 +13,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-This page describes the parts of Tallykeet that exist in the repository today. The engine can register an array of objects as a table and run a `SELECT` over one table, from the SQL text to a result. Most of the planned design is not built. This page is for contributors and coding agents who are about to add code.
+This page describes the parts of Tallykeet that exist in the repository today. The engine can register an array of objects as a table and run a `SELECT` over tables, joins, and subqueries, from the SQL text to a result. Most of the planned design is not built. This page is for contributors and coding agents who are about to add code.
 
 ### Layout of the repository
 
@@ -58,14 +58,22 @@ A statement passes through five stages. Each stage has one entry function.
 | Lexer | `src/sql/lexer.js` | Splits the text into tokens and records the line and column of each. |
 | Parser | `src/sql/parser.js` | Builds a syntax tree by recursive descent. A planned part of SQL that is not built ends with an error that names the part. |
 | Binder | `src/plan/binder.js` | Resolves each name against the catalog, gives each expression a type, checks grouping, and records lineage. It reads no data. |
-| Planner | `src/plan/planner.js` | Builds a chain of operators and compiles each expression into a function that computes a whole batch. |
+| Planner | `src/plan/planner.js` | Builds a tree of operators and compiles each expression into a function that computes a whole batch. |
 | Executor | `src/exec` | Pulls batches of column vectors through the operators and collects the result. |
 
 `src/statement.js` takes a statement through these stages. It pairs the parameters with their values before the binder runs, in `src/plan/parameters.js`, and the binder treats each one as a constant. The binder also puts the time of the clock in the place of a function such as `NOW()`, from one reading for the whole statement. `SHOW`, `DESCRIBE`, and `EXPLAIN` become a small table that holds their rows, and the same executor reads it.
 
-The plan of a statement is a chain, read from the source upward: scan, filter for `WHERE`, hash aggregate, filter for `HAVING`, project, sort, and limit. The planner leaves out a step that the statement does not need. The scan reads only the columns that the statement uses.
+The plan of a statement is a tree, read from the sources upward: the scans, subqueries, and joins of `FROM`, filter for `WHERE`, hash aggregate, filter for `HAVING`, project, sort, and limit. The planner leaves out a step that the statement does not need. A scan reads only the columns that the statement uses.
 
-**Planned:** section 7 of the specification also designs a normalizer, an optimizer, joins, and window functions. None of them is built.
+### Relations in FROM
+
+`src/plan/scopes.js` holds the names that a clause can use. The rows of a `FROM` clause have one column for each column of each table and subquery in it, in the order in which the statement names them. A bound expression names a column by its position in those rows. The planner then rewrites it to the position in the batches of an operator.
+
+A subquery is a bound statement of its own inside the statement around it. A name from `WITH` stands for the bound statement of its query, and each use of the name computes that query again.
+
+The binder takes the equalities between the two sides out of the condition of a join. The operator in `src/exec/operators/join.js` holds the right side in memory, groups its rows by those keys in the hash table that `GROUP BY` uses, and looks up each row of the left side. Without an equality it compares every row with every row. [Decision 0015](decisions/0015-relations-in-from.md) has the rules.
+
+**Planned:** section 7 of the specification also designs a normalizer, an optimizer, joins by a range of time, and window functions. None of them is built.
 
 ### Data in the executor
 

@@ -212,20 +212,15 @@ export function parseStatement(sql) {
     /**
      * Counts one more level of the syntax tree and stops a tree that is too deep.
      * @param {Token} token The token at which the level starts.
-     * @param {string} [subject] What nests, at the start of a sentence.
-     * @param {string} [suggestion]
      */
-    const descend = (token, subject = 'An expression', suggestion = 'Split the expression, or replace a long chain of OR with IN and a list of values.') => {
+    const descend = (token) => {
         depth += 1;
         if (depth > MAX_EXPRESSION_DEPTH) {
             throw new TallykeetError(ERROR_CODES.PARSE_ERROR,
-                `${subject} nests or chains more than ${MAX_EXPRESSION_DEPTH} parts at line ${token.line}, column ${token.column}.`,
-                { position: positionOf(token), suggestion });
+                `The statement nests or chains more than ${MAX_EXPRESSION_DEPTH} parts at line ${token.line}, column ${token.column}.`,
+                { position: positionOf(token), suggestion: 'Nest fewer expressions or queries, join fewer tables, or replace a long chain of OR with IN and a list of values.' });
         }
     };
-
-    /** @param {Token} token The token at which a join or a nested query starts. */
-    const descendInFrom = (token) => descend(token, 'The statement', 'Split the statement, and join fewer tables or nest fewer queries in each part.');
 
     /**
      * @param {string} expected What fits there, as it should read after "It expected".
@@ -714,7 +709,7 @@ export function parseStatement(sql) {
             throw unbuilt('use LATERAL', start);
         }
         if (acceptOperator('(')) {
-            descendInFrom(start);
+            descend(start);
             /** @type {import('./syntax.js').FromItem} */
             let item;
             if (isWord(peek(), 'SELECT') || isWord(peek(), 'WITH')) {
@@ -767,7 +762,7 @@ export function parseStatement(sql) {
                 break;
             }
             // Each join wraps the ones before it, so a chain of joins counts toward the depth like a chain of operators.
-            descendInFrom(start);
+            descend(start);
             links += 1;
             index += 1;
             if (start.upper !== 'JOIN') {
@@ -806,7 +801,7 @@ export function parseStatement(sql) {
         let links = 0;
         while (isOperator(peek(), ',')) {
             const comma = advance();
-            descendInFrom(comma);
+            descend(comma);
             links += 1;
             left = { kind: 'join', type: 'CROSS', left, right: parseJoins(), on: null, using: null, position: positionOf(comma) };
         }
@@ -832,7 +827,7 @@ export function parseStatement(sql) {
             if (isWord(peek(), 'MATERIALIZED') || isWord(peek(), 'NOT')) {
                 throw unbuilt('choose with MATERIALIZED how WITH is computed', peek());
             }
-            descendInFrom(start);
+            descend(start);
             expectOperator('(', 'an opening parenthesis');
             const query = parseQuery();
             expectOperator(')', 'a closing parenthesis');
