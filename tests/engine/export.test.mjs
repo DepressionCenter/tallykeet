@@ -232,6 +232,35 @@ test('an exporter of an add-in gets copies of the rows, and what it returns is c
     await failure(() => result.export('custom', {}, { signal: controller.signal }), ERROR_CODES.CANCELLED);
 });
 
+test('an exporter that changes the types of its batches changes nothing in the result', async () => {
+    const database = new Database();
+    const seen = new Set();
+    database.use({
+        name: 'spoiler', version: '1', apiVersion: 1, needs: [],
+        install: (registry) => registry.exporter({
+            name: 'spoil',
+            async write(result) {
+                for await (const { columns } of result.batches) {
+                    for (const column of columns.flatMap((vector) => [vector, ...(vector.children ?? [])])) {
+                        seen.add(column.type.name);
+                        column.type.name = 'DOUBLE';
+                    }
+                }
+                return '';
+            }
+        })
+    });
+    const sql = "SELECT TIMESTAMPTZ '2026-12-31 14:30:00Z' AS at, INTERVAL '1 month 2 days' AS span, 1.50 AS price, 'a' AS label";
+    const result = database.querySync(sql);
+    const [rows, lines] = [result.toRows(), await result.export('jsonl')];
+    await result.export('spoil');
+    assert.ok(seen.has('INTERVAL') && seen.has('TIMESTAMP WITH TIME ZONE'));
+    assert.deepEqual(result.toRows(), rows);
+    assert.equal(await result.export('jsonl'), lines);
+    // The descriptions that the engine shares between statements are unchanged too.
+    assert.deepEqual(database.querySync(sql).toRows(), rows);
+});
+
 test('an exporter is checked when it is installed', async () => {
     const database = new Database();
     const install = (/** @type {any} */ exporter, name = 'files') => database.use({ name, version: '1', apiVersion: 1, needs: [], install: (registry) => registry.exporter(exporter) });

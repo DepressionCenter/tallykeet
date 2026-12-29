@@ -32,6 +32,16 @@ import { createBoundary, limitWork } from './foreign-code.js';
  */
 
 /**
+ * Gives a copied column descriptions of its types that nothing else uses, so that an exporter cannot change the type of the result.
+ * @param {import('../core/columns.js').ColumnVector} vector
+ * @returns {import('../core/columns.js').ColumnVector}
+ */
+function withOwnTypes(vector) {
+    const own = { ...vector, type: { ...vector.type } };
+    return vector.children === undefined ? own : { ...own, children: vector.children.map(withOwnTypes) };
+}
+
+/**
  * Runs an exporter over a result.
  *
  * The exporter gets copies of the columns, one batch at a time, so it cannot change the result.
@@ -51,7 +61,7 @@ export function runExporter(installed, table, options, context) {
         for (let start = 0; start < rowCount; start += BATCH_ROWS) {
             const end = Math.min(start + BATCH_ROWS, rowCount);
             await pause();
-            yield { length: end - start, columns: vectors.map((vector) => concatVectors(vector.type, [sliceVector(vector, start, end)])) };
+            yield { length: end - start, columns: vectors.map((vector) => withOwnTypes(concatVectors(vector.type, [sliceVector(vector, start, end)]))) };
         }
     })();
     return run(async () => {
