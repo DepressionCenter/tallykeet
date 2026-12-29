@@ -31,9 +31,9 @@ import { FUNCTION_KINDS, REVIEW_STATUSES } from '../core/functions.js';
 import { LINEAGE_KINDS, LINEAGE_ROLES } from '../core/lineage.js';
 import { MISSING_LEVELS } from '../core/missing-values.js';
 import { matchKey, suggestNames } from '../core/names.js';
-import { BIGINT, BOOLEAN, commonType, DATE, DOUBLE, INTEGER, isNullType, isNumeric, isTemporal, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, TIMESTAMP_WITH_TIME_ZONE, typeNamed } from '../core/type-rules.js';
+import { BIGINT, BOOLEAN, commonType, DATE, DOUBLE, INTEGER, INTERVAL, isNullType, isNumeric, isTemporal, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
-import { addFunction, boundaryFunction, checkDays, dayFunction, daysBetween, elapsedFunction, intervalFunction, truncateFunction } from '../functions/date-arithmetic.js';
+import { addFunction, boundaryFunction, checkDays, dayFunction, daysBetween, elapsedFunction, intervalColumnFunction, intervalFunction, timestampDifference, truncateFunction } from '../functions/date-arithmetic.js';
 import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
 import { createScope, findColumn, findQualifier, joinScopes, relationScope, splitCondition, withNullableColumns } from './scopes.js';
 
@@ -151,6 +151,14 @@ const COMPARISON_OPERATORS = new Set(['=', '<>', '<', '<=', '>', '>=']);
  */
 function isCondition(type) {
     return type.name === SQL_TYPES.BOOLEAN || isNullType(type);
+}
+
+/**
+ * @param {SqlType} type
+ * @returns {boolean} True for the type INTERVAL.
+ */
+function isInterval(type) {
+    return type.name === SQL_TYPES.INTERVAL;
 }
 
 /**
@@ -594,26 +602,38 @@ function bindQuery(statement, environment, outerTables, notes) {
     const isCount = (expression) => isNullType(expression.type) || expression.type.name === SQL_TYPES.INTEGER || expression.type.name === SQL_TYPES.BIGINT;
 
     /**
-     * Adds an interval to a date or subtracts it.
-     * @param {import('../sql/syntax.js').BinaryExpression} node An addition or a subtraction with an interval on one side.
-     * @param {BindContext} context
+     * @param {import('../sql/syntax.js').IntervalLiteral} node
      * @returns {BoundExpression}
      */
-    const bindIntervalSum = (node, context) => {
-        const literal = node.right.kind === 'interval' ? node.right : /** @type {import('../sql/syntax.js').IntervalLiteral} */ (node.left);
-        const other = literal === node.right ? node.left : node.right;
-        if (other.kind === 'interval' || (literal === node.left && node.operator === '-')) {
-            throw typeMismatch('An interval can be added to a date or a time, and it can be subtracted from one.', node.position,
-                'Write the date first, as in visit_day - INTERVAL \'3\' MONTH. To add two intervals, write one text, as in INTERVAL \'1 month 3 days\'.');
-        }
-        const interval = readInterval(literal.value, literal.unit);
+    const bindInterval = (node) => {
+        const interval = readInterval(node.value, node.unit);
         if (interval === undefined) {
             throw new TallykeetError(ERROR_CODES.INVALID_CAST, 'The text after INTERVAL cannot be read as an interval.', {
-                position: literal.position,
+                position: node.position,
                 suggestion: `Write whole numbers with units, as in INTERVAL '3' MONTH or INTERVAL '1 day 12 hours'. The units are ${UNIT_NAMES}. Hours, minutes, and seconds can have a fraction.`
             });
         }
-        const value = bindExpression(other, context);
+        // The months and the days of a column of intervals are 32-bit numbers.
+        if ([interval.months, interval.days].some((count) => count < MIN_INTEGER || count > MAX_INTEGER)) {
+            throw new TallykeetError(ERROR_CODES.NUMERIC_OVERFLOW, 'An interval in the statement has more months or days than the type INTERVAL can hold.', { position: node.position });
+        }
+        return { kind: 'constant', value: interval, type: INTERVAL };
+    };
+
+    /**
+     * Adds an interval to a date or subtracts it.
+     * @param {import('../sql/syntax.js').BinaryExpression} node An addition or a subtraction.
+     * @param {BoundExpression} left
+     * @param {BoundExpression} right One of the two sides, or both, have the type INTERVAL.
+     * @returns {BoundExpression}
+     */
+    const bindIntervalSum = (node, left, right) => {
+        const amount = isInterval(right.type) ? right : left;
+        const value = amount === right ? left : right;
+        if (isInterval(value.type) || (amount === left && node.operator === '-')) {
+            throw typeMismatch('An interval can be added to a date or a time, and it can be subtracted from one.', node.position,
+                'Write the date first, as in visit_day - INTERVAL \'3\' MONTH. To use two intervals, add the second one to the sum of the date and the first one.');
+        }
         if (isNullType(value.type)) {
             return value;
         }
@@ -625,7 +645,11 @@ function bindQuery(statement, environment, outerTables, notes) {
                 value.type.name === SQL_TYPES.TEXT ? 'Convert the text first, such as with CAST(column_name AS DATE).' : undefined);
         }
         const sign = node.operator === '-' ? -1 : 1;
-        const { entry, label } = intervalFunction(value.type.name, { months: sign * interval.months, days: sign * interval.days, micros: sign * interval.micros, timed: interval.timed }, environment.timeZone);
+        if (amount.kind !== 'constant' || amount.value === null) {
+            return callOf(intervalColumnFunction(value.type.name, sign, environment.timeZone), [value, amount]);
+        }
+        const { months, days, micros, timed } = /** @type {import('../core/date-units.js').Interval} */ (amount.value);
+        const { entry, label } = intervalFunction(value.type.name, { months: sign * months, days: sign * days, micros: sign * micros, timed }, environment.timeZone);
         return callOf(entry, [value, { kind: 'constant', value: label, type: TEXT }]);
     };
 
@@ -643,8 +667,12 @@ function bindQuery(statement, environment, outerTables, notes) {
             if (isDate(left) && isDate(right)) {
                 return callOf(daysBetween, [left, right]);
             }
+            if (isTemporal(left.type) && isTemporal(right.type) && commonType(left.type, right.type)?.name === SQL_TYPES.TIMESTAMP) {
+                return callOf(timestampDifference, [convertTo(left, TIMESTAMP), convertTo(right, TIMESTAMP)]);
+            }
             if (isTemporal(left.type) && isTemporal(right.type)) {
-                throw notImplemented('subtract two values unless both are dates', {
+                // A day of an instant is a day of the local calendar and can have 23 hours, so an interval would need a rule for the days between two instants.
+                throw notImplemented(right.type.name === SQL_TYPES.TIME ? 'subtract one TIME from another' : 'subtract two values when one of them is a TIMESTAMP WITH TIME ZONE', {
                     position: node.position, suggestion: 'Use TIME_BETWEEN(HOUR, start, end) for elapsed time, or DATEDIFF(DAY, start, end) for a count of days.'
                 });
             }
@@ -727,6 +755,9 @@ function bindQuery(statement, environment, outerTables, notes) {
             }
             return { kind: 'not', operand, type: BOOLEAN };
         }
+        if (isInterval(operand.type)) {
+            throw notImplemented('change the sign of an interval', { position: node.position, suggestion: 'Subtract the interval from the date.' });
+        }
         if (!isNumeric(operand.type) && !isNullType(operand.type)) {
             throw typeMismatch(`The sign ${node.operator} needs a number, and it was given a value of the type ${operand.type.name}.`, node.position);
         }
@@ -748,9 +779,6 @@ function bindQuery(statement, environment, outerTables, notes) {
      */
     const bindBinary = (node, context) => {
         const operator = node.operator;
-        if ((operator === '+' || operator === '-') && (node.left.kind === 'interval' || node.right.kind === 'interval')) {
-            return bindIntervalSum(node, context);
-        }
         let left = bindExpression(node.left, context);
         let right = bindExpression(node.right, context);
         if (COMPARISON_OPERATORS.has(operator)) {
@@ -775,6 +803,12 @@ function bindQuery(statement, environment, outerTables, notes) {
             return { kind: 'concat', left, right, type: TEXT };
         }
         if (operator === '+' || operator === '-' || operator === '*' || operator === '/') {
+            if (isInterval(left.type) || isInterval(right.type)) {
+                if (operator === '+' || operator === '-') {
+                    return bindIntervalSum(node, left, right);
+                }
+                throw notImplemented('multiply or divide an interval', { position: node.position, suggestion: 'To add a number of units that a column holds, use DATEADD(DAY, column_name, date).' });
+            }
             if ((operator === '+' || operator === '-') && (isTemporal(left.type) || isTemporal(right.type))) {
                 return bindDateSum(node, left, right);
             }
@@ -951,6 +985,9 @@ function bindQuery(statement, environment, outerTables, notes) {
                 context.clause === 'WHERE' ? 'Move the condition to HAVING, which is applied after the rows are grouped.' : undefined);
         }
         const args = node.args.map((arg) => bindExpression(arg, { ...context, aggregates: 'inside' }));
+        if (name !== 'COUNT' && args.some((arg) => isInterval(arg.type))) {
+            throw notImplemented(`compute ${name} over intervals`, { position: node.position, suggestion: 'Use TIME_BETWEEN(HOUR, start, end) to get each length as a number.' });
+        }
         const entry = environment.functions.resolve(name, args.map((arg) => arg.type), node.position);
         noteFunction(entry, node.position);
         const type = typeNamed(entry.signature.returns ?? SQL_TYPES.NULL);
@@ -1005,9 +1042,7 @@ function bindQuery(statement, environment, outerTables, notes) {
             case 'typedText':
                 return bindTypedText(node);
             case 'interval':
-                throw notImplemented('use an interval other than in an addition or a subtraction with a date', {
-                    position: node.position, suggestion: 'To add a number of units that a column holds, use DATEADD(DAY, column_name, date).'
-                });
+                return bindInterval(node);
             case 'boolean':
                 return { kind: 'constant', value: node.value, type: BOOLEAN };
             case 'null':

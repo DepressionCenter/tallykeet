@@ -2,7 +2,7 @@
 // src/addins/import.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Runs an importer and checks everything that it returns before the engine keeps it as a table.
 // Notes: See README file for documentation and full license information.
 //
@@ -26,9 +26,10 @@
 // batch, and every value are checked here, and the engine keeps its own copy.
 
 import { END_DAY, FIRST_DAY, MICROS_PER_DAY, staysExact } from '../core/calendar.js';
-import { ERROR_CODES, TallykeetError } from '../core/errors.js';
+import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { MAX_EXACT_BIGINT, storageOf, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
+import { describeStorage } from '../exec/storage.js';
 import { allocateValues, BATCH_ROWS, createValidity, isValid, makeVector, sliceVector, vectorBytes } from '../exec/vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
@@ -356,6 +357,9 @@ function checkSchema(description, failed) {
         names.add(name);
         try {
             const type = typeNamed(typeof typeName === 'string' ? typeName : '');
+            if (describeStorage(type).parts !== null) {
+                throw notImplemented(`import a column of the type ${type.name}`);
+            }
             // A column of the type NULL holds no value in any row, whatever the importer says about it.
             return { name, type, nullable: column.nullable || type.name === SQL_TYPES.NULL };
         } catch (error) {

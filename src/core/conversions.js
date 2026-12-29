@@ -2,7 +2,7 @@
 // src/core/conversions.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Converts values between text and the types for dates and times, and gives such values to the host.
 // Notes: See README file for documentation and full license information.
 //
@@ -25,6 +25,7 @@
 // and TRY_CAST turns it into NULL. Decision 0013 has the rules.
 
 import { END_DAY, FIRST_DAY, joinDateAndTime, MICROS_PER_DAY, millisecondsOf, readDate, readDateAndTime, readTime, staysExact, writeDate, writeOffset, writeTime, writeTimestamp } from './calendar.js';
+import { writeInterval } from './date-units.js';
 import { ERROR_CODES, TallykeetError } from './errors.js';
 import { SQL_TYPES } from './types.js';
 
@@ -32,7 +33,7 @@ import { SQL_TYPES } from './types.js';
 /** @typedef {import('./types.js').SqlType} SqlType */
 /** @typedef {(value: any) => number|string|undefined} Converter */
 
-const { DATE, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, TEXT } = SQL_TYPES;
+const { DATE, INTERVAL, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, TEXT } = SQL_TYPES;
 
 // A form in which a text of each type can be written, for error messages.
 /** @type {Readonly<Record<string, string>>} */
@@ -156,6 +157,7 @@ export function unreadableText(type, position) {
 /**
  * Finds how a value of a type is given to the host. An instant becomes a JavaScript Date, which holds whole
  * milliseconds. A date, a time, and a timestamp become text, because a JavaScript Date always names an instant.
+ * An interval becomes text too.
  * @param {SqlType} type
  * @returns {((value: any) => unknown)|null} Null for a type whose values are given as they are stored.
  */
@@ -171,6 +173,8 @@ export function hostConverterOf(type) {
             return writeTimestamp;
         case TIMESTAMP_WITH_TIME_ZONE:
             return (instant) => new Date(millisecondsOf(instant));
+        case INTERVAL:
+            return writeInterval;
         default:
             return null;
     }

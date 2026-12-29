@@ -2,7 +2,7 @@
 // src/exec/kernels.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Holds the small loops that compute one operator over whole column vectors.
 // Notes: See README file for documentation and full license information.
 //
@@ -30,7 +30,7 @@ import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { isBlankText, MISSING_LEVELS } from '../core/missing-values.js';
 import { BOOLEAN, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
-import { allocateValues, createValidity, intersectValidity, isValid, makeVector, numbersOf, setNull, setValid, textsOf } from './vectors.js';
+import { allocateValues, createValidity, intersectValidity, isValid, makeVector, numbersOf, orderColumnsOf, setNull, setValid, textsOf } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
 /** @typedef {import('../core/types.js').SqlType} SqlType */
@@ -192,6 +192,39 @@ const COMPARISON_ANSWERS = Object.freeze({
     '>': Uint8Array.of(0, 0, 1),
     '>=': Uint8Array.of(0, 1, 1)
 });
+
+// The order of two values, as a position in a row of COMPARISON_ANSWERS.
+const SMALLER = 0;
+const EQUAL = 1;
+const LARGER = 2;
+
+/**
+ * Compares two vectors of one type that has several parts, by the columns that order its values.
+ * @param {'='|'<>'|'<'|'<='|'>'|'>='} operator
+ * @param {ColumnVector} left
+ * @param {ColumnVector} right
+ * @returns {ColumnVector} A BOOLEAN vector that is NULL where either side is NULL.
+ */
+export function compareParts(operator, left, right) {
+    const length = left.length;
+    const answers = COMPARISON_ANSWERS[operator];
+    const out = new Uint8Array(length).fill(EQUAL);
+    const rightColumns = orderColumnsOf(right);
+    orderColumnsOf(left).forEach((column, index) => {
+        const a = numbersOf(column);
+        const b = numbersOf(rightColumns[index]);
+        for (let row = 0; row < length; row += 1) {
+            // The first column that differs decides.
+            if (out[row] === EQUAL && a[row] !== b[row]) {
+                out[row] = a[row] < b[row] ? SMALLER : LARGER;
+            }
+        }
+    });
+    for (let row = 0; row < length; row += 1) {
+        out[row] = answers[out[row]];
+    }
+    return makeVector(BOOLEAN, out, intersectValidity(left.validity, right.validity, length), length);
+}
 
 /**
  * Compares two vectors of one kind: both numeric, both TEXT, or both BOOLEAN.

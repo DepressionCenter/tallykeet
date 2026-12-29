@@ -41,10 +41,21 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
+ * A value of the type INTERVAL. A constant also says whether the statement wrote a unit below a day, because
+ * that decides the type of a DATE plus the constant.
+ * @typedef {import('../core/date-units.js').IntervalValue & {readonly timed?: boolean}} IntervalConstant
+ */
+
+/**
+ * The value of a constant, in the form in which a scalar function takes it.
+ * @typedef {number|string|boolean|IntervalConstant|null} ConstantValue
+ */
+
+/**
  * A value written in the statement or passed as a parameter. NULL has the value null.
  * @typedef {object} BoundConstant
  * @property {'constant'} kind
- * @property {number|string|boolean|null} value
+ * @property {ConstantValue} value
  * @property {SqlType} type
  * @property {number|string} [parameter] The key of the parameter that holds the value. Absent for a value written in the statement.
  */

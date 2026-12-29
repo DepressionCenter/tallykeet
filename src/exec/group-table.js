@@ -23,7 +23,8 @@
 
 import { storageOf } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
-import { allocateValues, createValidity, isValid, makeVector, numbersOf, setNull, textsOf } from './vectors.js';
+import { describeStorage } from './storage.js';
+import { allocateValues, concatVectors, createValidity, gather, isValid, makeVector, numbersOf, orderBytes, orderColumnsOf, setNull, textsOf, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
 /** @typedef {import('../core/types.js').SqlType} SqlType */
@@ -46,11 +47,22 @@ const NULL_HASH = 0x5BD1E995;
  *
  * Two rows get the same group number when every key is equal or is NULL in both, so
  * two NULLs fall into one group. Each key is hashed and compared as a value of its own.
- * The parts of a key are never joined into one text.
+ * The parts of a key are never joined into one text. A key whose type has several parts, such as
+ * an INTERVAL, is replaced by the columns that order its values, and each of them is hashed
+ * and compared like a key.
  */
 export class GroupTable {
+    // The type of each column that is hashed. A key with one array is one such column.
     /** @type {ReadonlyArray<SqlType>} */
     #keyTypes;
+    // For each key as it was given: its type, its first column, and how many columns it has. A key of a type with several
+    // parts also keeps the values as they came, because values that count as equal can be written in different ways.
+    /** @type {ReadonlyArray<{type: SqlType, start: number, columns: number, kept: Array<ColumnVector>|null}>} */
+    #givenKeys;
+    #hasKeptKeys = false;
+    #keptBytes = 0;
+    // What the columns that order the keys with several parts take for each row of a batch.
+    #orderBytes = 0;
     #groupCount = 0;
     #capacity = INITIAL_GROUPS;
     #slots = new Int32Array(INITIAL_GROUPS * SLOTS_PER_GROUP);
@@ -82,11 +94,21 @@ export class GroupTable {
      * @param {ReadonlyArray<SqlType>} keyTypes The type of each key, in order. At least one.
      */
     constructor(keyTypes) {
-        this.#keyTypes = keyTypes;
-        this.#keyValues = keyTypes.map(() => new Float64Array(INITIAL_GROUPS));
-        this.#keyNulls = keyTypes.map(() => new Uint8Array(INITIAL_GROUPS));
-        this.#texts = keyTypes.map(() => []);
-        this.#textPositions = keyTypes.map(() => new Map());
+        /** @type {Array<SqlType>} */
+        const columnTypes = [];
+        this.#givenKeys = keyTypes.map((type) => {
+            const { parts } = describeStorage(type);
+            const start = columnTypes.length;
+            columnTypes.push(...(parts === null ? [type] : parts.orderTypes));
+            this.#hasKeptKeys = this.#hasKeptKeys || parts !== null;
+            this.#orderBytes += orderBytes(type);
+            return { type, start, columns: columnTypes.length - start, kept: parts === null ? null : [] };
+        });
+        this.#keyTypes = columnTypes;
+        this.#keyValues = columnTypes.map(() => new Float64Array(INITIAL_GROUPS));
+        this.#keyNulls = columnTypes.map(() => new Uint8Array(INITIAL_GROUPS));
+        this.#texts = columnTypes.map(() => []);
+        this.#textPositions = columnTypes.map(() => new Map());
     }
 
     /**
@@ -112,7 +134,7 @@ export class GroupTable {
         const groupBytes = this.#slots.byteLength + this.#groupHashes.byteLength + this.#keyTypes.length * this.#capacity * 9;
         // Two 32-bit numbers for each row of a batch, and a number and a flag for each key of each row.
         const workBytes = this.#rowHashes.byteLength + this.#groups.byteLength + this.#keyTypes.length * this.#rowHashes.length * 9;
-        return groupBytes + workBytes + distinctTexts * TEXT_LOOKUP_BYTES + this.#keptCharacters * BYTES_FOR_EACH_CHARACTER;
+        return groupBytes + workBytes + this.#keptBytes + this.#orderBytes * this.#rowHashes.length + distinctTexts * TEXT_LOOKUP_BYTES + this.#keptCharacters * BYTES_FOR_EACH_CHARACTER;
     }
 
     /**
@@ -122,10 +144,11 @@ export class GroupTable {
      * @returns {Int32Array} The group number of each row. The array is reused by the next call.
      */
     assign(keys, length) {
-        this.#hashKeys(keys, length, true);
+        this.#hashKeys(this.#columnsOf(keys), length, true);
         const rowHashes = this.#rowHashes;
         const groups = this.#groups;
-        const keyCount = keys.length;
+        const keyCount = this.#keyTypes.length;
+        const groupsBefore = this.#groupCount;
         let slots = this.#slots;
         let mask = slots.length - 1;
         let groupHashes = this.#groupHashes;
@@ -160,7 +183,52 @@ export class GroupTable {
                 slot = (slot + 1) & mask;
             }
         }
+        if (this.#hasKeptKeys && this.#groupCount > groupsBefore) {
+            this.#keepKeys(keys, groupsBefore, length);
+        }
         return groups;
+    }
+
+    /**
+     * Replaces each key of a type with several parts by the columns that order its values.
+     * @param {ReadonlyArray<ColumnVector>} keys
+     * @returns {ReadonlyArray<ColumnVector>} The same list when every key has one array.
+     */
+    #columnsOf(keys) {
+        if (!this.#hasKeptKeys) {
+            return keys;
+        }
+        return this.#givenKeys.flatMap(({ kept, columns }, key) => {
+            const vector = keys[key];
+            // A vector of the type NULL has no parts, and it is NULL in every row. It stands in the place of each column.
+            return kept === null || vector.children !== undefined ? orderColumnsOf(vector) : new Array(columns).fill(vector);
+        });
+    }
+
+    /**
+     * Keeps the value of each new group from the first row that has it.
+     * @param {ReadonlyArray<ColumnVector>} keys
+     * @param {number} groupsBefore The number of groups before the batch.
+     * @param {number} length Number of rows.
+     */
+    #keepKeys(keys, groupsBefore, length) {
+        const newCount = this.#groupCount - groupsBefore;
+        const firstRows = new Int32Array(newCount);
+        // New groups get their numbers in the order of their first rows.
+        let found = 0;
+        for (let row = 0; row < length && found < newCount; row += 1) {
+            if (this.#groups[row] === groupsBefore + found) {
+                firstRows[found] = row;
+                found += 1;
+            }
+        }
+        this.#givenKeys.forEach(({ kept }, key) => {
+            if (kept !== null) {
+                const values = gather(keys[key], firstRows, newCount);
+                this.#keptBytes += vectorBytes(values);
+                kept.push(values);
+            }
+        });
     }
 
     /**
@@ -170,10 +238,10 @@ export class GroupTable {
      * @returns {Int32Array} The group number of each row, or -1 for a row whose key no group has. The array is reused by the next call.
      */
     find(keys, length) {
-        this.#hashKeys(keys, length, false);
+        this.#hashKeys(this.#columnsOf(keys), length, false);
         const rowHashes = this.#rowHashes;
         const groups = this.#groups;
-        const keyCount = keys.length;
+        const keyCount = this.#keyTypes.length;
         const slots = this.#slots;
         const mask = slots.length - 1;
         const groupHashes = this.#groupHashes;
@@ -195,7 +263,7 @@ export class GroupTable {
 
     /**
      * Turns every key value of a batch into a number and computes the hash of each row. The results are in the work arrays.
-     * @param {ReadonlyArray<ColumnVector>} keys
+     * @param {ReadonlyArray<ColumnVector>} keys One vector with one array for each column that is hashed.
      * @param {number} length Number of rows.
      * @param {boolean} keepTexts True to add each new text to the table, and false to mark it as unknown.
      */
@@ -273,7 +341,10 @@ export class GroupTable {
      */
     keyVectors() {
         const count = this.#groupCount;
-        return this.#keyTypes.map((type, key) => {
+        return this.#givenKeys.map(({ type, start: key, kept }) => {
+            if (kept !== null) {
+                return concatVectors(type, kept);
+            }
             const nulls = this.#keyNulls[key];
             /** @type {Uint8Array|null} */
             let validity = null;

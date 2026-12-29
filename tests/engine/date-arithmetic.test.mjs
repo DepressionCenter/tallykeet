@@ -2,7 +2,7 @@
 // tests/engine/date-arithmetic.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Tests intervals, adding to dates, counting between dates, and cutting a date to the start of a unit.
 // Notes: See README file for documentation and full license information.
 //
@@ -253,11 +253,10 @@ test('a wrong use says what to write in its place', () => {
     failure("1 - DATE '2026-01-02'", TYPE_MISMATCH, /cannot combine/);
     failure("DATE '2026-01-02' + DATE '2026-01-02'", TYPE_MISMATCH, /cannot combine/);
     failure("DATE '2026-01-02' - 'north'", INVALID_CAST, /as the type DATE/);
-    failure("NOW() - TIMESTAMP '2026-01-02'", NOT_IMPLEMENTED, /subtract two values unless both are dates/, /TIME_BETWEEN/);
+    failure("NOW() - TIMESTAMP '2026-01-02'", NOT_IMPLEMENTED, /subtract two values when one of them is a TIMESTAMP WITH TIME ZONE/, /TIME_BETWEEN/);
     failure("INTERVAL '1' DAY - DATE '2026-01-02'", TYPE_MISMATCH, /can be subtracted from one/);
     failure("INTERVAL '1' DAY + INTERVAL '1' DAY", TYPE_MISMATCH, /can be added to a date or a time/);
-    failure("INTERVAL '1' DAY", NOT_IMPLEMENTED, /use an interval other than/, /DATEADD/);
-    failure("3 * INTERVAL '1' DAY", NOT_IMPLEMENTED, /use an interval other than/);
+    failure("3 * INTERVAL '1' DAY", NOT_IMPLEMENTED, /multiply or divide an interval/, /DATEADD/);
     failure("'2026-01-02' + INTERVAL '1' DAY", TYPE_MISMATCH, /type TEXT/, /CAST/);
     failure("TIME '10:00' + INTERVAL '1' HOUR", NOT_IMPLEMENTED, /add an interval to a TIME/);
     failure("DATE_PART('week', DATE '2026-01-02')", NOT_IMPLEMENTED, /a part other than YEAR/);

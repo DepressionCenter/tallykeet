@@ -2,7 +2,7 @@
 // src/exec/result.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Collects the batches of a statement into a result, and turns the result into rows or columns on request.
 // Notes: See README file for documentation and full license information.
 //
@@ -25,7 +25,7 @@ import { hostConverterOf } from '../core/conversions.js';
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { SQL_TYPES } from '../core/types.js';
 import { checkStatement } from './driver.js';
-import { concatVectors, isValid, slotBytes, vectorBytes } from './vectors.js';
+import { concatVectors, isValid, slotBytes, valueAt, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
@@ -59,7 +59,7 @@ function readValue(vector, convert, row) {
     if (!isValid(vector.validity, row)) {
         return null;
     }
-    const value = /** @type {ArrayLike<unknown>} */ (vector.values)[row];
+    const value = vector.children === undefined ? /** @type {ArrayLike<unknown>} */ (vector.values)[row] : valueAt(vector, row);
     return convert === null ? value : convert(value);
 }
 

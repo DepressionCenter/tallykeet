@@ -2,7 +2,7 @@
 // src/core/type-rules.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Holds the rules that decide which SQL types fit together and how each type is stored.
 // Notes: See README file for documentation and full license information.
 //
@@ -36,6 +36,7 @@ export const DATE = Object.freeze({ name: SQL_TYPES.DATE });
 export const TIME = Object.freeze({ name: SQL_TYPES.TIME });
 export const TIMESTAMP = Object.freeze({ name: SQL_TYPES.TIMESTAMP });
 export const TIMESTAMP_WITH_TIME_ZONE = Object.freeze({ name: SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE });
+export const INTERVAL = Object.freeze({ name: SQL_TYPES.INTERVAL });
 export const NULL_TYPE = Object.freeze({ name: SQL_TYPES.NULL });
 
 // The largest and smallest values of an INTEGER.
@@ -57,7 +58,7 @@ const NUMERIC_ORDER = Object.freeze([SQL_TYPES.INTEGER, SQL_TYPES.BIGINT, SQL_TY
 const POINT_IN_TIME_ORDER = Object.freeze([SQL_TYPES.DATE, SQL_TYPES.TIMESTAMP, SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE]);
 
 /** @type {Map<string, SqlType>} */
-const TYPES_BY_NAME = new Map([BOOLEAN, INTEGER, BIGINT, DOUBLE, TEXT, DATE, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, NULL_TYPE].map((type) => [type.name, type]));
+const TYPES_BY_NAME = new Map([BOOLEAN, INTEGER, BIGINT, DOUBLE, TEXT, DATE, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, INTERVAL, NULL_TYPE].map((type) => [type.name, type]));
 
 /**
  * Finds the shared object of a type name that the engine can compute with.
@@ -161,6 +162,8 @@ export function storageOf(type) {
             return 'float64';
         case SQL_TYPES.TEXT:
             return 'strings';
+        case SQL_TYPES.INTERVAL:
+            return 'interval';
         default:
             throw notImplemented(`compute with the type ${type.name}`);
     }
