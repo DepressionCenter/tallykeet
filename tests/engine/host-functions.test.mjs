@@ -282,6 +282,32 @@ test('a function cannot use the database while a statement runs it', () => {
         assert.match(String(error.cause), /The function CALLS_BACK called the Database while a statement was running the function/);
     }
     assert.deepEqual(database.querySync('SELECT COUNT(*) AS n FROM t').toRows(), [{ n: 3 }]);
+
+    // Looking at what a function returned can run its code too.
+    const attack = () => {
+        database.close();
+        return undefined;
+    };
+    const objects = {
+        THENABLE: () => ({ then: attack }),
+        THEN_GETTER: () => Object.defineProperty({}, 'then', { get: attack }),
+        PROXY: () => new Proxy({}, { getPrototypeOf: () => { database.close(); return null; }, get: attack })
+    };
+    for (const [name, code] of Object.entries(objects)) {
+        for (const type of ['INTEGER', 'TEXT', 'TIMESTAMP WITH TIME ZONE']) {
+            const own = `${name}_${type.slice(0, 4)}`;
+            database.registerFunction(`F_${own}`, { args: [], returns: type }, code);
+            database.registerAggregate(`A_${own}`, { args: ['INTEGER'], returns: type }, code);
+            database.registerTableFunction(`T_${own}`, { args: [], columns: [{ name: 'v', type }] }, () => [{ v: code() }]);
+            for (const sql of [`SELECT F_${own}() AS v`, `SELECT A_${own}(id) AS v FROM t`, `SELECT v FROM T_${own}() AS q`]) {
+                failure(() => database.querySync(sql), ERROR_CODES.FUNCTION_FAILED);
+                assert.equal(database.querySync('SELECT COUNT(*) AS n FROM t').rowCount, 1, sql);
+            }
+        }
+        database.registerTableFunction(`R_${name}`, { args: [], columns: [{ name: 'v', type: 'TEXT' }] }, /** @type {any} */ (code));
+        assert.throws(() => database.querySync(`SELECT v FROM R_${name}() AS q`), TallykeetError);
+        assert.equal(database.querySync('SELECT COUNT(*) AS n FROM t').rowCount, 1, name);
+    }
 });
 
 test('calls of a function that is not deterministic are not merged, and calls of one that is are', () => {

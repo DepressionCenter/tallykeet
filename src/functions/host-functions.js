@@ -100,16 +100,20 @@ function failed(name, finding, suggestion, cause) {
 
 /**
  * Says whether a value is a promise. The promise is not awaited, so its failure is caught here and never surfaces as an unhandled one.
- * @param {unknown} value
+ * @param {string} name The function that returned the value.
+ * @param {unknown} value Reading it can run code of the host, so it is read through hostCode.
+ * @param {HostCode} hostCode
  * @returns {boolean}
  */
-function isPromise(value) {
+function isPromise(name, value, hostCode) {
     try {
-        if (value === null || typeof value !== 'object' || typeof (/** @type {{then?: unknown}} */ (value)).then !== 'function') {
-            return false;
-        }
-        /** @type {Promise<unknown>} */ (value).then(undefined, () => undefined);
-        return true;
+        return hostCode.call(name, () => {
+            if (value === null || typeof value !== 'object' || typeof (/** @type {{then?: unknown}} */ (value)).then !== 'function') {
+                return false;
+            }
+            /** @type {Promise<unknown>} */ (value).then(undefined, () => undefined);
+            return true;
+        });
     } catch (error) {
         // An object whose properties cannot be read is wrong for a reason of its own, which the caller reports.
         return false;
@@ -121,11 +125,12 @@ function isPromise(value) {
  * @param {string} name The function.
  * @param {SqlType} type
  * @param {unknown} value
+ * @param {HostCode} hostCode
  * @param {string} [column] The column of a table function.
  * @returns {TallykeetError}
  */
-function wrongValue(name, type, value, column) {
-    if (isPromise(value)) {
+function wrongValue(name, type, value, hostCode, column) {
+    if (isPromise(name, value, hostCode)) {
         return failed(name, 'returned a promise in place of a value.', 'The engine calls a function on the calling thread and does not wait for an answer. Load the data before you run the statement.');
     }
     const place = column === undefined ? '' : ` in the column "${column}"`;
@@ -278,6 +283,30 @@ function argumentWriter(types) {
 }
 
 /**
+ * Joins code of the host with the reading of what it returns. Reading an object of the host can run its code too, so both
+ * belong into one call of hostCode.
+ * @param {(...values: Array<any>) => unknown} code
+ * @param {(value: unknown) => EngineValue|undefined} read Returns undefined for a value that does not fit.
+ * @returns {{call: (...values: Array<any>) => EngineValue|undefined, returned: () => unknown}} call runs the code and reads its result, and
+ *     returned gives the last thing that the code returned, for an error.
+ */
+function readingCode(code, read) {
+    /** @type {unknown} */
+    let returned;
+    return {
+        call(...values) {
+            returned = undefined;
+            const result = code(...values);
+            const value = read(result);
+            // Only an error needs the result again, so the engine does not keep it alive otherwise.
+            returned = value === undefined ? result : undefined;
+            return value;
+        },
+        returned: () => returned
+    };
+}
+
+/**
  * Wraps a scalar function of the host as one that takes and returns values of the engine.
  * @param {string} name
  * @param {CheckedSignature} signature
@@ -288,12 +317,11 @@ function argumentWriter(types) {
 function scalarImplementation(name, signature, code, hostCode) {
     const type = /** @type {SqlType} */ (signature.returns);
     const write = argumentWriter(signature.args);
-    const read = resultReaderOf(type);
+    const run = readingCode(code, resultReaderOf(type));
     return (...values) => {
-        const result = hostCode.call(name, code, write(values));
-        const value = read(result);
+        const value = hostCode.call(name, run.call, write(values));
         if (value === undefined) {
-            throw wrongValue(name, type, result);
+            throw wrongValue(name, type, run.returned(), hostCode);
         }
         return value;
     };
@@ -317,14 +345,13 @@ function aggregateImplementation(name, signature, code, hostCode) {
     const [argument] = signature.args;
     const type = /** @type {SqlType} */ (signature.returns);
     const convert = hostArgumentOf(argument);
-    const read = resultReaderOf(type);
+    const run = readingCode(code, resultReaderOf(type));
     return createReducerAggregate(argument, type, (values) => {
         // Each group gets an array of its own, so nothing that the code does to it reaches another group.
         const given = isNumeric(argument) ? Float64Array.from(/** @type {Array<number>} */ (values)) : convert === null ? values : values.map(convert);
-        const result = hostCode.call(name, code, [given]);
-        const value = read(result);
+        const value = hostCode.call(name, run.call, [given]);
         if (value === undefined) {
-            throw wrongValue(name, type, result);
+            throw wrongValue(name, type, run.returned(), hostCode);
         }
         return value;
     });
@@ -362,9 +389,10 @@ function tableImplementation(name, signature, code, hostCode) {
      * Checks one row and puts its values in the order of the columns.
      * @param {Array<string>} keys The own keys of the row.
      * @param {Array<unknown>} given The value of each key.
+     * @param {Array<EngineValue|undefined>} read The same values in the form of the engine, and undefined for a value that does not fit.
      * @returns {Array<EngineValue>}
      */
-    const checkedRow = (keys, given) => {
+    const checkedRow = (keys, given, read) => {
         /** @type {Array<EngineValue>} */
         const row = new Array(columns.length).fill(null);
         keys.forEach((key, index) => {
@@ -373,9 +401,9 @@ function tableImplementation(name, signature, code, hostCode) {
                 // The key is not in the message, because a key can come from data.
                 throw failed(name, 'returned a row with a key that is not one of its declared columns.', `The declared columns are ${columns.map((column) => `"${column.name}"`).join(', ')}.`);
             }
-            const value = readers[position](given[index]);
+            const value = read[index];
             if (value === undefined) {
-                throw wrongValue(name, columns[position].type, given[index], columns[position].name);
+                throw wrongValue(name, columns[position].type, given[index], hostCode, columns[position].name);
             }
             row[position] = value;
         });
@@ -397,7 +425,7 @@ function tableImplementation(name, signature, code, hostCode) {
         const { iterator } = opened;
         if (iterator === null) {
             const suggestion = 'Return an array of objects, or a generator that yields one object for each row.';
-            isPromise(opened.promised);
+            isPromise(name, opened.promised, hostCode);
             throw opened.isObject ? notImplemented(`read the rows of the function ${name} from anything but an array or an iterator on the calling thread`, { suggestion })
                 : failed(name, 'returned no rows.', suggestion);
         }
@@ -412,7 +440,12 @@ function tableImplementation(name, signature, code, hostCode) {
                         return null;
                     }
                     const keys = isPlainObject(value) ? Object.keys(value) : null;
-                    return { keys, given: keys === null ? [] : keys.map((key) => /** @type {Record<string, unknown>} */ (value)[key]) };
+                    const given = keys === null ? [] : keys.map((key) => /** @type {Record<string, unknown>} */ (value)[key]);
+                    const read = keys === null ? [] : keys.map((key, index) => {
+                        const position = positions.get(key);
+                        return position === undefined ? undefined : readers[position](given[index]);
+                    });
+                    return { keys, given, read };
                 });
                 if (step === null) {
                     return;
@@ -421,7 +454,7 @@ function tableImplementation(name, signature, code, hostCode) {
                 if (step.keys === null) {
                     throw failed(name, 'returned a row that is not a plain object.', 'Give one object for each row, with one key for each column.');
                 }
-                yield checkedRow(step.keys, step.given);
+                yield checkedRow(step.keys, step.given, step.read);
             }
         } finally {
             if (!ended) {
@@ -440,7 +473,7 @@ function tableImplementation(name, signature, code, hostCode) {
  */
 function closeIterator(name, iterator, hostCode) {
     try {
-        isPromise(hostCode.call(name, () => (typeof iterator.return === 'function' ? iterator.return() : undefined)));
+        isPromise(name, hostCode.call(name, () => (typeof iterator.return === 'function' ? iterator.return() : undefined)), hostCode);
     } catch (error) {
         // The rows that the statement needed were read, or another error ended it. That outcome stays.
     }
