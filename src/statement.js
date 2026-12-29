@@ -143,6 +143,7 @@ function selectAll(relation) {
         having: null,
         distinct: false,
         subqueries: [],
+        window: null,
         outputs: relation.columns.map(({ name, type, nullable }, index) => ({ name, type, nullable, expression: { kind: 'column', index, type, nullable }, lineage: [] })),
         order: [],
         limit: null,

@@ -2,8 +2,8 @@
 // src/core/functions.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
-// Summary: Describes an entry of the function registry: a scalar function, an aggregate, or a table function, built in or added.
+// Last Modified: 2026-12-29
+// Summary: Describes an entry of the function registry: a scalar function, an aggregate, a window function, or a table function, built in or added.
 // Notes: See README file for documentation and full license information.
 //
 // Copyright © 2026-2027 The Regents of the University of Michigan
@@ -27,6 +27,8 @@
 export const FUNCTION_KINDS = Object.freeze({
     SCALAR: 'scalar',
     AGGREGATE: 'aggregate',
+    // A function that needs OVER. An aggregate with OVER stays an aggregate.
+    WINDOW: 'window',
     TABLE: 'table'
 });
 
@@ -67,7 +69,8 @@ export const REVIEW_STATUSES = Object.freeze({
  * @typedef {object} FunctionSignature
  * @property {Array<string>} args SQL type names of the arguments that vary by row.
  * @property {Array<string>} [params] SQL type names of arguments that must be constant, such as the fraction of a trimmed mean.
- * @property {string} [returns] SQL type name of the result. Absent for a table function.
+ * @property {string} [returns] SQL type name of the result. Absent for a table function. ANY, which only a window function
+ *     can return, stands for the common type of the arguments that are ANY.
  * @property {Array<{name: string, type: string}>} [columns] Output columns of a table function.
  * @property {boolean} [deterministic] True when equal arguments always give an equal result. Defaults to false for JavaScript functions.
  * @property {string} [onNull] One of NULL_HANDLING. Defaults to RETURN_NULL.
@@ -109,6 +112,44 @@ export const REVIEW_STATUSES = Object.freeze({
  *     Returns one value for each group. It must not change the state.
  * @property {(state: State) => number} bytes Returns an estimate of the memory that the state holds, in bytes.
  *     The operator counts it toward the memory limit of the statement, so it has to grow as the state grows.
+ * @property {Pick<IncrementalAggregate<any>, 'init'|'step'|'final'>} [overFrame] The same aggregate for the rows of one window
+ *     frame, one value at a time. The window operator adds the rows of a partition in the order of the window and
+ *     asks for the result after each group of peers, so final is called many times and step can follow it. An aggregate
+ *     without this part cannot be used with OVER. It takes one value, or none for a form such as COUNT(*).
+ */
+
+/**
+ * The place of a row in its window. The window operator puts the rows of a partition next to each
+ * other, in the order of the window, and every number here is a position in that order. Peers are
+ * the rows of a partition whose sort keys are all equal. Without ORDER BY every row of the partition is a peer.
+ * @typedef {object} WindowPlace
+ * @property {number} row The current row.
+ * @property {number} partitionStart The first row of the partition.
+ * @property {number} partitionEnd The position after the last row of the partition.
+ * @property {number} peerStart The first peer of the current row.
+ * @property {number} peerEnd The position after the last peer of the current row.
+ * @property {number} peerNumber Number of the group of peers in the partition, starting at 1.
+ */
+
+/**
+ * A window function that computes its result from the place of the row alone, such as ROW_NUMBER.
+ * @typedef {object} RankingFunction
+ * @property {'ranking'} form
+ * @property {boolean} countsRows True when the result of a row depends on the order among its peers. The
+ *     operator then reports a diagnostic when the window has peers.
+ * @property {(place: WindowPlace) => number} value Returns the result for the current row. The object is reused for the next row.
+ */
+
+/**
+ * A window function that returns the value of its first argument in another row of the partition, such as LAG.
+ * The second argument is an offset, which is 1 when the call has none. The third argument is the result
+ * when the partition has no such row, which is NULL when the call has none. The operator computes
+ * all three for every row, and it reads the second and the third one in the current row. An offset of NULL gives NULL.
+ * @typedef {object} OffsetFunction
+ * @property {'offset'} form
+ * @property {boolean} countsRows As in RankingFunction.
+ * @property {(place: WindowPlace, offset: number) => number} position Returns the position of the row to read. A
+ *     position outside the partition means that there is no such row.
  */
 
 /**
@@ -128,8 +169,9 @@ export const REVIEW_STATUSES = Object.freeze({
  * @property {string} [status] One of REVIEW_STATUSES. Absent for a function that the reference databases judge
  *     and that waits for no statistician, such as UPPER or AVG.
  * @property {Array<string>} profiles The dialect profiles that offer the function. An empty list means every profile.
- * @property {Function|IncrementalAggregate<any>|GroupedAggregate<any>} implementation The code that computes the result.
- *     A built-in scalar function takes one value for each argument and returns one value. A built-in aggregate is a GroupedAggregate.
+ * @property {Function|IncrementalAggregate<any>|GroupedAggregate<any>|RankingFunction|OffsetFunction} implementation The code that computes the result.
+ *     A built-in scalar function takes one value for each argument and returns one value. A built-in aggregate is a GroupedAggregate,
+ *     and a window function is a RankingFunction or an OffsetFunction.
  */
 
 export {};

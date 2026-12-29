@@ -189,6 +189,35 @@
  */
 
 /**
+ * One end of a window frame.
+ * @typedef {object} FrameBound
+ * @property {'unboundedPreceding'|'preceding'|'currentRow'|'following'|'unboundedFollowing'} kind
+ * @property {Expression|null} offset The distance from the current row for PRECEDING and FOLLOWING, and null for the other kinds.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * The rows of a partition that a window function covers, such as ROWS BETWEEN 6 PRECEDING AND CURRENT ROW.
+ * @typedef {object} WindowFrame
+ * @property {'ROWS'|'RANGE'|'GROUPS'} unit What an offset counts: rows, a distance between sort keys, or groups of peers.
+ * @property {FrameBound} start
+ * @property {FrameBound} end The current row when the statement writes only one bound.
+ * @property {'NO OTHERS'|'CURRENT ROW'|'GROUP'|'TIES'} exclude The rows that EXCLUDE takes out of the frame.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * A function call with OVER.
+ * @typedef {object} WindowExpression
+ * @property {'window'} kind
+ * @property {FunctionCall} call
+ * @property {Array<Expression>} partitionBy Empty when there is no PARTITION BY.
+ * @property {Array<OrderItem>} orderBy Empty when there is no ORDER BY.
+ * @property {WindowFrame|null} frame Null when the statement writes no frame.
+ * @property {SourcePosition} position Position of the word OVER.
+ */
+
+/**
  * A query in parentheses that stands for one value.
  * @typedef {object} ScalarSubquery
  * @property {'scalarSubquery'} kind
@@ -219,7 +248,7 @@
  */
 
 /**
- * @typedef {NumberLiteral|TextLiteral|TypedTextLiteral|IntervalLiteral|BooleanLiteral|NullLiteral|ParameterReference|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|CastExpression|FunctionCall|SubqueryExpression} Expression
+ * @typedef {NumberLiteral|TextLiteral|TypedTextLiteral|IntervalLiteral|BooleanLiteral|NullLiteral|ParameterReference|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|CastExpression|FunctionCall|WindowExpression|SubqueryExpression} Expression
  */
 
 /**

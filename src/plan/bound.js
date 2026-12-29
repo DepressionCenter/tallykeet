@@ -233,7 +233,16 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
- * @typedef {BoundColumn|BoundConstant|BoundNegate|BoundNot|BoundArithmetic|BoundConcat|BoundCast|BoundCompare|BoundLogic|BoundIsNull|BoundIn|BoundCase|BoundCoalesce|BoundNullIf|BoundNullIfMissing|BoundCall|BoundSubqueryValue|BoundInSubquery|BoundAggregateResult} BoundExpression
+ * The result of a window function. It exists only while a statement is bound. The binder
+ * replaces it with a column of the rows that the window step gives.
+ * @typedef {object} BoundWindowResult
+ * @property {'window'} kind
+ * @property {number} index Position of the call in the statement's list of window calls.
+ * @property {SqlType} type
+ */
+
+/**
+ * @typedef {BoundColumn|BoundConstant|BoundNegate|BoundNot|BoundArithmetic|BoundConcat|BoundCast|BoundCompare|BoundLogic|BoundIsNull|BoundIn|BoundCase|BoundCoalesce|BoundNullIf|BoundNullIfMissing|BoundCall|BoundSubqueryValue|BoundInSubquery|BoundAggregateResult|BoundWindowResult} BoundExpression
  */
 
 /**
@@ -243,6 +252,33 @@ import { SQL_TYPES } from '../core/types.js';
  * @property {Array<BoundExpression>} args The arguments, over the rows before grouping. Empty for COUNT(*).
  * @property {SqlType} type The type of the result.
  * @property {boolean} nullable False only when the result is never NULL.
+ */
+
+/**
+ * The partition and the order of a window. Calls with the same partition and order share one window.
+ * @typedef {object} BoundWindow
+ * @property {Array<BoundExpression>} partitionBy Empty when all rows are one partition.
+ * @property {Array<{expression: BoundExpression, descending: boolean, nullsFirst: boolean}>} orderBy Empty when no order is written.
+ */
+
+/**
+ * One call of a window function, or of an aggregate with OVER. An aggregate covers the rows from the first one of
+ * the partition to the last peer of the current row. The binder accepts no other frame.
+ * @typedef {object} BoundWindowCall
+ * @property {number} window Position of its window in the list of the step.
+ * @property {import('../core/functions.js').FunctionEntry} entry
+ * @property {Array<BoundExpression>} args
+ * @property {SqlType} type The type of the result.
+ * @property {boolean} nullable False only when the result is never NULL.
+ */
+
+/**
+ * The window functions of a statement. They read the rows after WHERE, or the grouped rows after HAVING in a
+ * statement that groups, and they add one column for each call to every row.
+ * @typedef {object} BoundWindowStep
+ * @property {number} offset Position of the column of the first call. The columns before it are those of the rows that reach the step.
+ * @property {Array<BoundWindow>} windows
+ * @property {Array<BoundWindowCall>} calls
  */
 
 /**
@@ -334,6 +370,7 @@ import { SQL_TYPES } from '../core/types.js';
  * @property {BoundExpression|null} where
  * @property {{keys: Array<BoundExpression>, calls: Array<BoundAggregateCall>}|null} aggregate Null for a statement that does not group.
  * @property {BoundExpression|null} having
+ * @property {BoundWindowStep|null} window Null for a query without a window function.
  * @property {boolean} distinct True when the query returns each different row once. Every sort key is then a column of the result.
  * @property {Array<BoundOutput>} outputs
  * @property {Array<BoundOrder>} order
@@ -500,6 +537,8 @@ export function fingerprint(expression) {
             return `${typeText(expression.type)} ${typeof expression.value === 'number' ? String(expression.value) : JSON.stringify(expression.value)}`;
         case 'aggregate':
             return `aggregate ${expression.index}`;
+        case 'window':
+            return `window ${expression.index}`;
         case 'arithmetic':
         case 'compare':
         case 'logic':

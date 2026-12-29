@@ -2,7 +2,7 @@
 // tests/engine/function-verification.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Checks that the page on the verification of functions lists every function of the engine.
 // Notes: See README file for documentation and full license information.
 //
@@ -24,6 +24,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { FUNCTION_KINDS } from '../../src/core/functions.js';
 import { BUILT_IN_FUNCTIONS } from '../../src/functions/builtins.js';
 import { CLOCK_FUNCTIONS, MISSING_VALUE_FUNCTIONS, UNIT_FUNCTION_SIGNATURES } from '../../src/plan/binder.js';
 
@@ -41,6 +42,20 @@ test('the page on the verification of functions has one row for each function, a
         // A cell for a person says that help is wanted, that no check is needed, or who did the check and when.
         for (const cell of cells.slice(4)) {
             assert.match(cell, /^(Help wanted|Not needed|\[x\] \S.*, \d{4}-\d{2}-\d{2})/, `${cells[0]}: "${cell}"`);
+        }
+    }
+});
+
+test('the row of an aggregate says how it was checked with OVER exactly when a statement can use it that way', () => {
+    const page = readFileSync(new URL('../../docs/function-verification.md', import.meta.url), 'utf8');
+    const aggregates = BUILT_IN_FUNCTIONS.filter((entry) => entry.kind === FUNCTION_KINDS.AGGREGATE);
+    const overWindow = new Set(aggregates.filter((entry) => 'overFrame' in entry.implementation).map((entry) => entry.name));
+    assert.ok(overWindow.has('SUM'));
+    for (const name of new Set(aggregates.map((entry) => entry.name))) {
+        const cells = page.split('\n').find((line) => line.startsWith(`| \`${name}\` |`))?.split('|') ?? [];
+        // The third cell names the reference, and the fourth one names the review.
+        for (const cell of [cells[3], cells[4]]) {
+            assert.equal(cell?.includes('With `OVER`: '), overWindow.has(name), `${name}: "${cell}"`);
         }
     }
 });

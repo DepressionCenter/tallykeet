@@ -37,6 +37,7 @@ import { commonType } from '../core/type-rules.js';
 import { isNullable, mapChildren } from './bound.js';
 import { columnsRead } from './scopes.js';
 import { createSubqueryPlans } from './subquery-plans.js';
+import { planWindows } from './window-planner.js';
 
 /** @typedef {import('../core/columns.js').ColumnSchema} ColumnSchema */
 /** @typedef {import('../exec/operators/sort.js').SortKey} SortKey */
@@ -47,7 +48,7 @@ import { createSubqueryPlans } from './subquery-plans.js';
  * One step of a plan, for a person or a program that wants to see how a statement runs. It
  * holds names and counts. It never holds a value of the statement or of its parameters.
  * @typedef {object} PlanNode
- * @property {'Scan'|'One row'|'Subquery'|'Run once'|'Join'|'Filter'|'Aggregate'|'Project'|'Union all'|'Distinct'|'Sort'|'Limit'} step The kind of step. These names stay the same.
+ * @property {'Scan'|'One row'|'Subquery'|'Run once'|'Join'|'Filter'|'Aggregate'|'Window'|'Project'|'Union all'|'Distinct'|'Sort'|'Limit'} step The kind of step. These names stay the same.
  * @property {string} detail What the step works on, as text for a person. It can change between versions.
  * @property {Array<PlanNode>} inputs The steps whose rows this step reads.
  */
@@ -255,7 +256,7 @@ export function planStatement(statement) {
  * Plans one bound SELECT.
  *
  * The plan is read from the sources upward: the scans, subqueries, and joins of FROM, filter for WHERE, hash
- * aggregate, filter for HAVING, project, distinct, sort, and limit. A step that the statement does
+ * aggregate, filter for HAVING, windows, project, distinct, sort, and limit. A step that the statement does
  * not need is left out. A scan reads only the columns that the statement uses.
  * @param {import('./bound.js').BoundSelect} statement The bound statement.
  * @param {SubqueryPlans} plans The subqueries in the expressions of the whole statement.
@@ -290,6 +291,12 @@ function planSelect(statement, plans) {
                 overTable.push(entry.expression);
             }
         });
+        if (statement.window !== null) {
+            [...statement.window.windows.flatMap(({ partitionBy, orderBy }) => [...partitionBy, ...orderBy.map((key) => key.expression)]),
+                ...statement.window.calls.flatMap((call) => call.args)].forEach((expression) => {
+                overTable.push(expression);
+            });
+        }
     }
     /** @type {Set<number>} */
     const usedColumns = new Set();
@@ -325,7 +332,6 @@ function planSelect(statement, plans) {
 
     /* ### Group ### */
 
-    const groups = statement.aggregate !== null;
     if (statement.aggregate !== null) {
         const keys = statement.aggregate.keys.map(overScan);
         /** @type {Array<ColumnSchema>} */
@@ -346,22 +352,27 @@ function planSelect(statement, plans) {
             root = filterOperator(plans.supply(root, [condition]), condition);
             describeStep('Filter', 'HAVING');
         }
+        // From here on, an expression reads the grouped rows.
+        positions = new Map(groupedSchema.map((_, index) => [index, index]));
+    }
+
+    /* ### Compute window functions ### */
+
+    if (statement.window !== null) {
+        root = planWindows(statement.window, { input: root, positions, overInput: overScan, plans, describe: (detail) => describeStep('Window', detail) });
     }
 
     /* ### Compute the result columns, with any sort key that is not one of them ### */
 
-    // In a statement that groups, the binder already wrote these expressions over the grouped rows.
-    /** @param {BoundExpression} expression */
-    const overInput = (expression) => (groups ? expression : overScan(expression));
     /** @type {Array<ColumnSchema>} */
     const schema = statement.outputs.map((output) => ({ name: output.name, type: output.type, nullable: output.nullable }));
-    const projected = statement.outputs.map((output) => plans.compile(overInput(output.expression)));
+    const projected = statement.outputs.map((output) => plans.compile(overScan(output.expression)));
     const projectedSchema = [...schema];
     const sortKeys = statement.order.map((entry) => {
         if (entry.expression === null) {
             return { column: entry.output, descending: entry.descending, nullsFirst: entry.nullsFirst };
         }
-        projected.push(plans.compile(overInput(entry.expression)));
+        projected.push(plans.compile(overScan(entry.expression)));
         projectedSchema.push({ name: '', type: entry.expression.type, nullable: true });
         return { column: projected.length - 1, descending: entry.descending, nullsFirst: entry.nullsFirst };
     });

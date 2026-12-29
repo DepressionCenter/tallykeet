@@ -161,7 +161,7 @@ test('the engine and the slow interpreter agree on every probe statement, throug
         results += comparison.results;
     }
     // A statement that the engine cannot run yet ends with the same error on both sides. That says little, so enough statements have to give a result.
-    assert.ok(results >= 81, `Only ${results} probe statements gave a result.`);
+    assert.ok(results >= 85, `Only ${results} probe statements gave a result.`);
 });
 
 test('the engine and the slow interpreter agree on 2,000 generated statements over a table of edge values', async () => {
@@ -194,6 +194,32 @@ test('the engine and the slow interpreter agree on 2,000 generated statements wi
         results += comparison.results;
     }
     assert.ok(results >= 1200, `Only ${results} of the 2,000 statements gave a result.`);
+});
+
+test('the engine and the slow interpreter agree on 1,600 generated statements with window functions', async () => {
+    let results = 0;
+    for (const [seed, joins, queries] of /** @type {Array<[number, boolean, boolean]>} */ ([[61, false, false], [62, false, false], [63, true, false], [64, true, true]])) {
+        const tables = { m: createEdgeRows(seed, 40), s: createSideRows(seed, 14) };
+        const statements = take(400, createStatementGenerator(seed, { windows: true, joins, queries }));
+        for (const part of ['ROW_NUMBER', 'LAG', 'SUM']) {
+            assert.ok(statements.some((sql) => new RegExp(`${part}[^,]* OVER `).test(sql)), `No generated statement uses ${part} with OVER.`);
+        }
+        const comparison = await compareAll(tables, statements, { everyNthAlsoAsync: 10 });
+        assertNoDifference(comparison.differing, `that seed ${seed} generated`);
+        results += comparison.results;
+    }
+    assert.ok(results >= 1350, `Only ${results} of the 1,600 statements gave a result.`);
+});
+
+test('the engine and the slow interpreter agree on windows over several batches that a filter has shortened', async () => {
+    const comparison = await compareAll({ m: createEdgeRows(71, 5000) }, [
+        'SELECT id AS id, LAG(n) OVER (PARTITION BY grp ORDER BY id) AS before FROM m WHERE n IS NOT NULL OR flag ORDER BY id',
+        'SELECT id AS id, SUM(n) OVER (PARTITION BY label, flag ORDER BY at DESC) AS total, ROW_NUMBER() OVER (PARTITION BY label, flag ORDER BY at DESC) AS place FROM m WHERE id <> 7',
+        'SELECT id AS id, SUM(5e-1) OVER (PARTITION BY x, grp) AS total, LAG(label, 3, grp) OVER (ORDER BY x DESC NULLS FIRST, id) AS before FROM m WHERE id > 1000',
+        'SELECT grp AS grp, id - LAG(id, 2) OVER (PARTITION BY flag ORDER BY id) AS gap FROM m WHERE x < 1 OR id < 9'
+    ], { everyNthAlsoAsync: 1 });
+    assertNoDifference(comparison.differing, 'over 5,000 rows');
+    assert.equal(comparison.results, 4);
 });
 
 test('the engine and the slow interpreter agree in a time zone whose clocks change', async () => {
@@ -271,11 +297,17 @@ test('the engine and the slow interpreter agree on an empty table, on hostile ke
         'SELECT x AS x FROM x WHERE 1 / x > 0 OR x = 0',
         'SELECT (2147483647 + 1) + NULL AS v',
         'SELECT 2147483647 + 1 AS v LIMIT 0',
-        'SELECT 1 / 0 AS v LIMIT 0'
+        'SELECT 1 / 0 AS v LIMIT 0',
+        'SELECT ROW_NUMBER() OVER (ORDER BY 1 + 1) AS v, SUM(1) OVER () AS w FROM nothing',
+        'SELECT n AS n, LAG("constructor", 1, \'none\') OVER (PARTITION BY "__proto__" ORDER BY "to string") AS v FROM keys',
+        'SELECT x AS x, ROW_NUMBER() OVER (PARTITION BY x ORDER BY x) AS n, SUM(x) OVER (ORDER BY x DESC NULLS FIRST) AS s, LAG(x) OVER () AS before FROM x',
+        'SELECT v AS v, SUM(v) OVER (ORDER BY v) AS s, LAG(mixed, 1, v) OVER (ORDER BY v) AS before FROM whole',
+        'SELECT LAG(1 / (x * 0), 1, 1 / 0) OVER (ORDER BY 1 / x) AS v FROM x',
+        'SELECT SUM(1 / 0) OVER () AS v LIMIT 0'
     ], { everyNthAlsoAsync: 1 });
     assertNoDifference(comparison.differing, 'over the hand-written tables');
     // Every statement but one gives a result. The one with TRUE AND fails on both sides, because TRUE does not decide AND.
-    assert.deepEqual({ compared: comparison.compared, results: comparison.results }, { compared: 23, results: 22 });
+    assert.deepEqual({ compared: comparison.compared, results: comparison.results }, { compared: 29, results: 28 });
 });
 
 /* ### The tools of the comparison ### */

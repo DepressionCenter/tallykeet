@@ -39,10 +39,10 @@ import { BATCH_ROWS, concatVectors, gather, isValid, orderBytes, orderColumnsOf,
  * Creates the function that orders two rows by one key. Text is ordered by code unit. A
  * value that is not a number (NaN) is ordered after every number, as in a comparison.
  * @param {ColumnVector} vector One of the columns that order the key values of every row. It has one array.
- * @param {SortKey} key
+ * @param {Pick<SortKey, 'descending'|'nullsFirst'>} key
  * @returns {(left: number, right: number) => number} Negative when the left row comes first, positive when the right row does, zero for a tie.
  */
-function comparatorOf(vector, key) {
+export function comparatorOf(vector, key) {
     // The column holds numbers or text, and the operators below order either kind.
     const values = /** @type {ArrayLike<any>} */ (vector.values);
     const validity = vector.validity;

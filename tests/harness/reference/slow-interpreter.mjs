@@ -46,6 +46,8 @@
 // - A subquery computes each of its columns, also one that the statement around it does not use.
 // - A subquery in an expression runs when a row first needs its answer, and at most once in a statement. Its answer
 //   then serves every row and every place that uses it. Decision record 0019 rules that.
+// - A window computes its partition and its sort keys once for each row, and every argument of each of
+//   its functions once for each row. Decision record 0020 rules that.
 // - A statement with LIMIT 0 computes nothing for any row, so no row can fail and no
 //   diagnostic counts a row.
 //
@@ -90,6 +92,7 @@ import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
  * What the interpreter keeps while it runs one statement.
  * @typedef {object} Notes
  * @property {number} zeroDivisors How many rows divided by zero, for the diagnostic.
+ * @property {number} tiedRows How many rows tie in a window whose function counts rows, for the diagnostic.
  * @property {ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>} recordsOf The rows of each table, by table name.
  * @property {Map<import('../../../src/plan/bound.js').BoundSubquery, Array<Array<Value>>>} answers The rows of each subquery in an expression that has run.
  */
@@ -485,7 +488,7 @@ function subqueryRows(subquery, notes) {
  * An aggregate that is new to the engine needs its definition here before the comparison
  * with the executor can cover it. Write the definition in the plainest way, over all the
  * values of the group at once.
- * @param {import('../../../src/plan/bound.js').BoundAggregateCall} call
+ * @param {import('../../../src/plan/bound.js').BoundAggregateCall|import('../../../src/plan/bound.js').BoundWindowCall} call
  * @param {Array<Array<Value>>} argumentRows For each row of the group, the values of the arguments of the call.
  * @returns {Value}
  * @throws {TallykeetError} With the code NUMERIC_OVERFLOW when a sum of whole numbers is outside the range of BIGINT.
@@ -576,6 +579,109 @@ function group(grouping, rows, notes) {
         });
     }
     return [...groups.values()].map((entry) => [...entry.keys, ...grouping.calls.map((call, index) => aggregate(call, entry.argumentRows[index]))]);
+}
+
+/* ### Windows ### */
+
+// The window functions whose result depends on the order of two rows that tie in the order of the window.
+const COUNTS_ROWS = new Set(['ROW_NUMBER', 'LAG']);
+
+/**
+ * Orders two rows by their sort keys.
+ * @param {ReadonlyArray<Value>} left The sort keys of the first row.
+ * @param {ReadonlyArray<Value>} right The sort keys of the second row.
+ * @param {ReadonlyArray<{descending: boolean, nullsFirst: boolean}>} placements How each key sorts.
+ * @returns {number} Negative when the first row comes first, positive when the second one does, zero when they tie.
+ */
+function orderOfKeys(left, right, placements) {
+    for (let index = 0; index < placements.length; index += 1) {
+        const a = left[index];
+        const b = right[index];
+        if (a === null || b === null) {
+            if (a !== b) {
+                return (a === null) === placements[index].nullsFirst ? -1 : 1;
+            }
+        } else {
+            const outcome = order(a, b);
+            if (outcome !== 0) {
+                return placements[index].descending ? -outcome : outcome;
+            }
+        }
+    }
+    return 0;
+}
+
+/**
+ * Computes one window function for one row, from its definition in SQL.
+ * @param {import('../../../src/plan/bound.js').BoundWindowCall} call
+ * @param {Array<{keys: Array<Value>, args: Array<Value>}>} partition The rows of the partition in the order of the window, each with the arguments of the call.
+ * @param {number} current Position of the row in the partition.
+ * @param {(row: {keys: Array<Value>}) => boolean} comesAfter Says whether a row comes after the current one and does not tie with it.
+ * @returns {Value}
+ */
+function windowValue(call, partition, current, comesAfter) {
+    switch (call.entry.name) {
+        case 'ROW_NUMBER':
+            return current + 1;
+        case 'LAG': {
+            const { args } = partition[current];
+            const offset = args.length > 1 ? args[1] : 1;
+            if (offset === null) {
+                return null;
+            }
+            const source = partition[current - Number(offset)];
+            return source !== undefined ? source.args[0] : args.length > 2 ? args[2] : null;
+        }
+        default:
+            // The frame holds every row of the partition but those that come after the current row and its peers.
+            return aggregate(call, partition.filter((row) => !comesAfter(row)).map((row) => row.args));
+    }
+}
+
+/**
+ * Adds the results of the window functions to each row, behind its other values.
+ * @param {import('../../../src/plan/bound.js').BoundWindowStep} step
+ * @param {Array<Array<Value>>} rows
+ * @param {Notes} notes
+ * @returns {Array<Array<Value>>} The same rows in the same order.
+ */
+function windowRows(step, rows, notes) {
+    /** @type {Array<Array<Value>>} */
+    const results = rows.map(() => new Array(step.calls.length).fill(null));
+    step.windows.forEach((window, windowIndex) => {
+        const calls = step.calls.map((call, position) => ({ call, position })).filter(({ call }) => call.window === windowIndex);
+        /** @type {Map<string, Array<{row: number, keys: Array<Value>, args: Array<Array<Value>>}>>} */
+        const partitions = new Map();
+        rows.forEach((values, row) => {
+            const name = groupName(window.partitionBy.map((key) => evaluate(key, values, notes)));
+            const member = {
+                row,
+                keys: window.orderBy.map((key) => evaluate(key.expression, values, notes)),
+                args: calls.map(({ call }) => call.args.map((arg) => evaluate(arg, values, notes)))
+            };
+            const partition = partitions.get(name);
+            if (partition === undefined) {
+                partitions.set(name, [member]);
+            } else {
+                partition.push(member);
+            }
+        });
+        for (const members of partitions.values()) {
+            // The sort of JavaScript keeps rows that tie in the order in which they arrived.
+            const partition = [...members].sort((left, right) => orderOfKeys(left.keys, right.keys, window.orderBy));
+            const rowsOfCalls = calls.map((_, index) => partition.map(({ keys, args }) => ({ keys, args: args[index] })));
+            partition.forEach((member, current) => {
+                const compared = (/** @type {{keys: Array<Value>}} */ other) => orderOfKeys(other.keys, member.keys, window.orderBy);
+                calls.forEach(({ call, position }, index) => {
+                    results[member.row][position] = windowValue(call, rowsOfCalls[index], current, (other) => compared(other) > 0);
+                });
+                if (calls.some(({ call }) => COUNTS_ROWS.has(call.entry.name)) && partition.some((other) => other !== member && compared(other) === 0)) {
+                    notes.tiedRows += 1;
+                }
+            });
+        }
+    });
+    return rows.map((values, row) => [...values, ...results[row]]);
 }
 
 /* ### Statements ### */
@@ -680,24 +786,7 @@ function withoutRepeats(rows) {
  */
 function orderedAndLimited(rows, query) {
     // The sort of JavaScript keeps rows that tie on every key in the order in which they arrived.
-    const sorted = [...rows].sort((left, right) => {
-        for (let index = 0; index < query.order.length; index += 1) {
-            const key = query.order[index];
-            const a = left.keys[index];
-            const b = right.keys[index];
-            if (a === null || b === null) {
-                if (a !== b) {
-                    return (a === null) === key.nullsFirst ? -1 : 1;
-                }
-            } else {
-                const outcome = order(a, b);
-                if (outcome !== 0) {
-                    return key.descending ? -outcome : outcome;
-                }
-            }
-        }
-        return 0;
-    });
+    const sorted = [...rows].sort((left, right) => orderOfKeys(left.keys, right.keys, query.order));
     return sorted.slice(query.offset, query.limit === null ? undefined : query.offset + query.limit).map((row) => row.values);
 }
 
@@ -739,6 +828,9 @@ function queryRows(query, notes) {
     if (having !== null) {
         rows = rows.filter((row) => evaluate(having, row, notes) === true);
     }
+    if (query.window !== null) {
+        rows = windowRows(query.window, rows, notes);
+    }
     const results = rows.map((row) => {
         const values = query.outputs.map((output) => evaluate(output.expression, row, notes));
         // A sort key is a column of the result or an expression of its own over the same row.
@@ -756,11 +848,14 @@ function queryRows(query, notes) {
  */
 function runBound(statement, recordsOf) {
     /** @type {Notes} */
-    const notes = { zeroDivisors: 0, recordsOf, answers: new Map() };
+    const notes = { zeroDivisors: 0, tiedRows: 0, recordsOf, answers: new Map() };
     const rows = queryRows(statement, notes);
     const diagnostics = statement.diagnostics.map((diagnostic) => ({ code: diagnostic.code, count: diagnostic.count }));
     if (notes.zeroDivisors > 0) {
         diagnostics.push({ code: DIAGNOSTIC_CODES.DIVISION_BY_ZERO, count: notes.zeroDivisors });
+    }
+    if (notes.tiedRows > 0) {
+        diagnostics.push({ code: DIAGNOSTIC_CODES.UNSTABLE_FRAME_ORDER, count: notes.tiedRows });
     }
     return {
         columns: statement.outputs.map((output) => ({ name: output.name, type: output.type.name })),

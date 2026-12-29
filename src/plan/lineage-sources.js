@@ -40,7 +40,7 @@ import { LINEAGE_KINDS, LINEAGE_ROLES } from '../core/lineage.js';
 
 // The kinds of computation from the least to the most that happens to a value on its way through a subquery.
 /** @type {Array<string>} */
-const KINDS_BY_CHANGE = [LINEAGE_KINDS.COPY, LINEAGE_KINDS.CAST, LINEAGE_KINDS.EXPRESSION, LINEAGE_KINDS.AGGREGATE];
+const KINDS_BY_CHANGE = [LINEAGE_KINDS.COPY, LINEAGE_KINDS.CAST, LINEAGE_KINDS.EXPRESSION, LINEAGE_KINDS.AGGREGATE, LINEAGE_KINDS.WINDOW];
 
 /**
  * Names the source at the start of an edge.
