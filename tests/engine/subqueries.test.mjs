@@ -314,6 +314,13 @@ test('a subquery counts the memory that it holds, and stops at the time limit an
     // The memory of a subquery that failed is free again.
     assert.deepEqual(rowsOf('SELECT COUNT(*) AS n FROM t WHERE i IN (SELECT i FROM t WHERE i > 9)', texts), [[2990]]);
 
+    // The subquery has one row, and the batch that looks for it is longer, so the lookup is what needs the memory.
+    const lookup = 'SELECT COUNT(*) AS n FROM (SELECT i IN (SELECT 0) AS hit FROM t) AS q';
+    const small = Array.from([25000, 60000], (memoryBytes) => new Database({ limits: { memoryBytes } }));
+    small.forEach((limited) => limited.register('t', Array.from({ length: 2048 }, (_, i) => ({ i }))));
+    failure(lookup, ERROR_CODES.RESOURCE_LIMIT, /memory/, undefined, small[0]);
+    assert.deepEqual(rowsOf(lookup, small[1]), [[2048]]);
+
     const rows = Array.from({ length: 60000 }, (_, i) => ({ i }));
     const long = 'SELECT i FROM m WHERE i = (SELECT COUNT(*) FROM m a CROSS JOIN m b)';
     const short = new Database({ limits: { memoryBytes: 512 * 1024 * 1024, timeMs: 100 } });

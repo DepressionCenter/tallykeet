@@ -152,7 +152,10 @@ export function createSubqueryRun(form, root, position) {
             if (rowCount === 0 || table === null) {
                 return makeVector({ name: SQL_TYPES.BOOLEAN }, result, null, length);
             }
+            // The table keeps arrays as long as the longest batch that it has met, and this batch can be longer.
+            const before = table.bytes;
             const groups = table.find([values], length);
+            hold(/** @type {ExecutionContext} */ (context), table.bytes - before);
             for (let row = 0; row < length; row += 1) {
                 if (!isValid(values.validity, row)) {
                     setNull(validity, row);
