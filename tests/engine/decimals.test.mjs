@@ -27,7 +27,7 @@ import { test } from 'node:test';
 import { converterBetween } from '../../src/core/conversions.js';
 import { readDecimalLiteral, writeDecimal } from '../../src/core/decimals.js';
 import { createTimeZone } from '../../src/core/time-zones.js';
-import { BIGINT, BOOLEAN, commonType, DATE, decimalType, DOUBLE, INTEGER, TEXT, typeText } from '../../src/core/type-rules.js';
+import { BIGINT, BOOLEAN, commonType, DATE, decimalType, DOUBLE, INTEGER, TEXT, typeText, wideningDistance } from '../../src/core/type-rules.js';
 import { Database, ERROR_CODES, TallykeetError } from '../../src/index.js';
 import { createRandom } from '../harness/lib/statement-generator.mjs';
 
@@ -162,6 +162,9 @@ test('two numeric types have a common type with room for the digits of both, up 
         assert.equal(commonType(decimalType(9, 2), other), null);
         assert.equal(commonType(other, decimalType(9, 2)), null);
     }
+    // A function that takes a DOUBLE never gets a DECIMAL, which it would read as a whole number.
+    assert.equal(wideningDistance(decimalType(9, 2), 'DOUBLE'), -1);
+    assert.equal(wideningDistance(decimalType(9, 2), 'ANY'), 0);
 });
 
 /* ### Statements ### */
@@ -201,7 +204,7 @@ test('expressions that differ only in the digits of a type or a number are not t
     assert.deepEqual(database.querySync('SELECT COUNT(1.5) AS a, COUNT(CASE WHEN id = 1 THEN 1.5 END) AS b, COUNT(CASE WHEN id = 1 THEN 0.15 END) AS c FROM t').toRows(), [{ a: 3, b: 1, c: 1 }]);
     // The group key is another conversion than the item, so the item is not grouped.
     failure('SELECT CAST(id AS DECIMAL(5, 2)) AS a FROM t GROUP BY CAST(id AS DECIMAL(5, 1))', ERROR_CODES.GROUPING_ERROR, /./);
-    failure('SELECT id + 0.15 AS a FROM t GROUP BY id + 1.5', ERROR_CODES.GROUPING_ERROR, /./);
+    failure('SELECT CASE WHEN id = 1 THEN 0.15 END AS a FROM t GROUP BY CASE WHEN id = 1 THEN 1.5 END', ERROR_CODES.GROUPING_ERROR, /./);
     assert.deepEqual(database.querySync('SELECT CAST(id AS NUMERIC(5, 1)) AS a FROM t GROUP BY CAST(id AS DECIMAL(5, 1)) ORDER BY a').toRows(), [{ a: '1.0' }, { a: '2.0' }, { a: '3.0' }]);
 });
 
@@ -221,6 +224,9 @@ test('a value that does not fit is an error only when a row needs it', () => {
     assert.deepEqual(database.querySync('SELECT 999999999999999. = 0.1 AS v FROM nothing').toRows(), []);
     assert.deepEqual(database.querySync('SELECT id FROM t WHERE id = 1 OR 999999999999999. = 0.1 AND FALSE ORDER BY id LIMIT 0').toRows(), []);
     assert.deepEqual(database.querySync('SELECT CASE WHEN id < 9 THEN 1 ELSE CASE WHEN 999999999999999. > 0.1 THEN 2 END END AS v FROM t').toRows(), [{ v: 1 }, { v: 1 }, { v: 1 }]);
+    // The second row has a DOUBLE that is no number and a DECIMAL with a fraction, and no branch converts them.
+    assert.deepEqual(database.querySync('SELECT CASE WHEN id <> 2 THEN CAST(x AS DECIMAL(5, 1)) END AS a, CASE WHEN id <> 2 THEN CAST(v AS INTEGER) END AS b FROM (SELECT id, x, CASE WHEN id = 2 THEN 1.5 ELSE 2.0 END AS v FROM t) AS q ORDER BY id').toRows(),
+        [{ a: '0.5', b: 2 }, { a: null, b: null }, { a: null, b: 2 }]);
 });
 
 test('a conversion that is refused says what to write, and never shows the value', () => {

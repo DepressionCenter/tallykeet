@@ -78,6 +78,7 @@ The binder takes the equalities between the two sides out of the condition of a 
 ### Data in the executor
 
 - A column vector holds the values of one column for a run of rows, in a typed array or an array of text. A validity bitmap marks each NULL. Decision 0001 fixes the storage of each type.
+- `src/exec/storage.js` describes the arrays of each type. An INTERVAL has three arrays, one for its months, one for its days, and one for its microseconds. A DECIMAL has one array of whole numbers, and its type says where the decimal point stands. [Decision 0016](decisions/0016-storage-of-intervals-and-decimals.md) has the rules.
 - A batch holds up to 2,048 rows as vectors of equal length. Operators exchange batches.
 - An expression is compiled once into a closure. The closure calls a loop in `src/exec/kernels.js` once for each batch. The work for each row happens inside those loops, and the engine generates no source text.
 - `CASE` and `COALESCE` compute a branch only for the rows that take it. A division in a branch that a row skips therefore reports nothing for that row.
@@ -131,6 +132,7 @@ Each of these files is written as the example for more of its kind.
 | A function of a date | An entry of `src/functions/dates.js`. A function that sets `readsLocalTime` also takes an instant and gets its local time. | None |
 | An importer for a file format | `src/addins/json-lines.js` | One line in the constructor of the `Database`. [Add an importer](how-to/add-an-importer.md) has the rules. |
 | An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | A definition in the slow interpreter, and a call in the statement generator |
+| A type of values | The entry of `INTERVAL` in `src/exec/storage.js` for a type with several arrays, or `src/core/decimals.js` for a type with parameters | `storageOf` in `src/core/type-rules.js`, the conversions in `src/core/conversions.js`, the binder, the slow interpreter, and the statement generator |
 | An operator that works one batch at a time | `src/exec/operators/filter.js` | The planner |
 | An operator that reads all of its input first | `src/exec/operators/aggregate.js` | The planner |
 | A diagnostic that counts rows | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |
@@ -158,9 +160,10 @@ Each file under `src/core` describes one kind of thing that the parts of the eng
 | `diagnostics.js` | A note that a successful query returns about its own result |
 | `lineage.js` | A record that says which source column an output column came from |
 | `calendar.js` | The arithmetic of the calendar, and the reading and writing of dates and times as text. It knows no time zone. |
-| `date-units.js` | The units of dates, such as MONTH and HOUR, and the reading of an interval |
+| `date-units.js` | The units of dates, such as MONTH and HOUR, and the reading and writing of an interval |
+| `decimals.js` | The reading, writing, and conversion of DECIMAL values |
 | `time-zones.js` | The offset of a time zone at an instant. It asks the platform through `Intl` and keeps the answers for each day. |
-| `conversions.js` | The conversions between text and the types for dates and times, and the form in which a host gets a value |
+| `conversions.js` | The conversions between types, and the form in which a host gets a value |
 | `missing-values.js` | The definition of an empty and a blank value, and the list of blank characters. [Decision 0009](decisions/0009-empty-and-blank-values.md) fixes both. |
 | `names.js` | Matching of names without regard to letter case, and the search for a close name |
 | `addins.js` | An importer, an exporter, or a connector that a host installs, and the version of that interface |

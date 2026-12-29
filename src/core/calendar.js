@@ -2,7 +2,7 @@
 // src/core/calendar.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Computes with dates, times of day, and timestamps as whole numbers, and reads and writes them as text.
 // Notes: See README file for documentation and full license information.
 //
