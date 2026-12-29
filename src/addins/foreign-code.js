@@ -149,6 +149,11 @@ export function limitWork(boundary, context, name, advice) {
         addinContext: Object.freeze({ reserve: checkedReserve(boundary, hold), check, pause }),
         // Every reading of an object of the foreign code happens inside this boundary. A property of such an object can
         // be a getter that throws, so a check outside a guarded step can fail with a foreign error as well.
-        run: (work) => boundary.guarded('worked', () => waitWithin(context, work, check))
+        run: (work) => boundary.guarded('worked', async () => {
+            const result = await waitWithin(context, work, check);
+            // Work that never paused gives no timer a chance, so the limits are checked once more before the result counts.
+            check();
+            return result;
+        })
     };
 }

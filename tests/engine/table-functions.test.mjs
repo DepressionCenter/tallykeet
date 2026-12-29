@@ -263,7 +263,20 @@ test('the iterator is closed once when the statement needs no more rows, fails, 
     database.querySync('SELECT id FROM rows_of() LIMIT 0');
     assert.deepEqual(enough.log, { read: 2 * BATCH_ROWS, closed: 2 });
 
-    // An error behind the operator closes the iterator, and so does a row that does not fit.
+    // An error behind the operator closes the iterator, and so does a row that does not fit or that cannot be read.
+    for (const row of [{ get n() { throw new Error('bad'); } }, new Proxy({}, { ownKeys() { throw new Error('bad'); } })]) {
+        let ended = 0;
+        const unreadable = new Database();
+        unreadable.registerTableFunction('BROKEN', { args: [], columns: [{ name: 'n', type: 'INTEGER' }] }, function* broken() {
+            try {
+                yield row;
+            } finally {
+                ended += 1;
+            }
+        });
+        assert.throws(() => unreadable.querySync('SELECT n FROM BROKEN() AS b'), (error) => error instanceof TallykeetError && error.code === ERROR_CODES.FUNCTION_FAILED.code);
+        assert.equal(ended, 1);
+    }
     const beside = endless();
     failure(() => databaseWith(beside.rows).querySync('SELECT 2147483647 + id AS a FROM rows_of()'), ERROR_CODES.NUMERIC_OVERFLOW);
     assert.equal(beside.log.closed, 1);

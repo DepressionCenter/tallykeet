@@ -635,6 +635,27 @@ test('a registration keeps to the limits of the session, and a source that was a
 
 /* ### Connectors ### */
 
+test('a registration that passes its time limit without a pause adds no table and closes the source', async () => {
+    const database = new Database({ limits: { timeMs: 30 } });
+    /** Works on the calling thread for longer than the limit. */
+    const work = () => {
+        const end = performance.now() + 60;
+        while (performance.now() < end) { /* No pause, so no timer can fire. */ }
+    };
+    const { source, log } = createAsyncSource([{ id: 1 }]);
+    const { describe } = source;
+    const slow = { ...source, describe: () => { work(); return describe(); } };
+    await failure(() => database.registerSource('t', slow), ERROR_CODES.RESOURCE_LIMIT, /registration of the table "t" ran longer than the time limit of 30/);
+    await settle();
+    assert.equal(log.closed, 1);
+    assert.equal(database.querySync('SHOW TABLES').rowCount, 0);
+    const { addin } = createMockConnector('remote', { t: [{ id: 1 }] });
+    const install = addin.install.bind(addin);
+    database.use({ ...addin, install: (registry) => install({ ...registry, connector: (connector) => registry.connector({ ...connector, describe: async (relation) => { work(); return connector.describe?.(relation); } }) }) }, { grants: ['network'] });
+    await failure(() => database.registerSource('t', { connector: 'remote' }), ERROR_CODES.RESOURCE_LIMIT, /time limit/);
+    assert.equal(database.querySync('SHOW TABLES').rowCount, 0);
+});
+
 test('a relation of a connector is read by its schema name and joins with a local table', async () => {
     const visits = Array.from({ length: 4000 }, (_, id) => ({ id, participant: `P${id % 4}`, score: id % 7 === 0 ? null : id }));
     const { addin, log } = createMockConnector('warehouse', { visits, Notes: [{ id: 1, note: 'x' }] });

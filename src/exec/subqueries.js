@@ -299,7 +299,7 @@ export function missingSubquery(expressions, runs, batch, context) {
 /**
  * Creates the operator that runs the subqueries which the operator above it needs for its rows. It hands on every batch unchanged.
  * @param {Operator} input The operator that supplies the rows.
- * @param {ReadonlyArray<CompiledExpression>} expressions Every expression that the operator above computes over these rows, in its order.
+ * @param {ReadonlyArray<CompiledExpression>} expressions Every expression that the operator above computes over these rows and that a trial may compute, in its order.
  * @param {ReadonlyArray<SubqueryRun>} runs The subqueries that the expressions read.
  * @returns {Operator}
  */
