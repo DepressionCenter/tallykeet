@@ -24,7 +24,7 @@
 // for a text that does not name a value of the type. CAST turns that answer into an error,
 // and TRY_CAST turns it into NULL. Decision 0013 has the rules.
 
-import { joinDateAndTime, MICROS_PER_DAY, millisecondsOf, readDate, readDateAndTime, readTime, writeDate, writeOffset, writeTime, writeTimestamp } from './calendar.js';
+import { joinDateAndTime, MICROS_PER_DAY, millisecondsOf, readDate, readDateAndTime, readTime, staysExact, writeDate, writeOffset, writeTime, writeTimestamp } from './calendar.js';
 import { ERROR_CODES, TallykeetError } from './errors.js';
 import { SQL_TYPES } from './types.js';
 
@@ -79,7 +79,11 @@ export function converterBetween(from, to, zone) {
                 if (read === undefined || written === undefined) {
                     return undefined;
                 }
-                return read.offset === undefined ? zone.toInstant(written) : written - read.offset;
+                if (read.offset === undefined) {
+                    return zone.toInstant(written);
+                }
+                const instant = written - read.offset;
+                return staysExact(instant) ? instant : undefined;
             };
         case `${DATE} to ${TIMESTAMP}`:
             return startOfDay;

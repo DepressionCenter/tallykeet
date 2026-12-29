@@ -25,7 +25,7 @@
 // nobody has checked. Nothing that an importer returns is trusted: the schema, every
 // batch, and every value are checked here, and the engine keeps its own copy.
 
-import { END_DAY, FIRST_DAY, MICROS_PER_DAY } from '../core/calendar.js';
+import { END_DAY, FIRST_DAY, MICROS_PER_DAY, staysExact } from '../core/calendar.js';
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { MAX_EXACT_BIGINT, storageOf, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
@@ -447,7 +447,7 @@ function isStoredTime(typeName, value) {
         return Number.isInteger(value) && value >= 0 && value < MICROS_PER_DAY;
     }
     const unit = typeName === SQL_TYPES.DATE ? 1 : MICROS_PER_DAY;
-    return Number.isInteger(value) && value >= FIRST_DAY * unit && value < END_DAY * unit;
+    return Number.isInteger(value) && value >= FIRST_DAY * unit && value < END_DAY * unit && staysExact(value);
 }
 
 /**
@@ -488,7 +488,7 @@ function checkValues(vector, column, wrong) {
             case SQL_TYPES.TIMESTAMP:
             case SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE:
                 if (!isStoredTime(column.type.name, /** @type {number} */ (value))) {
-                    throw wrong(`of the type ${column.type.name} with a value that names no date or time in the years 1 to 9999.`);
+                    throw wrong(`of the type ${column.type.name} with a value that names no date or time in the years 1 to 9999, or one that the engine cannot keep exactly.`);
                 }
                 break;
             default:

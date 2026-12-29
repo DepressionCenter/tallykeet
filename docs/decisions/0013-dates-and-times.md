@@ -30,7 +30,7 @@ Mixing the two gives wrong days without any error. An evening visit in Detroit f
 #### Values from a host
 
 1. A JavaScript `Date` in a registered object or in a parameter is a TIMESTAMP WITH TIME ZONE.
-2. A `Date` that is not valid, or that lies outside the years 1 to 9999, is an error that names the column or the parameter. The engine does not turn it into NULL, because a wrong date usually shows a defect in the code that made it.
+2. A `Date` that is not valid, or that lies outside the years 1 to 9999, is an error that names the column or the parameter. So is a `Date` whose milliseconds the engine cannot keep exactly, which can happen only after the year 4253. The engine does not turn it into NULL, because a wrong date usually shows a defect in the code that made it.
 3. Text stays TEXT when a table is registered, also when it looks like a date. A statement converts it.
 
 #### Values for a host
@@ -44,7 +44,7 @@ Mixing the two gives wrong days without any error. An evening visit in Detroit f
 7. `CAST(x AS type)` and `x::type` convert a value. A text that does not name a value of the type is an error with the code `TK3002`. `TRY_CAST` gives NULL in that case.
 8. The engine reads text only in the forms of ISO 8601. A date is `YYYY-MM-DD`. A time is `HH:MM`, with optional seconds and up to six digits of a fraction. A space or a `T` stands between a date and a time. An offset from UTC is `Z`, `+HH`, `+HHMM`, or `+HH:MM`. Spaces at both ends are left out. Any other form is refused, because `03/04/2026` means two different days in two countries.
 9. A text with an offset is read only as a TIMESTAMP WITH TIME ZONE. DuckDB and PostgreSQL ignore the offset when they read such a text as a TIMESTAMP, and that can move a value to another day.
-10. A text with a fraction finer than a microsecond is refused, unless the extra digits are zero. A text is also refused when a number cannot hold the value exactly. Whole microseconds are exact from the year 1685 to the year 2255, and whole seconds are exact for all years from 1 to 9999.
+10. A text with a fraction finer than a microsecond is refused, unless the extra digits are zero. A text is also refused when a number cannot hold the value exactly in every time zone, so that no later conversion loses a digit. Whole microseconds are exact from the year 1685 to the year 2255, and whole seconds are exact for all years from 1 to 9999.
 11. A conversion between an instant and a DATE, a TIME, or a TIMESTAMP uses the time zone of the session, which the host sets with the option `timeZone`. The default is UTC.
 12. When the clocks go back, they show an hour twice. A local time in that hour means the second one. When the clocks go forward, they skip an hour. A local time in that hour is read with the offset from before the change, so 02:30 becomes 03:30. DuckDB and PostgreSQL follow the same two rules.
 

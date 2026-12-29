@@ -32,6 +32,7 @@ export const MICROS_PER_SECOND = 1000000;
 export const MICROS_PER_DAY = 86400000000;
 export const SECONDS_PER_DAY = 86400;
 const MICROS_PER_MILLISECOND = 1000;
+const MILLISECONDS_PER_DAY = 86400000;
 
 // The first and the last year that a date can have when it enters the engine.
 export const MIN_YEAR = 1;
@@ -101,17 +102,27 @@ export function dateOf(days) {
 }
 
 /**
+ * Says whether a count of microseconds stays exact when a time zone moves it. The engine stores a timestamp or an
+ * instant only when it does, so that no conversion between the two ever loses a digit.
+ * @param {number} micros
+ * @returns {boolean} False when a value less than one day away would need more digits than a number has.
+ */
+export function staysExact(micros) {
+    return micros + MICROS_PER_DAY - MICROS_PER_DAY === micros && micros - MICROS_PER_DAY + MICROS_PER_DAY === micros;
+}
+
+/**
  * Joins a date and a time of day.
  * @param {number} days
- * @param {number} micros Microseconds since midnight. The number may lie outside the day.
+ * @param {number} micros Whole microseconds since midnight, below one day.
  * @returns {number|undefined} Microseconds since 1970-01-01, or undefined when a number cannot hold them exactly.
  */
 export function joinDateAndTime(days, micros) {
-    // The start of a day is a multiple of 8192, so it stays exact for every year. The time can lose
+    // The start of a day is a multiple of 8192, so it is exact for every year. The time can lose
     // its last digits far from 1970: every microsecond is exact from 1685 to 2255 only.
     const midnight = days * MICROS_PER_DAY;
     const joined = midnight + micros;
-    return joined - midnight === micros ? joined : undefined;
+    return joined - midnight === micros && staysExact(joined) ? joined : undefined;
 }
 
 /* ### Reading text ### */
@@ -340,8 +351,8 @@ export function writeOffset(seconds) {
  * Reads the instant that a JavaScript Date holds. It works for a Date of another frame, and it runs no code of the
  * object, because it uses the method of the Date class and not a method of the object.
  * @param {object} value Any object.
- * @returns {number|null|undefined} Microseconds since 1970-01-01 UTC, null for a Date that is not valid or lies
- *     outside the years 1 to 9999, or undefined for an object that is not a Date.
+ * @returns {number|null|undefined} Microseconds since 1970-01-01 UTC, null for a Date that the engine cannot store,
+ *     or undefined for an object that is not a Date. UNSTORABLE_DATE says which dates the engine cannot store.
  */
 export function microsOfDate(value) {
     /** @type {number} */
@@ -357,12 +368,20 @@ export function microsOfDate(value) {
 
 /**
  * @param {number} milliseconds Milliseconds since 1970-01-01 UTC. A fraction of a microsecond is cut off.
- * @returns {number|null} The microseconds, or null for a number that is not finite or lies outside the years 1 to 9999.
+ * @returns {number|null} The microseconds, or null for a number that is not finite, that lies outside the years 1 to
+ *     9999, or whose microseconds a number cannot hold exactly.
  */
 export function microsOfMilliseconds(milliseconds) {
-    const micros = Math.floor(milliseconds * MICROS_PER_MILLISECOND);
-    return micros >= FIRST_MICROS && micros < END_MICROS ? micros : null;
+    const days = Math.floor(milliseconds / MILLISECONDS_PER_DAY);
+    if (!(days >= FIRST_DAY && days < END_DAY)) {
+        return null;
+    }
+    // The day is split off first, because the product of a large count and 1000 can round.
+    return joinDateAndTime(days, Math.floor((milliseconds - days * MILLISECONDS_PER_DAY) * MICROS_PER_MILLISECOND)) ?? null;
 }
+
+// The dates that microsOfDate refuses, as an error message names them. Every millisecond is exact until the year 4253.
+export const UNSTORABLE_DATE = 'that is not valid, lies outside the years 1 to 9999, or lies after the year 4253 and has milliseconds that the engine cannot keep exactly';
 
 /**
  * @param {number} micros
@@ -375,5 +394,3 @@ export function millisecondsOf(micros) {
 // The first day that a value can have, and the day after the last one.
 export const FIRST_DAY = daysOf(MIN_YEAR, 1, 1);
 export const END_DAY = daysOf(MAX_YEAR + 1, 1, 1);
-const FIRST_MICROS = FIRST_DAY * MICROS_PER_DAY;
-const END_MICROS = END_DAY * MICROS_PER_DAY;

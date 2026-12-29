@@ -415,6 +415,7 @@ test('an importer that returns something other than its schema says is an error 
         ['day', () => sourceOf([{ name: 'd', type: { name: 'DATE' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'DATE' }, length: 1, values: Int32Array.of(2932897), validity: null }] }]), /of the type DATE with a value that names no date or time in the years 1 to 9999/],
         ['clock', () => sourceOf([{ name: 'd', type: { name: 'TIME' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'TIME' }, length: 1, values: Float64Array.of(86400000000), validity: null }] }]), /of the type TIME with a value/],
         ['moment', () => sourceOf([{ name: 'd', type: { name: 'TIMESTAMP' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'TIMESTAMP' }, length: 1, values: Float64Array.of(NaN), validity: null }] }]), /of the type TIMESTAMP with a value/],
+        ['digits', () => sourceOf([{ name: 'd', type: { name: 'TIMESTAMP' }, nullable: false }], [{ length: 1, columns: [{ type: { name: 'TIMESTAMP' }, length: 1, values: Float64Array.of(2 ** 53 - 1), validity: null }] }]), /or one that the engine cannot keep exactly/],
         ['noschema', () => ({ describe: async () => SECRET, scan: async () => ({}) }), /stated no list of columns/],
         ['nosource', () => SECRET, /returned no source/],
         // A property of an importer's object can be a getter that throws.

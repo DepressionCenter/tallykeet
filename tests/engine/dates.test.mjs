@@ -86,14 +86,44 @@ test('a text is read as a date or a time only in the forms of ISO 8601', () => {
 test('a timestamp that the engine cannot hold to the last digit is not read', () => {
     // A number holds every microsecond until 2255. After that it still holds whole seconds, so the last day of the calendar works.
     assert.equal(valueOf("CAST(TIMESTAMP '9999-12-31 23:59:59' AS TEXT)"), '9999-12-31 23:59:59');
-    assert.equal(valueOf("TRY_CAST('2255-06-05 23:47:34.740991' AS TIMESTAMP)"), '2255-06-05 23:47:34.740991');
+    assert.equal(valueOf("TRY_CAST('2255-06-04 23:47:34.740991' AS TIMESTAMP)"), '2255-06-04 23:47:34.740991');
+    // A value less than one day before that limit could pass it in another time zone, so it is not read either.
+    assert.equal(valueOf("TRY_CAST('2255-06-05 23:47:34.740991' AS TIMESTAMP)"), null);
+    assert.equal(valueOf("TRY_CAST('2255-06-05 23:47:34.740991-01' AS TIMESTAMP WITH TIME ZONE)"), null);
+    assert.equal(valueOf("TRY_CAST('2255-06-04 23:47:34.740991-15:00' AS TIMESTAMP WITH TIME ZONE)"), null);
     // The last microsecond of a day belongs to that day, also where a number has no digit left to spare.
-    for (const day of ['1700-02-28', '1969-12-31', '2199-12-31', '2255-06-04']) {
+    for (const day of ['1700-02-28', '1969-12-31', '2199-12-31', '2255-06-03']) {
         assert.equal(valueOf(`CAST(CAST(TIMESTAMP '${day} 23:59:59.999999' AS DATE) AS TEXT) || ' ' || CAST(CAST(TIMESTAMP '${day} 23:59:59.999999' AS TIME) AS TEXT)`), `${day} 23:59:59.999999`);
     }
     assert.equal(valueOf("CAST(TIMESTAMP '9999-12-31 23:59:59' AS DATE)"), '9999-12-31');
     assert.equal(valueOf("TRY_CAST('2300-01-01 00:00:00.000001' AS TIMESTAMP)"), null);
     assert.equal(valueOf("TRY_CAST('1600-01-01 00:00:00.000001Z' AS TIMESTAMP WITH TIME ZONE)"), null);
+});
+
+test('no conversion between an instant and a local time loses a microsecond, wherever a number begins to round', () => {
+    // The counts stand close to the powers of two at which a number holds one digit less. The expected text comes from exact whole numbers.
+    const instants = [53, 54, 55, 56, 57].flatMap((power) => [-1, 1].flatMap((sign) => [-90000, -50000, -3600, -1, 0, 1, 3600, 50000, 90000].flatMap((seconds) =>
+        [0n, 1n, 2n, 4n, 8n, 16n].map((micros) => BigInt(sign) * 2n ** BigInt(power) + BigInt(seconds) * 1000000n + micros))));
+    const textOf = (/** @type {bigint} */ micros) => {
+        const second = (micros - (((micros % 1000000n) + 1000000n) % 1000000n)) / 1000000n;
+        const fraction = String(micros - second * 1000000n).padStart(6, '0').replace(/0+$/, '');
+        return new Date(Number(second) * 1000).toISOString().slice(0, 19).replace('T', ' ') + (fraction === '' ? '' : `.${fraction}`);
+    };
+    const sql = 'SELECT TRY_CAST($1 AS TIMESTAMPTZ)::TIMESTAMP::TEXT AS there, TRY_CAST($1 AS TIMESTAMPTZ)::TIMESTAMP::TIMESTAMPTZ::TIMESTAMP::TEXT AS again';
+    let read = 0;
+    for (const timeZone of ['Asia/Tokyo', 'Etc/GMT+12', 'Pacific/Kiritimati']) {
+        const database = new Database({ timeZone });
+        const zone = createTimeZone(timeZone);
+        for (const instant of instants.filter((micros) => micros > -62135596800000000n)) {
+            const row = database.querySync(sql, [`${textOf(instant)}Z`]).toRows()[0];
+            const local = instant + BigInt(zone.offsetAt(Number(instant))) * 1000000n;
+            if (row.there !== null) {
+                read += 1;
+                assert.deepEqual(row, { there: textOf(local), again: textOf(local) }, `${timeZone} ${instant}`);
+            }
+        }
+    }
+    assert.ok(read > 300, `Only ${read} instants were read.`);
 });
 
 test('a text that names no date is an error with a position and a next step, and the message never repeats the text', () => {
@@ -152,12 +182,16 @@ test('a Date of another script context works, no method of the object runs, and 
 
 test('a Date that is not valid is an error that names the column', () => {
     const database = new Database();
-    for (const at of [new Date(NaN), new Date('north'), new Date(8.64e15), new Date(Date.UTC(0, 0, 1) - 1e14)]) {
+    for (const at of [new Date(NaN), new Date('north'), new Date(8.64e15), new Date(Date.UTC(0, 0, 1) - 1e14), new Date('9999-01-01T00:00:00.002Z')]) {
         const error = failure(() => database.register('visits', [{ at: new Date(0) }, { at }]), ERROR_CODES.SOURCE_FAILED,
-            /^The column "at" of the table "visits" holds a JavaScript Date that is not valid or lies outside the years 1 to 9999\.$/);
+            /^The column "at" of the table "visits" holds a JavaScript Date that is not valid, lies outside the years 1 to 9999, or lies after the year 4253/);
         assert.match(String(error.suggestion), /Use null/);
     }
     assert.equal(database.unregister('visits'), false);
+    // Whole seconds are exact for every year, and milliseconds until the year 4253.
+    for (const text of ['9999-12-31T23:59:59.000Z', '4252-12-31T23:59:59.999Z', '0001-01-01T00:00:00.001Z']) {
+        assert.deepEqual(database.querySync('SELECT ? AS at', [new Date(text)]).toRows(), [{ at: new Date(text) }]);
+    }
 });
 
 test('a Date is accepted as a parameter, and a text parameter next to a date is read as a date', () => {

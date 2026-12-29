@@ -20,7 +20,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { microsOfDate } from '../core/calendar.js';
+import { microsOfDate, UNSTORABLE_DATE } from '../core/calendar.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { suggestNames } from '../core/names.js';
 import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, TIMESTAMP_WITH_TIME_ZONE } from '../core/type-rules.js';
@@ -80,7 +80,7 @@ function constantOf(key, value) {
         case 'object': {
             const instant = microsOfDate(value);
             if (instant === null) {
-                throw invalid(`The value of ${labelOf(key)} is a JavaScript Date that is not valid or lies outside the years 1 to 9999.`, 'Pass null when there is no date.');
+                throw invalid(`The value of ${labelOf(key)} is a JavaScript Date ${UNSTORABLE_DATE}.`, 'Pass null when there is no date.');
             }
             if (instant !== undefined) {
                 return constant(instant, TIMESTAMP_WITH_TIME_ZONE);

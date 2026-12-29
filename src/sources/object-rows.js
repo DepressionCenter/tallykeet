@@ -21,7 +21,7 @@
 // limitations under the License.
 
 
-import { microsOfDate } from '../core/calendar.js';
+import { microsOfDate, UNSTORABLE_DATE } from '../core/calendar.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, TIMESTAMP_WITH_TIME_ZONE } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
@@ -40,7 +40,7 @@ import { allocateValues, BATCH_ROWS, createValidity, makeVector, setNull, sliceV
  * @property {number} fractions Rows that hold any other number, including NaN, the infinities, and negative zero.
  * @property {number} texts Rows that hold a text value.
  * @property {number} instants Rows that hold a JavaScript Date.
- * @property {number} badDates Rows that hold a Date that is not valid or lies outside the years 1 to 9999.
+ * @property {number} badDates Rows that hold a Date that the engine cannot store, as UNSTORABLE_DATE describes them.
  * @property {string} unsupported A kind of value in this column that the engine cannot store yet, or an empty string.
  */
 
@@ -106,7 +106,7 @@ function countValue(profile, value) {
  * @returns {SqlType}
  * @throws {TallykeetError} With the code NOT_IMPLEMENTED for a column that holds a kind of
  *     value without storage, or values of more than one kind, and with the code SOURCE_FAILED for
- *     a column with a JavaScript Date that is not valid.
+ *     a column with a JavaScript Date that the engine cannot store.
  */
 function typeOfProfile(profile, tableName) {
     if (profile.unsupported !== '') {
@@ -116,7 +116,7 @@ function typeOfProfile(profile, tableName) {
     }
     if (profile.badDates > 0) {
         throw new TallykeetError(ERROR_CODES.SOURCE_FAILED,
-            `The column "${profile.name}" of the table "${tableName}" holds a JavaScript Date that is not valid or lies outside the years 1 to 9999.`,
+            `The column "${profile.name}" of the table "${tableName}" holds a JavaScript Date ${UNSTORABLE_DATE}.`,
             { suggestion: 'Use null in a row that has no date, and correct the code that creates the dates.' });
     }
     const numbers = profile.integers + profile.wholeNumbers + profile.fractions;
