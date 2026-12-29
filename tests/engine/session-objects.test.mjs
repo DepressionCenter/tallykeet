@@ -27,8 +27,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { planChange } from '../../src/catalog/changes.js';
 import { createCatalog } from '../../src/catalog/memory-catalog.js';
 import { BIGINT, DOUBLE, INTEGER, NULL_TYPE, TEXT } from '../../src/core/type-rules.js';
+import { createTimeZone } from '../../src/core/time-zones.js';
 import { createExecutionContext } from '../../src/exec/driver.js';
 import { createChangeCollector, createRowStore } from '../../src/exec/stored-rows.js';
 import { BATCH_ROWS, createValidity, makeVector, setNull, valueAt, vectorBytes } from '../../src/exec/vectors.js';
@@ -257,6 +259,37 @@ test('a request to cancel and the time limit still count after the last row arri
     };
     assert.throws(finish(controller.signal, () => controller.abort()), errorWith(CANCELLED, /./));
     assert.throws(finish(undefined, () => { elapsed = 51; }), errorWith(RESOURCE_LIMIT, /time limit/));
+});
+
+test('the limits are checked directly before the catalog changes, after every view was read again', () => {
+    const catalog = createCatalog();
+    /** @type {Array<string>} */
+    const events = [];
+    const watched = Object.fromEntries(Object.entries(catalog).map(([name, method]) => [name, (/** @type {Array<any>} */ ...values) => {
+        events.push(name);
+        return /** @type {any} */ (method)(...values);
+    }]));
+    const environment = { catalog: /** @type {any} */ (watched), functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0 };
+    const change = (/** @type {string} */ sql) => planChange(/** @type {any} */ (parseStatement(sql).statement), environment);
+    const none = { batches: [], rowCount: 0 };
+    change('CREATE TABLE t AS SELECT 1 AS a').apply(none, () => {});
+    change('CREATE VIEW v AS SELECT a FROM t').apply(null, () => {});
+    change('CREATE TABLE alone AS SELECT 1 AS a').apply(none, () => {});
+    for (const [sql, stored, last] of /** @type {Array<[string, any, string]>} */ ([
+        ['CREATE OR REPLACE TABLE t AS SELECT 2 AS a', none, 'put'], ['CREATE OR REPLACE VIEW v AS SELECT a + 1 AS a FROM t', null, 'put'], ['DROP TABLE alone', null, 'remove']
+    ])) {
+        const { apply } = change(sql);
+        const before = catalog.list({});
+        events.length = 0;
+        assert.throws(() => apply(stored, () => {
+            events.push('limits');
+            throw new Error('stop');
+        }), /stop/);
+        assert.equal(events.at(-1), 'limits', sql);
+        assert.deepEqual(catalog.list({}), before, sql);
+        apply(stored, () => events.push('limits'));
+        assert.deepEqual(events.slice(-2), ['limits', last], sql);
+    }
 });
 
 test('a change is checked again at the moment at which it is applied, because other statements run in between', async () => {

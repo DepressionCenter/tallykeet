@@ -127,9 +127,12 @@ export function createChangeCollector(change, context, checkSession) {
         finish(diagnostics) {
             const stored = store === null ? null : store.finish();
             // From here on nothing pauses, so a request to cancel comes either before the change or after it.
-            checkStatement(context);
-            checkSession();
-            return { columns: [], rowCount: 0, diagnostics, change: change.apply(stored), toRows: () => [], toColumns: () => ({}) };
+            const check = () => {
+                checkStatement(context);
+                checkSession();
+            };
+            check();
+            return { columns: [], rowCount: 0, diagnostics, change: change.apply(stored, check), toRows: () => [], toColumns: () => ({}) };
         }
     };
 }

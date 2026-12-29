@@ -53,8 +53,9 @@ import { createColumnBatchSource } from '../sources/column-batches.js';
  * @property {string} name The name of the object.
  * @property {(import('../plan/bound.js').BoundQuery)|null} query The query that the statement holds, or null.
  * @property {Array<import('../core/columns.js').ColumnSchema>|null} columns The columns of the rows to store, or null for a statement that stores no rows.
- * @property {(stored: {batches: Array<import('../core/columns.js').Batch>, rowCount: number}|null) => StatementChange} apply
- *     Checks the change again and applies it. An error leaves the catalog as it was.
+ * @property {(stored: {batches: Array<import('../core/columns.js').Batch>, rowCount: number}|null, checkLimits: () => void) => StatementChange} apply
+ *     Checks the change again and applies it. It calls checkLimits directly before the catalog changes, because binding many views again
+ *     takes time. An error leaves the catalog as it was.
  */
 
 // The most names of views that one message lists.
@@ -255,11 +256,12 @@ function planCreate(statement, environment) {
         name: target.name,
         query: planned.query,
         columns: isTable ? columns : null,
-        apply(stored) {
+        apply(stored, checkLimits) {
             const { existing, entry } = describe(isTable ? planned.query : null);
             if (stored !== null) {
                 entry.source = createColumnBatchSource(columns, stored.batches, stored.rowCount);
             }
+            checkLimits();
             catalog.put(entry);
             return { action: existing === undefined ? 'created' : 'replaced', kind: entry.kind, name: entry.name, revision: entry.revision, rowCount: stored === null ? null : stored.rowCount };
         }
@@ -309,11 +311,12 @@ function planDrop(statement, { catalog }) {
         name,
         query: null,
         columns: null,
-        apply() {
+        apply(stored, checkLimits) {
             const existing = find();
             if (existing === undefined) {
                 return { action: 'none', kind, name, revision: null, rowCount: null };
             }
+            checkLimits();
             catalog.remove(existing.name, existing.schema);
             return { action: 'dropped', kind, name: existing.name, revision: null, rowCount: null };
         }

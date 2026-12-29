@@ -29,7 +29,7 @@ Sections 7.5, 8.2, and 8.4 of the specification describe the session catalog. Th
 
 1. A statement that changes the session returns a result with no columns and no rows. The property `change` of the result says what happened: the action, the kind and the name of the object, its revision, and the number of stored rows. The property is `null` for every other statement. The number of stored rows is not in `rowCount`, because `rowCount` always equals the number of rows that `toRows()` returns.
 2. The engine collects all rows first and changes the catalog in one last step. A statement that fails, passes a limit, or is cancelled therefore leaves the session as it was. Section 8.2 of the specification requires this.
-3. The engine checks a change before the statement runs and again just before the last step. Other statements can run while an asynchronous statement pauses, and one of them can take the name or drop a table.
+3. The engine checks a change before the statement runs and again just before the last step. Other statements can run while an asynchronous statement pauses, and one of them can take the name or drop a table. The second check reads every view over the object again, so the limits of the statement are checked once more after it.
 4. `describe` and `explain` check such a statement and change nothing.
 
 #### Tables
