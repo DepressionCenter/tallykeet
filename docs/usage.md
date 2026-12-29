@@ -13,7 +13,7 @@ See <https://www.gnu.org/licenses/fdl-1.3.html>. See README for full license inf
 
 ### Summary
 
-This page shows you how to register data, run an SQL statement, and read the result with the parts of Tallykeet that exist today. The engine runs a `SELECT` over tables, joins, and subqueries. It is for developers who embed the engine in an application and for contributors who test it.
+This page shows you how to register data, run an SQL statement, and read the result with the parts of Tallykeet that exist today. The engine runs queries over tables, joins, and subqueries. It is for developers who embed the engine in an application and for contributors who test it.
 
 ### Requirements
 
@@ -163,8 +163,8 @@ These statements return rows like any other query, and none of them reads the da
 | `SHOW TABLES` | The tables, with the number of columns and rows |
 | `SHOW FUNCTIONS` | The functions, with their arguments and their review status |
 | `DESCRIBE readings` | The columns of a table, with their types |
-| `DESCRIBE SELECT ...` | The columns that a statement returns |
-| `EXPLAIN SELECT ...` | The steps in which the engine runs a statement |
+| `DESCRIBE SELECT ...` | The columns that a query returns |
+| `EXPLAIN SELECT ...` | The steps in which the engine runs a query |
 
 ```js
 const plan = database.explain('SELECT participant, AVG(steps) AS mean FROM readings WHERE day > ? GROUP BY participant', { params: [0] });
@@ -205,13 +205,15 @@ The engine reports three diagnostics today.
 
 The parser accepts the parts below. The single-table probes in the test harness compare each of them with a reference database.
 
-- `SELECT` with expressions, aliases, `*`, and a table name before `*`
+- `SELECT` and `SELECT DISTINCT` with expressions, aliases, `*`, and a table name before `*`
+- `UNION` and `UNION ALL` between two queries, with parentheses
 - `FROM` with tables, subqueries, and joins of the types `INNER`, `LEFT`, `RIGHT`, `FULL`, and `CROSS`, with `ON` or `USING`, or no `FROM`
-- `WITH` before a `SELECT`, without `RECURSIVE`
+- `WITH` before a query, without `RECURSIVE`
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` with `ASC`, `DESC`, `NULLS FIRST`, and `NULLS LAST`, `LIMIT`, and `OFFSET`
 - The operators `+`, `-`, `*`, `/`, `||`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, and `NOT`
-- `IS NULL`, `IS NOT NULL`, `IN` and `NOT IN` with a list of values, and `CASE WHEN`
 - Numbers with a decimal point such as `12.50`, and `CAST`, `TRY_CAST`, and `::` between `DECIMAL(9, 2)` and `INTEGER`, `DOUBLE`, or `TEXT`
+- `IS NULL`, `IS NOT NULL`, `IN` and `NOT IN` with a list of values or a subquery, and `CASE WHEN`
+- A subquery that stands for one value, and `EXISTS`, when the subquery uses no column of the query around it
 - Dates and times such as `DATE '2026-12-31'`, and `CAST`, `TRY_CAST`, and `::` between text and the types for dates and times
 - `CURRENT_DATE`, `CURRENT_TIMESTAMP`, `TODAY()`, and `NOW()`
 - Adding to a date with `INTERVAL '3' MONTH`, `DATEADD`, or a whole number of days, and one date or timestamp minus another
@@ -226,7 +228,7 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - Parameters, in place of a value and after `LIMIT` and `OFFSET`
 - `SHOW TABLES`, `SHOW FUNCTIONS`, `DESCRIBE`, and `EXPLAIN`
 
-Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Subqueries outside `FROM`, `UNION`, window functions, `DISTINCT`, `LIKE`, the multiplication of DECIMAL values, and `CAST` between a DOUBLE and text are among the parts that are not built.
+Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Subqueries that use a column of the query around them, `INTERSECT`, `EXCEPT`, window functions, `DISTINCT` inside an aggregate, `LIKE`, the multiplication of DECIMAL values, and `CAST` between a DOUBLE and text are among the parts that are not built.
 
 ### Combine tables
 
@@ -253,10 +255,40 @@ console.log(result.toRows());
 - `USING (id)` joins on a column that both tables have, and `SELECT *` then returns that column once.
 - Put a condition on the right table of a `LEFT JOIN` after `ON`. In `WHERE` it also removes the rows without a partner.
 - When two tables have a column of the same name, write the table in front of it, such as `p.id`. `SELECT *` over two such columns is an error, because a row object can hold only one of them.
-- A join without an equality between the two tables compares every row with every row. That is slow for large tables.
+- A join without an equality between the two tables compares every row with every row. That is slow for large tables. An equality after `ON` always avoids it, and one in `WHERE` avoids it in most statements.
 - The parts of a statement may nest at most 200 deep, and a statement may read at most 1,000 tables and subqueries.
 
 [Decision 0015](decisions/0015-relations-in-from.md) has the full rules.
+
+### Combine queries and use subqueries
+
+`UNION ALL` returns the rows of two queries together. `UNION` also removes repeated rows, and so does `SELECT DISTINCT` for one query. A query in parentheses can stand for one value, for the list of `IN`, or after `EXISTS`.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+database.register('clinic', [{ id: 1, score: 5 }, { id: 1, score: 8 }, { id: 2, score: 3 }]);
+database.register('home', [{ id: 2, score: 9 }, { id: 3, score: 4 }]);
+console.log(database.querySync('SELECT id FROM clinic UNION SELECT id FROM home ORDER BY id').toRows());
+// [ { id: 1 }, { id: 2 }, { id: 3 } ]
+console.log(database.querySync(`
+    SELECT id, score - (SELECT AVG(score) FROM home) AS difference
+    FROM clinic
+    WHERE id NOT IN (SELECT id FROM home)
+    ORDER BY score
+`).toRows());
+// [ { id: 1, difference: -1.5 }, { id: 1, difference: 1.5 } ]
+```
+
+- Both queries of a `UNION` need the same number of columns, and the columns are combined by position. The first query gives them their names.
+- `ORDER BY` and `LIMIT` at the end belong to the whole `UNION`. Put a query in parentheses to give it its own.
+- `UNION ALL` is faster and needs less memory. Use it when no row can repeat.
+- A subquery that stands for one value ends the statement with the error code `TK4001` when it returns more than one row. It gives NULL when it returns none.
+- `NOT IN` returns no row when the subquery holds a NULL, because the missing value could be the one you look for. Add `WHERE id IS NOT NULL` to the subquery.
+- A subquery cannot use a column of the query around it yet. Compute the values for every key in a subquery in `FROM`, and join it.
+
+[Decision 0019](decisions/0019-set-operations-and-subqueries.md) has the full rules.
 
 ### Work with dates and times
 
