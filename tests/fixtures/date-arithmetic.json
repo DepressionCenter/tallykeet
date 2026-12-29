@@ -1,0 +1,323 @@
+{
+  "_license": "This file is part of Tallykeet. Copyright \u00a9 2026-2027 The Regents of the University of Michigan. Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.",
+  "_about": "Inputs and expected results for adding to dates, for the difference between dates, and for cutting a date to the start of a unit, in the time zone America/Detroit. All data is synthetic. An instant is written as an object with one key, such as {\"instant\": \"2026-03-08T07:00:00.000Z\"}, cut to whole milliseconds as a JavaScript Date holds it. A case with \"referenceSql\" asks the reference the same question in its own words.",
+  "feature": "Intervals, DATEADD, DATEDIFF, TIME_BETWEEN, DATE_TRUNC, EOMONTH, and DATE_PART",
+  "specification": "docs/decisions/0014-date-arithmetic.md",
+  "expectedValuesFrom": {
+    "reference": "PostgreSQL",
+    "version": "PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+    "call": "Each statement ran through psql after SET TimeZone='America/Detroit', in the words of \"referenceSql\" where a case has them. PostgreSQL has no DATEDIFF, so the reference counts from the two results of date_trunc. A DATE or TIMESTAMP is the text of CAST(x AS TEXT), and an instant is to_char(x AT TIME ZONE 'UTC', ...) with milliseconds.",
+    "date": "2026-12-28",
+    "preparedBy": "The foundation author ran the reference. No expected value was typed or changed by hand."
+  },
+  "timeZone": "America/Detroit",
+  "tables": {
+    "visits": {
+      "grain": "One row per visit, with a start and an end written as local text. Rows 1 to 4 lie at the ends of months and at a leap day, rows 5 and 6 cross the two clock changes of 2026 in Detroit, and row 7 runs backward. The last row holds NULL.",
+      "columns": ["id", "started", "ended", "n"],
+      "rows": [
+        [1, "2026-01-31 10:15:30.25", "2026-03-01 09:00:00", 1],
+        [2, "2024-02-29 23:59:59", "2025-02-28 00:00:00", 12],
+        [3, "2025-12-31 23:59:00", "2026-01-01 00:01:00", -1],
+        [4, "2026-03-31 00:00:00", "2026-04-01 00:00:00", 3],
+        [5, "2026-03-07 02:30:00", "2026-03-08 04:10:00", 1],
+        [6, "2026-10-31 03:30:00", "2026-11-01 12:00:00", 2],
+        [7, "2026-05-10 08:45:00", "2025-05-11 07:15:00", -13],
+        [8, "1899-12-31 12:00:00", "2100-03-01 12:00:00", 1200],
+        [9, null, null, null]
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "add-to-timestamp",
+      "title": "An interval added to a timestamp.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(started AS TIMESTAMP) + INTERVAL '1' MONTH AS a, CAST(started AS TIMESTAMP) + INTERVAL '1 month 1 day' AS b, CAST(started AS TIMESTAMP) - INTERVAL '1' YEAR AS c, CAST(started AS TIMESTAMP) + INTERVAL '90' MINUTE AS d, INTERVAL '2 weeks' + CAST(started AS TIMESTAMP) AS e, CAST(started AS TIMESTAMP) - INTERVAL '3 months 36 hours' AS f FROM visits ORDER BY id",
+      "columns": ["id", "a", "b", "c", "d", "e", "f"],
+      "expected": [
+        [1, "2026-02-28 10:15:30.25", "2026-03-01 10:15:30.25", "2025-01-31 10:15:30.25", "2026-01-31 11:45:30.25", "2026-02-14 10:15:30.25", "2025-10-29 22:15:30.25"],
+        [2, "2024-03-29 23:59:59", "2024-03-30 23:59:59", "2023-02-28 23:59:59", "2024-03-01 01:29:59", "2024-03-14 23:59:59", "2023-11-28 11:59:59"],
+        [3, "2026-01-31 23:59:00", "2026-02-01 23:59:00", "2024-12-31 23:59:00", "2026-01-01 01:29:00", "2026-01-14 23:59:00", "2025-09-29 11:59:00"],
+        [4, "2026-04-30 00:00:00", "2026-05-01 00:00:00", "2025-03-31 00:00:00", "2026-03-31 01:30:00", "2026-04-14 00:00:00", "2025-12-29 12:00:00"],
+        [5, "2026-04-07 02:30:00", "2026-04-08 02:30:00", "2025-03-07 02:30:00", "2026-03-07 04:00:00", "2026-03-21 02:30:00", "2025-12-05 14:30:00"],
+        [6, "2026-11-30 03:30:00", "2026-12-01 03:30:00", "2025-10-31 03:30:00", "2026-10-31 05:00:00", "2026-11-14 03:30:00", "2026-07-29 15:30:00"],
+        [7, "2026-06-10 08:45:00", "2026-06-11 08:45:00", "2025-05-10 08:45:00", "2026-05-10 10:15:00", "2026-05-24 08:45:00", "2026-02-08 20:45:00"],
+        [8, "1900-01-31 12:00:00", "1900-02-01 12:00:00", "1898-12-31 12:00:00", "1899-12-31 13:30:00", "1900-01-14 12:00:00", "1899-09-29 00:00:00"],
+        [9, null, null, null, null, null, null]
+      ]
+    },
+    {
+      "id": "add-to-date",
+      "title": "An interval and a whole number added to a date.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(CAST(started AS DATE) + INTERVAL '1' MONTH AS DATE) AS a, CAST(CAST(started AS DATE) - INTERVAL '1' YEAR AS DATE) AS b, CAST(started AS DATE) + 45 AS c, CAST(started AS DATE) - n AS d, CAST(started AS DATE) + INTERVAL '36' HOUR AS e FROM visits ORDER BY id",
+      "columns": ["id", "a", "b", "c", "d", "e"],
+      "expected": [
+        [1, "2026-02-28", "2025-01-31", "2026-03-17", "2026-01-30", "2026-02-01 12:00:00"],
+        [2, "2024-03-29", "2023-02-28", "2024-04-14", "2024-02-17", "2024-03-01 12:00:00"],
+        [3, "2026-01-31", "2024-12-31", "2026-02-14", "2026-01-01", "2026-01-01 12:00:00"],
+        [4, "2026-04-30", "2025-03-31", "2026-05-15", "2026-03-28", "2026-04-01 12:00:00"],
+        [5, "2026-04-07", "2025-03-07", "2026-04-21", "2026-03-06", "2026-03-08 12:00:00"],
+        [6, "2026-11-30", "2025-10-31", "2026-12-15", "2026-10-29", "2026-11-01 12:00:00"],
+        [7, "2026-06-10", "2025-05-10", "2026-06-24", "2026-05-23", "2026-05-11 12:00:00"],
+        [8, "1900-01-31", "1898-12-31", "1900-02-14", "1896-09-17", "1900-01-01 12:00:00"],
+        [9, null, null, null, null, null]
+      ]
+    },
+    {
+      "id": "add-from-column",
+      "title": "DATEADD adds an amount from a column.",
+      "profile": "native",
+      "sql": "SELECT id, DATEADD(year, n, CAST(started AS TIMESTAMP)) AS years, DATEADD(quarter, n, CAST(started AS TIMESTAMP)) AS quarters, DATEADD(month, n, CAST(started AS TIMESTAMP)) AS months, DATEADD(day, n, CAST(started AS TIMESTAMP)) AS days, DATEADD(hour, n, CAST(started AS TIMESTAMP)) AS hours, DATEADD(minute, n, CAST(started AS TIMESTAMP)) AS minutes, DATEADD(second, n, CAST(started AS TIMESTAMP)) AS seconds FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, CAST(started AS TIMESTAMP) + n * INTERVAL '1 year' AS years, CAST(started AS TIMESTAMP) + 3 * n * INTERVAL '1 month' AS quarters, CAST(started AS TIMESTAMP) + n * INTERVAL '1 month' AS months, CAST(started AS TIMESTAMP) + n * INTERVAL '1 day' AS days, CAST(started AS TIMESTAMP) + n * INTERVAL '1 hour' AS hours, CAST(started AS TIMESTAMP) + n * INTERVAL '1 minute' AS minutes, CAST(started AS TIMESTAMP) + n * INTERVAL '1 second' AS seconds FROM visits ORDER BY id",
+      "columns": ["id", "years", "quarters", "months", "days", "hours", "minutes", "seconds"],
+      "expected": [
+        [1, "2027-01-31 10:15:30.25", "2026-04-30 10:15:30.25", "2026-02-28 10:15:30.25", "2026-02-01 10:15:30.25", "2026-01-31 11:15:30.25", "2026-01-31 10:16:30.25", "2026-01-31 10:15:31.25"],
+        [2, "2036-02-29 23:59:59", "2027-02-28 23:59:59", "2025-02-28 23:59:59", "2024-03-12 23:59:59", "2024-03-01 11:59:59", "2024-03-01 00:11:59", "2024-03-01 00:00:11"],
+        [3, "2024-12-31 23:59:00", "2025-09-30 23:59:00", "2025-11-30 23:59:00", "2025-12-30 23:59:00", "2025-12-31 22:59:00", "2025-12-31 23:58:00", "2025-12-31 23:58:59"],
+        [4, "2029-03-31 00:00:00", "2026-12-31 00:00:00", "2026-06-30 00:00:00", "2026-04-03 00:00:00", "2026-03-31 03:00:00", "2026-03-31 00:03:00", "2026-03-31 00:00:03"],
+        [5, "2027-03-07 02:30:00", "2026-06-07 02:30:00", "2026-04-07 02:30:00", "2026-03-08 02:30:00", "2026-03-07 03:30:00", "2026-03-07 02:31:00", "2026-03-07 02:30:01"],
+        [6, "2028-10-31 03:30:00", "2027-04-30 03:30:00", "2026-12-31 03:30:00", "2026-11-02 03:30:00", "2026-10-31 05:30:00", "2026-10-31 03:32:00", "2026-10-31 03:30:02"],
+        [7, "2013-05-10 08:45:00", "2023-02-10 08:45:00", "2025-04-10 08:45:00", "2026-04-27 08:45:00", "2026-05-09 19:45:00", "2026-05-10 08:32:00", "2026-05-10 08:44:47"],
+        [8, "3099-12-31 12:00:00", "2199-12-31 12:00:00", "1999-12-31 12:00:00", "1903-04-15 12:00:00", "1900-02-19 12:00:00", "1900-01-01 08:00:00", "1899-12-31 12:20:00"],
+        [9, null, null, null, null, null, null, null]
+      ]
+    },
+    {
+      "id": "add-to-instant",
+      "title": "An interval added to an instant. A day keeps the local time, and 24 hours do not.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(started AS TIMESTAMP WITH TIME ZONE) + INTERVAL '1' DAY AS a, CAST(started AS TIMESTAMP WITH TIME ZONE) + INTERVAL '24' HOUR AS b, CAST(started AS TIMESTAMP WITH TIME ZONE) + INTERVAL '1 day 1 hour' AS c, CAST(started AS TIMESTAMP WITH TIME ZONE) - INTERVAL '4' MONTH AS d FROM visits ORDER BY id",
+      "columns": ["id", "a", "b", "c", "d"],
+      "expected": [
+        [1, {"instant": "2026-02-01T15:15:30.250Z"}, {"instant": "2026-02-01T15:15:30.250Z"}, {"instant": "2026-02-01T16:15:30.250Z"}, {"instant": "2025-09-30T14:15:30.250Z"}],
+        [2, {"instant": "2024-03-02T04:59:59.000Z"}, {"instant": "2024-03-02T04:59:59.000Z"}, {"instant": "2024-03-02T05:59:59.000Z"}, {"instant": "2023-10-30T03:59:59.000Z"}],
+        [3, {"instant": "2026-01-02T04:59:00.000Z"}, {"instant": "2026-01-02T04:59:00.000Z"}, {"instant": "2026-01-02T05:59:00.000Z"}, {"instant": "2025-09-01T03:59:00.000Z"}],
+        [4, {"instant": "2026-04-01T04:00:00.000Z"}, {"instant": "2026-04-01T04:00:00.000Z"}, {"instant": "2026-04-01T05:00:00.000Z"}, {"instant": "2025-11-30T05:00:00.000Z"}],
+        [5, {"instant": "2026-03-08T07:30:00.000Z"}, {"instant": "2026-03-08T07:30:00.000Z"}, {"instant": "2026-03-08T08:30:00.000Z"}, {"instant": "2025-11-07T07:30:00.000Z"}],
+        [6, {"instant": "2026-11-01T08:30:00.000Z"}, {"instant": "2026-11-01T07:30:00.000Z"}, {"instant": "2026-11-01T09:30:00.000Z"}, {"instant": "2026-06-30T07:30:00.000Z"}],
+        [7, {"instant": "2026-05-11T12:45:00.000Z"}, {"instant": "2026-05-11T12:45:00.000Z"}, {"instant": "2026-05-11T13:45:00.000Z"}, {"instant": "2026-01-10T13:45:00.000Z"}],
+        [8, {"instant": "1900-01-01T17:32:11.000Z"}, {"instant": "1900-01-01T17:32:11.000Z"}, {"instant": "1900-01-01T18:32:11.000Z"}, {"instant": "1899-08-31T17:32:11.000Z"}],
+        [9, null, null, null, null]
+      ]
+    },
+    {
+      "id": "date-difference",
+      "title": "One date minus another is a number of days.",
+      "profile": "native",
+      "sql": "SELECT id, CAST(ended AS DATE) - CAST(started AS DATE) AS days FROM visits ORDER BY id",
+      "columns": ["id", "days"],
+      "expected": [
+        [1, 29],
+        [2, 365],
+        [3, 1],
+        [4, 1],
+        [5, 1],
+        [6, 1],
+        [7, -364],
+        [8, 73109],
+        [9, null]
+      ]
+    },
+    {
+      "id": "boundaries-timestamp",
+      "title": "DATEDIFF counts the boundaries between two timestamps.",
+      "profile": "native",
+      "sql": "SELECT id, DATEDIFF(year, CAST(started AS TIMESTAMP), CAST(ended AS TIMESTAMP)) AS years, DATEDIFF(quarter, CAST(started AS TIMESTAMP), CAST(ended AS TIMESTAMP)) AS quarters, DATEDIFF(month, CAST(started AS TIMESTAMP), CAST(ended AS TIMESTAMP)) AS months, DATEDIFF(iso_week, CAST(started AS TIMESTAMP), CAST(ended AS TIMESTAMP)) AS weeks, DATEDIFF(day, CAST(started AS TIMESTAMP), CAST(ended AS TIMESTAMP)) AS days, DATEDIFF(hour, CAST(started AS TIMESTAMP), CAST(ended AS TIMESTAMP)) AS hours, DATEDIFF(minute, CAST(started AS TIMESTAMP), CAST(ended AS TIMESTAMP)) AS minutes, DATEDIFF(second, CAST(started AS TIMESTAMP), CAST(ended AS TIMESTAMP)) AS seconds FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, CAST(EXTRACT(YEAR FROM date_trunc('year', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP))) - EXTRACT(YEAR FROM date_trunc('year', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP))) AS BIGINT) AS years, CAST((EXTRACT(YEAR FROM date_trunc('quarter', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM date_trunc('quarter', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP))) - EXTRACT(YEAR FROM date_trunc('quarter', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP))) * 12 - EXTRACT(MONTH FROM date_trunc('quarter', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP)))) / 3 AS BIGINT) AS quarters, CAST((EXTRACT(YEAR FROM date_trunc('month', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM date_trunc('month', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP))) - EXTRACT(YEAR FROM date_trunc('month', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP))) * 12 - EXTRACT(MONTH FROM date_trunc('month', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP)))) / 1 AS BIGINT) AS months, CAST(EXTRACT(EPOCH FROM date_trunc('week', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP)) - date_trunc('week', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP))) / 604800 AS BIGINT) AS weeks, CAST(EXTRACT(EPOCH FROM date_trunc('day', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP)) - date_trunc('day', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP))) / 86400 AS BIGINT) AS days, CAST(EXTRACT(EPOCH FROM date_trunc('hour', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP)) - date_trunc('hour', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP))) / 3600 AS BIGINT) AS hours, CAST(EXTRACT(EPOCH FROM date_trunc('minute', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP)) - date_trunc('minute', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP))) / 60 AS BIGINT) AS minutes, CAST(EXTRACT(EPOCH FROM date_trunc('second', CAST(CAST(ended AS TIMESTAMP) AS TIMESTAMP)) - date_trunc('second', CAST(CAST(started AS TIMESTAMP) AS TIMESTAMP))) / 1 AS BIGINT) AS seconds FROM visits ORDER BY id",
+      "columns": ["id", "years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds"],
+      "expected": [
+        [1, 0, 0, 2, 4, 29, 695, 41685, 2501070],
+        [2, 1, 4, 12, 52, 365, 8737, 524161, 31449601],
+        [3, 1, 1, 1, 0, 1, 1, 2, 120],
+        [4, 0, 1, 1, 0, 1, 24, 1440, 86400],
+        [5, 0, 0, 0, 0, 1, 26, 1540, 92400],
+        [6, 0, 0, 1, 0, 1, 33, 1950, 117000],
+        [7, -1, -4, -12, -52, -364, -8737, -524250, -31455000],
+        [8, 201, 801, 2403, 10445, 73109, 1754616, 105276960, 6316617600],
+        [9, null, null, null, null, null, null, null, null]
+      ]
+    },
+    {
+      "id": "boundaries-date",
+      "title": "DATEDIFF of two dates.",
+      "profile": "native",
+      "sql": "SELECT id, DATEDIFF(year, CAST(started AS DATE), CAST(ended AS DATE)) AS years, DATEDIFF(quarter, CAST(started AS DATE), CAST(ended AS DATE)) AS quarters, DATEDIFF(month, CAST(started AS DATE), CAST(ended AS DATE)) AS months, DATEDIFF(iso_week, CAST(started AS DATE), CAST(ended AS DATE)) AS weeks, DATEDIFF(day, CAST(started AS DATE), CAST(ended AS DATE)) AS days, DATEDIFF(hour, CAST(started AS DATE), CAST(ended AS DATE)) AS hours FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, CAST(EXTRACT(YEAR FROM date_trunc('year', CAST(CAST(ended AS DATE) AS TIMESTAMP))) - EXTRACT(YEAR FROM date_trunc('year', CAST(CAST(started AS DATE) AS TIMESTAMP))) AS BIGINT) AS years, CAST((EXTRACT(YEAR FROM date_trunc('quarter', CAST(CAST(ended AS DATE) AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM date_trunc('quarter', CAST(CAST(ended AS DATE) AS TIMESTAMP))) - EXTRACT(YEAR FROM date_trunc('quarter', CAST(CAST(started AS DATE) AS TIMESTAMP))) * 12 - EXTRACT(MONTH FROM date_trunc('quarter', CAST(CAST(started AS DATE) AS TIMESTAMP)))) / 3 AS BIGINT) AS quarters, CAST((EXTRACT(YEAR FROM date_trunc('month', CAST(CAST(ended AS DATE) AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM date_trunc('month', CAST(CAST(ended AS DATE) AS TIMESTAMP))) - EXTRACT(YEAR FROM date_trunc('month', CAST(CAST(started AS DATE) AS TIMESTAMP))) * 12 - EXTRACT(MONTH FROM date_trunc('month', CAST(CAST(started AS DATE) AS TIMESTAMP)))) / 1 AS BIGINT) AS months, CAST(EXTRACT(EPOCH FROM date_trunc('week', CAST(CAST(ended AS DATE) AS TIMESTAMP)) - date_trunc('week', CAST(CAST(started AS DATE) AS TIMESTAMP))) / 604800 AS BIGINT) AS weeks, CAST(EXTRACT(EPOCH FROM date_trunc('day', CAST(CAST(ended AS DATE) AS TIMESTAMP)) - date_trunc('day', CAST(CAST(started AS DATE) AS TIMESTAMP))) / 86400 AS BIGINT) AS days, CAST(EXTRACT(EPOCH FROM date_trunc('hour', CAST(CAST(ended AS DATE) AS TIMESTAMP)) - date_trunc('hour', CAST(CAST(started AS DATE) AS TIMESTAMP))) / 3600 AS BIGINT) AS hours FROM visits ORDER BY id",
+      "columns": ["id", "years", "quarters", "months", "weeks", "days", "hours"],
+      "expected": [
+        [1, 0, 0, 2, 4, 29, 696],
+        [2, 1, 4, 12, 52, 365, 8760],
+        [3, 1, 1, 1, 0, 1, 24],
+        [4, 0, 1, 1, 0, 1, 24],
+        [5, 0, 0, 0, 0, 1, 24],
+        [6, 0, 0, 1, 0, 1, 24],
+        [7, -1, -4, -12, -52, -364, -8736],
+        [8, 201, 801, 2403, 10445, 73109, 1754616],
+        [9, null, null, null, null, null, null]
+      ]
+    },
+    {
+      "id": "boundaries-instant",
+      "title": "DATEDIFF of two instants counts the local days.",
+      "profile": "native",
+      "sql": "SELECT id, DATEDIFF(year, CAST(started AS TIMESTAMP WITH TIME ZONE), CAST(ended AS TIMESTAMP WITH TIME ZONE)) AS years, DATEDIFF(quarter, CAST(started AS TIMESTAMP WITH TIME ZONE), CAST(ended AS TIMESTAMP WITH TIME ZONE)) AS quarters, DATEDIFF(month, CAST(started AS TIMESTAMP WITH TIME ZONE), CAST(ended AS TIMESTAMP WITH TIME ZONE)) AS months, DATEDIFF(iso_week, CAST(started AS TIMESTAMP WITH TIME ZONE), CAST(ended AS TIMESTAMP WITH TIME ZONE)) AS weeks, DATEDIFF(day, CAST(started AS TIMESTAMP WITH TIME ZONE), CAST(ended AS TIMESTAMP WITH TIME ZONE)) AS days FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, CAST(EXTRACT(YEAR FROM date_trunc('year', CAST(CAST(ended AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) - EXTRACT(YEAR FROM date_trunc('year', CAST(CAST(started AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) AS BIGINT) AS years, CAST((EXTRACT(YEAR FROM date_trunc('quarter', CAST(CAST(ended AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM date_trunc('quarter', CAST(CAST(ended AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) - EXTRACT(YEAR FROM date_trunc('quarter', CAST(CAST(started AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) * 12 - EXTRACT(MONTH FROM date_trunc('quarter', CAST(CAST(started AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP)))) / 3 AS BIGINT) AS quarters, CAST((EXTRACT(YEAR FROM date_trunc('month', CAST(CAST(ended AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM date_trunc('month', CAST(CAST(ended AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) - EXTRACT(YEAR FROM date_trunc('month', CAST(CAST(started AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) * 12 - EXTRACT(MONTH FROM date_trunc('month', CAST(CAST(started AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP)))) / 1 AS BIGINT) AS months, CAST(EXTRACT(EPOCH FROM date_trunc('week', CAST(CAST(ended AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP)) - date_trunc('week', CAST(CAST(started AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) / 604800 AS BIGINT) AS weeks, CAST(EXTRACT(EPOCH FROM date_trunc('day', CAST(CAST(ended AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP)) - date_trunc('day', CAST(CAST(started AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP))) / 86400 AS BIGINT) AS days FROM visits ORDER BY id",
+      "columns": ["id", "years", "quarters", "months", "weeks", "days"],
+      "expected": [
+        [1, 0, 0, 2, 4, 29],
+        [2, 1, 4, 12, 52, 365],
+        [3, 1, 1, 1, 0, 1],
+        [4, 0, 1, 1, 0, 1],
+        [5, 0, 0, 0, 0, 1],
+        [6, 0, 0, 1, 0, 1],
+        [7, -1, -4, -12, -52, -364],
+        [8, 201, 801, 2403, 10445, 73109],
+        [9, null, null, null, null, null]
+      ]
+    },
+    {
+      "id": "elapsed-instant",
+      "title": "TIME_BETWEEN of two instants gives elapsed time.",
+      "profile": "native",
+      "sql": "SELECT id, TIME_BETWEEN(day, CAST(started AS TIMESTAMP WITH TIME ZONE), CAST(ended AS TIMESTAMP WITH TIME ZONE)) AS days, TIME_BETWEEN(hour, CAST(started AS TIMESTAMP WITH TIME ZONE), CAST(ended AS TIMESTAMP WITH TIME ZONE)) AS hours, TIME_BETWEEN(second, CAST(started AS TIMESTAMP WITH TIME ZONE), CAST(ended AS TIMESTAMP WITH TIME ZONE)) AS seconds FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, CAST(EXTRACT(EPOCH FROM CAST(ended AS TIMESTAMP WITH TIME ZONE)) - EXTRACT(EPOCH FROM CAST(started AS TIMESTAMP WITH TIME ZONE)) AS DOUBLE PRECISION) / 86400 AS days, CAST(EXTRACT(EPOCH FROM CAST(ended AS TIMESTAMP WITH TIME ZONE)) - EXTRACT(EPOCH FROM CAST(started AS TIMESTAMP WITH TIME ZONE)) AS DOUBLE PRECISION) / 3600 AS hours, CAST(EXTRACT(EPOCH FROM CAST(ended AS TIMESTAMP WITH TIME ZONE)) - EXTRACT(EPOCH FROM CAST(started AS TIMESTAMP WITH TIME ZONE)) AS DOUBLE PRECISION) / 1 AS seconds FROM visits ORDER BY id",
+      "columns": ["id", "days", "hours", "seconds"],
+      "expected": [
+        [1, 28.947566550925927, 694.7415972222223, 2501069.75],
+        [2, 364.00001157407405, 8736.000277777777, 31449601],
+        [3, 0.001388888888888889, 0.03333333333333333, 120],
+        [4, 1, 24, 86400],
+        [5, 1.0277777777777777, 24.666666666666668, 88800],
+        [6, 1.3958333333333333, 33.5, 120600],
+        [7, -364.0625, -8737.5, -31455000],
+        [8, 73108.97765046297, 1754615.463611111, 6316615669],
+        [9, null, null, null]
+      ]
+    },
+    {
+      "id": "truncate-timestamp",
+      "title": "A timestamp cut to the start of a unit.",
+      "profile": "native",
+      "sql": "SELECT id, DATE_TRUNC('year', CAST(started AS TIMESTAMP)) AS year_start, DATE_TRUNC('quarter', CAST(started AS TIMESTAMP)) AS quarter_start, DATE_TRUNC('month', CAST(started AS TIMESTAMP)) AS month_start, DATE_TRUNC('iso_week', CAST(started AS TIMESTAMP)) AS week_start, DATE_TRUNC('day', CAST(started AS TIMESTAMP)) AS day_start, DATE_TRUNC('hour', CAST(started AS TIMESTAMP)) AS hour_start, DATE_TRUNC('minute', CAST(started AS TIMESTAMP)) AS minute_start, DATE_TRUNC('second', CAST(started AS TIMESTAMP)) AS second_start FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, date_trunc('year', CAST(started AS TIMESTAMP)) AS year_start, date_trunc('quarter', CAST(started AS TIMESTAMP)) AS quarter_start, date_trunc('month', CAST(started AS TIMESTAMP)) AS month_start, date_trunc('week', CAST(started AS TIMESTAMP)) AS week_start, date_trunc('day', CAST(started AS TIMESTAMP)) AS day_start, date_trunc('hour', CAST(started AS TIMESTAMP)) AS hour_start, date_trunc('minute', CAST(started AS TIMESTAMP)) AS minute_start, date_trunc('second', CAST(started AS TIMESTAMP)) AS second_start FROM visits ORDER BY id",
+      "columns": ["id", "year_start", "quarter_start", "month_start", "week_start", "day_start", "hour_start", "minute_start", "second_start"],
+      "expected": [
+        [1, "2026-01-01 00:00:00", "2026-01-01 00:00:00", "2026-01-01 00:00:00", "2026-01-26 00:00:00", "2026-01-31 00:00:00", "2026-01-31 10:00:00", "2026-01-31 10:15:00", "2026-01-31 10:15:30"],
+        [2, "2024-01-01 00:00:00", "2024-01-01 00:00:00", "2024-02-01 00:00:00", "2024-02-26 00:00:00", "2024-02-29 00:00:00", "2024-02-29 23:00:00", "2024-02-29 23:59:00", "2024-02-29 23:59:59"],
+        [3, "2025-01-01 00:00:00", "2025-10-01 00:00:00", "2025-12-01 00:00:00", "2025-12-29 00:00:00", "2025-12-31 00:00:00", "2025-12-31 23:00:00", "2025-12-31 23:59:00", "2025-12-31 23:59:00"],
+        [4, "2026-01-01 00:00:00", "2026-01-01 00:00:00", "2026-03-01 00:00:00", "2026-03-30 00:00:00", "2026-03-31 00:00:00", "2026-03-31 00:00:00", "2026-03-31 00:00:00", "2026-03-31 00:00:00"],
+        [5, "2026-01-01 00:00:00", "2026-01-01 00:00:00", "2026-03-01 00:00:00", "2026-03-02 00:00:00", "2026-03-07 00:00:00", "2026-03-07 02:00:00", "2026-03-07 02:30:00", "2026-03-07 02:30:00"],
+        [6, "2026-01-01 00:00:00", "2026-10-01 00:00:00", "2026-10-01 00:00:00", "2026-10-26 00:00:00", "2026-10-31 00:00:00", "2026-10-31 03:00:00", "2026-10-31 03:30:00", "2026-10-31 03:30:00"],
+        [7, "2026-01-01 00:00:00", "2026-04-01 00:00:00", "2026-05-01 00:00:00", "2026-05-04 00:00:00", "2026-05-10 00:00:00", "2026-05-10 08:00:00", "2026-05-10 08:45:00", "2026-05-10 08:45:00"],
+        [8, "1899-01-01 00:00:00", "1899-10-01 00:00:00", "1899-12-01 00:00:00", "1899-12-25 00:00:00", "1899-12-31 00:00:00", "1899-12-31 12:00:00", "1899-12-31 12:00:00", "1899-12-31 12:00:00"],
+        [9, null, null, null, null, null, null, null, null]
+      ]
+    },
+    {
+      "id": "truncate-date",
+      "title": "A date cut to the start of a unit.",
+      "profile": "native",
+      "sql": "SELECT id, DATE_TRUNC('year', CAST(started AS DATE)) AS year_start, DATE_TRUNC('quarter', CAST(started AS DATE)) AS quarter_start, DATE_TRUNC('month', CAST(started AS DATE)) AS month_start, DATE_TRUNC('iso_week', CAST(started AS DATE)) AS week_start, DATE_TRUNC('day', CAST(started AS DATE)) AS day_start FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, CAST(date_trunc('year', CAST(CAST(started AS DATE) AS TIMESTAMP)) AS DATE) AS year_start, CAST(date_trunc('quarter', CAST(CAST(started AS DATE) AS TIMESTAMP)) AS DATE) AS quarter_start, CAST(date_trunc('month', CAST(CAST(started AS DATE) AS TIMESTAMP)) AS DATE) AS month_start, CAST(date_trunc('week', CAST(CAST(started AS DATE) AS TIMESTAMP)) AS DATE) AS week_start, CAST(date_trunc('day', CAST(CAST(started AS DATE) AS TIMESTAMP)) AS DATE) AS day_start FROM visits ORDER BY id",
+      "columns": ["id", "year_start", "quarter_start", "month_start", "week_start", "day_start"],
+      "expected": [
+        [1, "2026-01-01", "2026-01-01", "2026-01-01", "2026-01-26", "2026-01-31"],
+        [2, "2024-01-01", "2024-01-01", "2024-02-01", "2024-02-26", "2024-02-29"],
+        [3, "2025-01-01", "2025-10-01", "2025-12-01", "2025-12-29", "2025-12-31"],
+        [4, "2026-01-01", "2026-01-01", "2026-03-01", "2026-03-30", "2026-03-31"],
+        [5, "2026-01-01", "2026-01-01", "2026-03-01", "2026-03-02", "2026-03-07"],
+        [6, "2026-01-01", "2026-10-01", "2026-10-01", "2026-10-26", "2026-10-31"],
+        [7, "2026-01-01", "2026-04-01", "2026-05-01", "2026-05-04", "2026-05-10"],
+        [8, "1899-01-01", "1899-10-01", "1899-12-01", "1899-12-25", "1899-12-31"],
+        [9, null, null, null, null, null]
+      ]
+    },
+    {
+      "id": "truncate-instant",
+      "title": "An instant cut to the start of a local unit.",
+      "profile": "native",
+      "sql": "SELECT id, DATE_TRUNC('year', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS year_start, DATE_TRUNC('quarter', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS quarter_start, DATE_TRUNC('month', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS month_start, DATE_TRUNC('iso_week', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS week_start, DATE_TRUNC('day', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS day_start, DATE_TRUNC('hour', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS hour_start FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, date_trunc('year', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS year_start, date_trunc('quarter', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS quarter_start, date_trunc('month', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS month_start, date_trunc('week', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS week_start, date_trunc('day', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS day_start, date_trunc('hour', CAST(started AS TIMESTAMP WITH TIME ZONE)) AS hour_start FROM visits ORDER BY id",
+      "columns": ["id", "year_start", "quarter_start", "month_start", "week_start", "day_start", "hour_start"],
+      "expected": [
+        [1, {"instant": "2026-01-01T05:00:00.000Z"}, {"instant": "2026-01-01T05:00:00.000Z"}, {"instant": "2026-01-01T05:00:00.000Z"}, {"instant": "2026-01-26T05:00:00.000Z"}, {"instant": "2026-01-31T05:00:00.000Z"}, {"instant": "2026-01-31T15:00:00.000Z"}],
+        [2, {"instant": "2024-01-01T05:00:00.000Z"}, {"instant": "2024-01-01T05:00:00.000Z"}, {"instant": "2024-02-01T05:00:00.000Z"}, {"instant": "2024-02-26T05:00:00.000Z"}, {"instant": "2024-02-29T05:00:00.000Z"}, {"instant": "2024-03-01T04:00:00.000Z"}],
+        [3, {"instant": "2025-01-01T05:00:00.000Z"}, {"instant": "2025-10-01T04:00:00.000Z"}, {"instant": "2025-12-01T05:00:00.000Z"}, {"instant": "2025-12-29T05:00:00.000Z"}, {"instant": "2025-12-31T05:00:00.000Z"}, {"instant": "2026-01-01T04:00:00.000Z"}],
+        [4, {"instant": "2026-01-01T05:00:00.000Z"}, {"instant": "2026-01-01T05:00:00.000Z"}, {"instant": "2026-03-01T05:00:00.000Z"}, {"instant": "2026-03-30T04:00:00.000Z"}, {"instant": "2026-03-31T04:00:00.000Z"}, {"instant": "2026-03-31T04:00:00.000Z"}],
+        [5, {"instant": "2026-01-01T05:00:00.000Z"}, {"instant": "2026-01-01T05:00:00.000Z"}, {"instant": "2026-03-01T05:00:00.000Z"}, {"instant": "2026-03-02T05:00:00.000Z"}, {"instant": "2026-03-07T05:00:00.000Z"}, {"instant": "2026-03-07T07:00:00.000Z"}],
+        [6, {"instant": "2026-01-01T05:00:00.000Z"}, {"instant": "2026-10-01T04:00:00.000Z"}, {"instant": "2026-10-01T04:00:00.000Z"}, {"instant": "2026-10-26T04:00:00.000Z"}, {"instant": "2026-10-31T04:00:00.000Z"}, {"instant": "2026-10-31T07:00:00.000Z"}],
+        [7, {"instant": "2026-01-01T05:00:00.000Z"}, {"instant": "2026-04-01T04:00:00.000Z"}, {"instant": "2026-05-01T04:00:00.000Z"}, {"instant": "2026-05-04T04:00:00.000Z"}, {"instant": "2026-05-10T04:00:00.000Z"}, {"instant": "2026-05-10T12:00:00.000Z"}],
+        [8, {"instant": "1899-01-01T05:32:11.000Z"}, {"instant": "1899-10-01T05:32:11.000Z"}, {"instant": "1899-12-01T05:32:11.000Z"}, {"instant": "1899-12-25T05:32:11.000Z"}, {"instant": "1899-12-31T05:32:11.000Z"}, {"instant": "1899-12-31T17:32:11.000Z"}],
+        [9, null, null, null, null, null, null]
+      ]
+    },
+    {
+      "id": "repeated-hour",
+      "title": "Values that land in the hour that the clocks show twice.",
+      "profile": "native",
+      "sql": "SELECT TIMESTAMP WITH TIME ZONE '2026-10-31 01:30:00' + INTERVAL '1' DAY AS next_day, DATE_TRUNC('hour', TIMESTAMP WITH TIME ZONE '2026-11-01 05:30:00Z') AS first_hour, DATE_TRUNC('hour', TIMESTAMP WITH TIME ZONE '2026-11-01 06:30:00Z') AS second_hour",
+      "referenceSql": "SELECT TIMESTAMP WITH TIME ZONE '2026-10-31 01:30:00' + INTERVAL '1' DAY AS next_day, date_trunc('hour', TIMESTAMP WITH TIME ZONE '2026-11-01 05:30:00Z') AS first_hour, date_trunc('hour', TIMESTAMP WITH TIME ZONE '2026-11-01 06:30:00Z') AS second_hour",
+      "columns": ["next_day", "first_hour", "second_hour"],
+      "expected": [
+        [{"instant": "2026-11-01T06:30:00.000Z"}, {"instant": "2026-11-01T05:00:00.000Z"}, {"instant": "2026-11-01T06:00:00.000Z"}]
+      ]
+    },
+    {
+      "id": "month-end",
+      "title": "The last day of the month.",
+      "profile": "native",
+      "sql": "SELECT id, EOMONTH(CAST(started AS DATE)) AS a, LAST_DAY(CAST(started AS TIMESTAMP)) AS b, EOMONTH(DATE '2100-02-01') AS c FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, CAST(date_trunc('month', CAST(started AS DATE)) + INTERVAL '1 month' - INTERVAL '1 day' AS DATE) AS a, CAST(date_trunc('month', CAST(started AS TIMESTAMP)) + INTERVAL '1 month' - INTERVAL '1 day' AS DATE) AS b, CAST(date_trunc('month', DATE '2100-02-01') + INTERVAL '1 month' - INTERVAL '1 day' AS DATE) AS c FROM visits ORDER BY id",
+      "columns": ["id", "a", "b", "c"],
+      "expected": [
+        [1, "2026-01-31", "2026-01-31", "2100-02-28"],
+        [2, "2024-02-29", "2024-02-29", "2100-02-28"],
+        [3, "2025-12-31", "2025-12-31", "2100-02-28"],
+        [4, "2026-03-31", "2026-03-31", "2100-02-28"],
+        [5, "2026-03-31", "2026-03-31", "2100-02-28"],
+        [6, "2026-10-31", "2026-10-31", "2100-02-28"],
+        [7, "2026-05-31", "2026-05-31", "2100-02-28"],
+        [8, "1899-12-31", "1899-12-31", "2100-02-28"],
+        [9, null, null, "2100-02-28"]
+      ]
+    },
+    {
+      "id": "parts-by-name",
+      "title": "The part of a date named by a text.",
+      "profile": "native",
+      "sql": "SELECT id, DATE_PART('year', CAST(started AS TIMESTAMP)) AS year, DATE_PART('month', CAST(started AS TIMESTAMP)) AS month, DATE_PART('day', CAST(started AS TIMESTAMP)) AS day FROM visits ORDER BY id",
+      "referenceSql": "SELECT id, CAST(date_part('year', CAST(started AS TIMESTAMP)) AS INTEGER) AS year, CAST(date_part('month', CAST(started AS TIMESTAMP)) AS INTEGER) AS month, CAST(date_part('day', CAST(started AS TIMESTAMP)) AS INTEGER) AS day FROM visits ORDER BY id",
+      "columns": ["id", "year", "month", "day"],
+      "expected": [
+        [1, 2026, 1, 31],
+        [2, 2024, 2, 29],
+        [3, 2025, 12, 31],
+        [4, 2026, 3, 31],
+        [5, 2026, 3, 7],
+        [6, 2026, 10, 31],
+        [7, 2026, 5, 10],
+        [8, 1899, 12, 31],
+        [9, null, null, null]
+      ]
+    },
+    {
+      "id": "group-by-month",
+      "title": "Rows grouped by the start of their month.",
+      "profile": "native",
+      "sql": "SELECT DATE_TRUNC('month', CAST(started AS TIMESTAMP)) AS month_start, COUNT(*) AS n FROM visits GROUP BY DATE_TRUNC('month', CAST(started AS TIMESTAMP)) ORDER BY month_start",
+      "columns": ["month_start", "n"],
+      "expected": [
+        ["1899-12-01 00:00:00", 1],
+        ["2024-02-01 00:00:00", 1],
+        ["2025-12-01 00:00:00", 1],
+        ["2026-01-01 00:00:00", 1],
+        ["2026-03-01 00:00:00", 2],
+        ["2026-05-01 00:00:00", 1],
+        ["2026-10-01 00:00:00", 1],
+        [null, 1]
+      ]
+    }
+  ]
+}

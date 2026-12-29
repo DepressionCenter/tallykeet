@@ -567,7 +567,8 @@ function runBound(statement, records) {
  * @param {string} sql One statement.
  * @param {Record<string, ReadonlyArray<Record<string, unknown>>>} tables The rows of each table, by table name.
  * @param {Array<unknown>|Record<string, unknown>} [params] The values of the parameters of the statement.
- * @param {{timeZone?: string, clock?: {now: () => number}}} [options] The options of a Database that change what a statement answers.
+ * @param {{timeZone?: string, weekStart?: number, clock?: {now: () => number}}} [options] The options of a Database that change what a
+ *     statement answers. The first day of a week is a number from 0 for Sunday.
  * @returns {SlowResult}
  * @throws {TallykeetError} For everything the parser and the binder of the engine refuse, with the
  *     same code as the engine, and with the code NUMERIC_OVERFLOW for a whole number outside its range.
@@ -597,6 +598,7 @@ export function runSlowly(sql, tables, params, options = {}) {
         functions: createFunctionRegistry(BUILT_IN_FUNCTIONS),
         parameters: bindParameters(parsed.parameters, params),
         timeZone: createTimeZone(options.timeZone ?? 'UTC'),
+        weekStart: options.weekStart ?? 0,
         now: () => started
     });
     return runBound(statement, statement.relation === null ? [] : /** @type {ReadonlyArray<Record<string, unknown>>} */ (recordsOf.get(statement.relation.name)));

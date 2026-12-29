@@ -21,7 +21,7 @@ Each function can pass four checks. The first two happen before a function is me
 
 | Check | Meaning |
 |---|---|
-| Reference check | Automated tests compare the answers of the function with a reference that is not part of this project, such as DuckDB or SciPy. The tests run on every change. |
+| Reference check | Automated tests compare the answers of the function with a reference that is not part of this project, such as PostgreSQL, DuckDB, or SciPy. The tests run on every change. |
 | AI cross-model review | An AI model other than the one that wrote the code reviewed the change that added the function, and every finding was resolved. |
 | Data architect or software engineer | A person read the code and the tests of the function and tried it on data of their own. |
 | Statistician or mathematician | A person with training in statistics or mathematics confirmed that the method is right and that its description is complete. |
@@ -63,6 +63,13 @@ No check here is a claim that a function suits a study. The engine makes no clai
 | `CURRENT_TIMESTAMP` | Clock | Tests with a fixed clock | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
 | `TODAY` | Clock | Tests with a fixed clock | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
 | `NOW` | Clock | Tests with a fixed clock | [Pull request 20](https://github.com/DepressionCenter/tallykeet/pull/20) | Help wanted | Not needed |
+| `DATEADD` | Date arithmetic | PostgreSQL, by a fixture file | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
+| `DATEDIFF` | Date arithmetic | PostgreSQL, by a fixture file, and the examples in the SQL Server manual | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
+| `DATE_TRUNC` | Date arithmetic | PostgreSQL, by a fixture file | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
+| `EOMONTH` | Date arithmetic | PostgreSQL, by a fixture file | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
+| `TIME_BETWEEN` | Date arithmetic | PostgreSQL, by a fixture file | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
+| `YESTERDAY` | Clock | Tests with a fixed clock | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
+| `TOMORROW` | Clock | Tests with a fixed clock | [Pull request 21](https://github.com/DepressionCenter/tallykeet/pull/21) | Help wanted | Not needed |
 
 `STARTS_WITH` and `ENDS_WITH` are other names for `STARTSWITH` and `ENDSWITH`, and the same rows cover them.
 

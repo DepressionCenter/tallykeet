@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Database, ERROR_CODES, LINEAGE_ROLES, REVIEW_STATUSES, TallykeetError } from '../../src/index.js';
 import { BUILT_IN_FUNCTIONS } from '../../src/functions/builtins.js';
-import { BINDER_FUNCTIONS, CLOCK_FUNCTIONS, MISSING_VALUE_FUNCTIONS } from '../../src/plan/binder.js';
+import { BINDER_FUNCTIONS, CLOCK_FUNCTIONS, MISSING_VALUE_FUNCTIONS, UNIT_FUNCTION_SIGNATURES } from '../../src/plan/binder.js';
 
 /** @returns {Database} A database with one table of two columns. Every value is made up. */
 function createDatabase() {
@@ -65,12 +65,14 @@ test('SHOW TABLES returns every table when there are more of them than one batch
 test('SHOW FUNCTIONS lists every form of every function that a statement can call', () => {
     const rows = createDatabase().querySync('SHOW FUNCTIONS').toRows();
     assert.equal(rows.length, BUILT_IN_FUNCTIONS.length + BINDER_FUNCTIONS.length);
-    assert.deepEqual(BINDER_FUNCTIONS.map((entry) => entry.name).sort(), ['COALESCE', 'NULLIF', ...MISSING_VALUE_FUNCTIONS.keys(), ...CLOCK_FUNCTIONS.keys()].sort());
-    const names = rows.map((row) => String(row.name));
+    assert.deepEqual(BINDER_FUNCTIONS.map((entry) => entry.name).sort(), ['COALESCE', 'NULLIF', ...MISSING_VALUE_FUNCTIONS.keys(), ...CLOCK_FUNCTIONS.keys(), ...UNIT_FUNCTION_SIGNATURES.keys()].sort());
+    // Names are ordered without regard to letter case, so an underscore comes before a letter.
+    const names = rows.map((row) => String(row.name).toLowerCase());
     assert.deepEqual(names, [...names].sort());
     assert.deepEqual(rows.find((row) => row.name === 'INV_LOGIT'),
         { name: 'INV_LOGIT', kind: 'scalar', arguments: 'DOUBLE', returns: 'DOUBLE', aliases: null, review_status: REVIEW_STATUSES.EXPERIMENTAL });
     assert.equal(rows.find((row) => row.name === 'STARTSWITH')?.aliases, 'STARTS_WITH');
+    assert.equal(rows.find((row) => row.name === 'DATE_TRUNC')?.aliases, 'DATETRUNC');
     assert.equal(rows.find((row) => row.name === 'ISBLANK')?.returns, 'BOOLEAN');
     assert.deepEqual(rows.find((row) => row.name === 'TODAY'), { name: 'TODAY', kind: 'scalar', arguments: '', returns: 'DATE', aliases: null, review_status: null });
 });

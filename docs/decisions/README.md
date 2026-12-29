@@ -32,6 +32,7 @@ A decision record states one choice that the whole engine depends on, the reason
 | [0011](0011-registered-objects-that-run-code.md) | Registered objects that run code when they are read | Accepted on 2026-12-28 |
 | [0012](0012-parameters-and-inspection-statements.md) | Parameters, and statements that list objects | Takes effect when its pull request is merged |
 | [0013](0013-dates-and-times.md) | Dates and times | Takes effect when its pull request is merged |
+| [0014](0014-date-arithmetic.md) | Date arithmetic | Takes effect when its pull request is merged |
 
 A record with the status "Proposed" takes effect when the pull request that adds it is merged. Until then it describes what the code of that pull request assumes.
 

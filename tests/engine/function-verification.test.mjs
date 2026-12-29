@@ -25,10 +25,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { BUILT_IN_FUNCTIONS } from '../../src/functions/builtins.js';
-import { CLOCK_FUNCTIONS, MISSING_VALUE_FUNCTIONS } from '../../src/plan/binder.js';
+import { CLOCK_FUNCTIONS, MISSING_VALUE_FUNCTIONS, UNIT_FUNCTION_SIGNATURES } from '../../src/plan/binder.js';
 
 // The functions that the binder writes with parts of its own, and that the registry therefore does not list.
-const BINDER_FUNCTIONS = ['COALESCE', 'NULLIF', ...MISSING_VALUE_FUNCTIONS.keys(), ...CLOCK_FUNCTIONS.keys()];
+const BINDER_FUNCTIONS = ['COALESCE', 'NULLIF', ...MISSING_VALUE_FUNCTIONS.keys(), ...CLOCK_FUNCTIONS.keys(), ...UNIT_FUNCTION_SIGNATURES.keys()];
 
 test('the page on the verification of functions has one row for each function, and each cell for a person has a known form', () => {
     const page = readFileSync(new URL('../../docs/function-verification.md', import.meta.url), 'utf8');

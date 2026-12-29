@@ -100,7 +100,7 @@ A change that adds an aggregate, a form of expression, or a clause adds it to th
 
 ### Fixture files for functions
 
-The folder `tests/fixtures` holds one fixture file for each statistical or mathematical function, with expected values from R or SciPy. The file `dates-and-times.json` holds dates and times with expected values from DuckDB. `npm test` runs every file in it. [Add a mathematical function](add-a-mathematical-function.md) describes the format and the comparison.
+The folder `tests/fixtures` holds one fixture file for each statistical or mathematical function, with expected values from R or SciPy. The file `dates-and-times.json` holds dates and times with expected values from DuckDB, and `date-arithmetic.json` holds calculations with dates, with expected values from PostgreSQL. `npm test` runs every file in it. [Add a mathematical function](add-a-mathematical-function.md) describes the format and the comparison.
 
 ### Check the known answers
 

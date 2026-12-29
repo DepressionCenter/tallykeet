@@ -101,7 +101,7 @@ function listFunctions(environment) {
     const rows = [
         ...environment.functions.entries().map((entry) =>
             [entry.name, entry.kind, entry.signature.args.join(', '), entry.signature.returns ?? null, entry.aliases.length === 0 ? null : entry.aliases.join(', '), entry.status ?? null]),
-        ...BINDER_FUNCTIONS.map((entry) => [entry.name, FUNCTION_KINDS.SCALAR, entry.args, entry.returns, null, null])
+        ...BINDER_FUNCTIONS.map((entry) => [entry.name, FUNCTION_KINDS.SCALAR, entry.args, entry.returns, entry.aliases.length === 0 ? null : entry.aliases.join(', '), null])
     ].sort((left, right) => byName(String(left[0]), String(right[0])));
     return createListing('SHOW FUNCTIONS', [
         { name: 'name', type: TEXT, nullable: false },

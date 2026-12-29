@@ -177,7 +177,6 @@ test('each part of SQL that is not built gives the code NOT_IMPLEMENTED and name
         ['SELECT CAST(a AS VARCHAR(10)) FROM t', /a length or a precision/],
         ['SELECT CAST(a AS TIME WITH TIME ZONE) FROM t', /TIME WITH TIME ZONE/],
         ['SELECT EXTRACT(WEEK FROM a) FROM t', /a part other than YEAR/],
-        ["SELECT INTERVAL '1' DAY", /read an interval/],
         ['SELECT SUM(a) OVER () FROM t', /window functions/],
         ['SELECT a FROM t QUALIFY a = 1', /window functions/],
         ['SELECT COUNT(*) FILTER (WHERE a > 1) FROM t', /FILTER/],

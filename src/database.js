@@ -727,6 +727,7 @@ export class Database {
             catalog: this.#catalog,
             functions: this.#functions,
             timeZone: this.#timeZone,
+            weekStart: WEEK_DAYS.indexOf(this.#options.calendars.weekStart),
             now: oneReading(this.#clock),
             allowExperimental: this.#options.allowExperimental
         };

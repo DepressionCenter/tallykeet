@@ -66,6 +66,15 @@
  */
 
 /**
+ * An interval, such as INTERVAL '3' MONTH or INTERVAL '1 day 12 hours'.
+ * @typedef {object} IntervalLiteral
+ * @property {'interval'} kind
+ * @property {string} value The text without its quotes, or the number as it is written.
+ * @property {string|null} unit The unit after the text, or null when the text names its units.
+ * @property {SourcePosition} position
+ */
+
+/**
  * @typedef {object} BooleanLiteral
  * @property {'boolean'} kind
  * @property {boolean} value
@@ -169,7 +178,7 @@
  */
 
 /**
- * A function call. CURRENT_DATE and CURRENT_TIMESTAMP are calls that are written without parentheses.
+ * A function call. The unit in DATEDIFF(day, a, b) is a text, as in DATEDIFF('day', a, b). CURRENT_DATE and CURRENT_TIMESTAMP are calls that are written without parentheses.
  * @typedef {object} FunctionCall
  * @property {'call'} kind
  * @property {Identifier} name
@@ -179,7 +188,7 @@
  */
 
 /**
- * @typedef {NumberLiteral|TextLiteral|TypedTextLiteral|BooleanLiteral|NullLiteral|ParameterReference|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|CastExpression|FunctionCall} Expression
+ * @typedef {NumberLiteral|TextLiteral|TypedTextLiteral|IntervalLiteral|BooleanLiteral|NullLiteral|ParameterReference|ColumnReference|Star|UnaryExpression|BinaryExpression|IsNullExpression|InExpression|CaseExpression|CastExpression|FunctionCall} Expression
  */
 
 /**

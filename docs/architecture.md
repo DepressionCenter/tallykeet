@@ -74,6 +74,7 @@ The plan of a statement is a chain, read from the source upward: scan, filter fo
 - An expression is compiled once into a closure. The closure calls a loop in `src/exec/kernels.js` once for each batch. The work for each row happens inside those loops, and the engine generates no source text.
 - `CASE` and `COALESCE` compute a branch only for the rows that take it. A division in a branch that a row skips therefore reports nothing for that row.
 - A conversion is a part of its own in a bound expression. The binder adds one where a statement compares a date with an instant, so the executor always compares two numbers of one kind. [Decision 0013](decisions/0013-dates-and-times.md) has the rules.
+- A function such as `DATEDIFF` depends on its unit, on the types of its values, and on the time zone and the first day of a week. The binder makes such a function for each place in a statement, with `src/functions/date-arithmetic.js`. [Decision 0014](decisions/0014-date-arithmetic.md) has the rules.
 - The source for an array of objects builds a typed column the first time a statement reads it and keeps it for later statements.
 - The grouping operator counts its group table, the state of every aggregate, and its result. The sort counts the rows that it holds. Text that an operator keeps counts in full, with two bytes for each character, also when the rows of the host hold the same text.
 - The result counts every batch that it gathers. When the statement ends it also counts the arrays of the result, before it builds them, because the batches and the arrays exist together for a moment. It then checks for cancellation and the time limit once more.
@@ -149,6 +150,7 @@ Each file under `src/core` describes one kind of thing that the parts of the eng
 | `diagnostics.js` | A note that a successful query returns about its own result |
 | `lineage.js` | A record that says which source column an output column came from |
 | `calendar.js` | The arithmetic of the calendar, and the reading and writing of dates and times as text. It knows no time zone. |
+| `date-units.js` | The units of dates, such as MONTH and HOUR, and the reading of an interval |
 | `time-zones.js` | The offset of a time zone at an instant. It asks the platform through `Intl` and keeps the answers for each day. |
 | `conversions.js` | The conversions between text and the types for dates and times, and the form in which a host gets a value |
 | `missing-values.js` | The definition of an empty and a blank value, and the list of blank characters. [Decision 0009](decisions/0009-empty-and-blank-values.md) fixes both. |
