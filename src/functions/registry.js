@@ -2,7 +2,7 @@
 // src/functions/registry.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Holds the functions a statement can call and chooses the form of a function that fits the argument types.
 // Notes: See README file for documentation and full license information.
 //
@@ -22,6 +22,7 @@
 
 
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
+import { FUNCTION_LANGUAGES } from '../core/functions.js';
 import { matchKey, suggestNames } from '../core/names.js';
 import { wideningDistance } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
@@ -36,6 +37,8 @@ import { SQL_TYPES } from '../core/types.js';
  * @property {(name: string, argTypes: Array<SqlType>, position?: import('../sql/syntax.js').SourcePosition) => FunctionEntry} resolve
  *     Returns the form of a function that takes the argument types. It throws UNKNOWN_FUNCTION for a
  *     name that no function has, and TYPE_MISMATCH when no form takes those types.
+ * @property {(name: string) => void} checkNewName Throws INVALID_ARGUMENT when a function of the host cannot have the name, because another function has it.
+ * @property {(entry: FunctionEntry) => void} add Adds a function of the host. It checks the name first.
  * @property {() => Array<string>} names Lists every function name.
  * @property {() => ReadonlyArray<FunctionEntry>} entries Lists every form of every function.
  */
@@ -65,13 +68,20 @@ function argumentDistance(from, to, signature) {
 
 /**
  * Creates a registry from a list of entries.
- * @param {ReadonlyArray<FunctionEntry>} entries The functions. Two entries may share a name when their argument types differ.
+ * @param {ReadonlyArray<FunctionEntry>} initialEntries The functions. Two entries may share a name when their argument types differ.
+ * @param {Iterable<string>} [reservedNames] Names in upper case that the parser or the binder reads in a way of their own, so that a
+ *     function of the host with such a name would never be called.
  * @returns {FunctionRegistry}
  */
-export function createFunctionRegistry(entries) {
+export function createFunctionRegistry(initialEntries, reservedNames = []) {
+    /** @type {Array<FunctionEntry>} */
+    const entries = [];
     /** @type {Map<string, Array<FunctionEntry>>} */
     const formsByName = new Map();
-    for (const entry of entries) {
+    const reserved = new Set([...reservedNames].map(matchKey));
+
+    const insert = (/** @type {FunctionEntry} */ entry) => {
+        entries.push(entry);
         for (const name of [entry.name, ...entry.aliases]) {
             const key = matchKey(name);
             const forms = formsByName.get(key);
@@ -81,9 +91,26 @@ export function createFunctionRegistry(entries) {
                 forms.push(entry);
             }
         }
-    }
+    };
+    initialEntries.forEach(insert);
+
+    const checkNewName = (/** @type {string} */ name) => {
+        const forms = formsByName.get(matchKey(name));
+        if (forms !== undefined && forms[0].language === FUNCTION_LANGUAGES.JAVASCRIPT) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `A function named "${name}" is registered already.`);
+        }
+        if (forms !== undefined || reserved.has(matchKey(name))) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `The name "${name}" already has a meaning in SQL statements, so a function of the host cannot have it.`,
+                { suggestion: 'Choose another name, such as one that starts with the name of your application.' });
+        }
+    };
 
     return {
+        checkNewName,
+        add(entry) {
+            [entry.name, ...entry.aliases].forEach(checkNewName);
+            insert(entry);
+        },
         kindOf(name) {
             const forms = formsByName.get(matchKey(name));
             return forms === undefined ? undefined : forms[0].kind;

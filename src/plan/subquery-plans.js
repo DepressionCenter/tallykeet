@@ -22,7 +22,7 @@
 
 import { compileExpression } from '../exec/expressions.js';
 import { createSubqueryGate, createSubqueryRun } from '../exec/subqueries.js';
-import { childrenOf, mapChildren } from './bound.js';
+import { childrenOf, isDeterministic, mapChildren } from './bound.js';
 
 /** @typedef {import('../core/operators.js').Operator} Operator */
 /** @typedef {import('../exec/expressions.js').CompiledExpression} CompiledExpression */
@@ -65,6 +65,9 @@ export function createSubqueryPlans(planInput) {
     const runs = new Map();
     /** @type {Map<CompiledExpression, Array<SubqueryRun>>} */
     const runsByExpression = new Map();
+    // The expressions that call a function which can give another value each time.
+    /** @type {Set<CompiledExpression>} */
+    const changing = new Set();
     /** @type {Array<PlanNode>} */
     let steps = [];
 
@@ -94,16 +97,21 @@ export function createSubqueryPlans(planInput) {
     return {
         compile(expression) {
             const subqueries = subqueriesIn(expression);
-            if (subqueries.length === 0) {
-                return compileExpression(expression);
+            const compiled = compileExpression(subqueries.length === 0 ? expression : withRuns(expression));
+            const runsHere = subqueries.map(runOf);
+            if (!isDeterministic(expression)) {
+                changing.add(compiled);
+                runsHere.forEach((run) => {
+                    run.runsFirst = true;
+                });
             }
-            const compiled = compileExpression(withRuns(expression));
-            runsByExpression.set(compiled, subqueries.map(runOf));
+            runsByExpression.set(compiled, runsHere);
             return compiled;
         },
         supply(input, expressions) {
             const needed = [...new Set(expressions.flatMap(runsOf))];
-            return needed.length === 0 ? input : createSubqueryGate(input, expressions, needed);
+            // An expression that can change is no part of a trial, because a second call would give the row another value. Its own subqueries run first.
+            return needed.length === 0 ? input : createSubqueryGate(input, expressions.filter((expression) => !changing.has(expression)), needed);
         },
         runsOf,
         takeSteps() {

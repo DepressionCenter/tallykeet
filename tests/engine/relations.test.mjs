@@ -118,7 +118,7 @@ test('a subquery and a query of WITH have the columns that they return, under th
     assert.deepEqual(rowsOf('WITH t (x) AS (SELECT 1 AS one), u AS (SELECT x + 1 AS x FROM t) SELECT t.x, u.x AS y FROM t, u'), [[1, 2]]);
     // An inner definition hides an outer one only where it stands.
     assert.deepEqual(rowsOf('WITH t AS (SELECT 1 AS v) SELECT q.v, t.v AS w FROM (WITH t AS (SELECT 2 AS v) SELECT v FROM t) AS q, t'), [[2, 1]]);
-    failure('SELECT a FROM (SELECT id, name FROM people) AS q (a)', ERROR_CODES.PARSE_ERROR, /returns 2 columns, and the list after its name has 1 names/);
+    failure('SELECT a FROM (SELECT id, name FROM people) AS q (a)', ERROR_CODES.PARSE_ERROR, /returns 2 columns, and the list after its name has 1 name\./);
     failure('SELECT a FROM (SELECT id, name FROM people) AS q (a, a)', ERROR_CODES.PARSE_ERROR, /"a" twice/);
     failure('WITH t AS (SELECT 1 AS a), T AS (SELECT 2 AS a) SELECT a FROM t', ERROR_CODES.PARSE_ERROR, /defines the name "T" twice/);
     // A query sees the definitions before it, and is checked also when nothing reads it.

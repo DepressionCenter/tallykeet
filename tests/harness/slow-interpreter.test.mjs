@@ -25,6 +25,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ERROR_CODES, TallykeetError } from '../../src/index.js';
 import { databaseOf, differencesBetween, runOnEngine, runOnEngineAsync, runOnInterpreter, valuesAgree } from './lib/compare-outcomes.mjs';
+import { entriesOf, registerFunctions } from './lib/host-functions.mjs';
 import { compareWithExpectedFailures, runProbes } from './lib/probe-runner.mjs';
 import { createEdgeRows, createRandom, createSideRows, createStatementGenerator, withParameters } from './lib/statement-generator.mjs';
 import { probeSets } from './probe-sets.mjs';
@@ -36,14 +37,17 @@ const expectedFailures = JSON.parse(readFileSync(new URL('./expected-failures.js
  * Runs statements on the engine and on the slow interpreter and collects the ones on which they differ.
  * @param {Record<string, Array<Record<string, unknown>>>} tables
  * @param {Iterable<string>} statements
- * @param {{everyNthAlsoAsync?: number, timeZone?: string}} [options] Also runs every statement at such a position through the asynchronous driver,
- *     and runs all of them in a time zone other than UTC.
+ * @param {{everyNthAlsoAsync?: number, timeZone?: string, hostFunctions?: boolean}} [options] Also runs every statement at such a position through
+ *     the asynchronous driver, runs all of them in a time zone other than UTC, and registers the functions of host-functions.mjs.
  * @returns {Promise<{compared: number, results: number, differing: Array<string>}>} How many statements were compared, how many
  *     of them ended with a result on both sides, and a description of each statement on which the outcomes differ.
  */
 async function compareAll(tables, statements, options = {}) {
-    const settings = { timeZone: options.timeZone ?? 'UTC' };
-    const database = databaseOf(tables, settings);
+    const settings = { timeZone: options.timeZone ?? 'UTC', functions: options.hostFunctions === true ? entriesOf() : [] };
+    const database = databaseOf(tables, { timeZone: settings.timeZone });
+    if (options.hostFunctions === true) {
+        registerFunctions(database);
+    }
     const differing = [];
     let compared = 0;
     let results = 0;
@@ -264,6 +268,41 @@ test('the engine and the slow interpreter agree on 600 generated statements over
         }
         assertNoDifference(differing, `over ${source}`);
     }
+});
+
+test('the engine and the slow interpreter agree on 1,500 generated statements with table functions and functions of a host', async () => {
+    let results = 0;
+    for (const [seed, timeZone, mixed] of /** @type {Array<[number, string, boolean]>} */ ([[61, 'UTC', false], [62, 'America/Detroit', false], [63, 'UTC', true]])) {
+        const comparison = await compareAll({ m: createEdgeRows(seed, 40), s: createSideRows(seed, 14) }, take(500, createStatementGenerator(seed, { functions: true, queries: mixed, windows: mixed })), { everyNthAlsoAsync: 10, timeZone, hostFunctions: true });
+        assertNoDifference(comparison.differing, `that seed ${seed} generated`);
+        results += comparison.results;
+    }
+    assert.ok(results >= 1050, `Only ${results} of the 1,500 statements gave a result.`);
+});
+
+test('the engine and the slow interpreter agree on table functions at the edges of their arguments and on functions of a host', async () => {
+    const fixture = JSON.parse(readFileSync(new URL('../fixtures/table-functions.json', import.meta.url), 'utf8'));
+    const { columns, rows } = fixture.tables.visits;
+    const visits = rows.map((/** @type {Array<unknown>} */ row) => Object.fromEntries(row.map((value, index) => [columns[index], value])));
+    const comparison = await compareAll({ visits, nothing: [] }, [
+        ...fixture.cases.map((/** @type {{sql: string}} */ entry) => entry.sql),
+        // An argument is computed once, so its division by zero counts once.
+        'SELECT value AS v FROM GENERATE_SERIES(1, CASE WHEN 1 / 0 IS NULL THEN 3 END)',
+        'SELECT gid AS v FROM GENERATE_SERIES(1, 3) AS g (gid) WHERE gid / 0 IS NULL',
+        // A side of a join that cannot matter is computed as well, so its error ends the statement on both paths.
+        'SELECT COUNT(*) AS n FROM nothing CROSS JOIN GENERATE_SERIES(1, 2, 0)',
+        'SELECT COUNT(*) AS n FROM GENERATE_SERIES(1, 2, 0) CROSS JOIN nothing',
+        'SELECT COUNT(*) AS n FROM GENERATE_SERIES(1, 5000) AS a (n) JOIN GENERATE_SERIES(1, 5000, 3) AS b (n) ON a.n = b.n + 1',
+        "SELECT * FROM HOST_DAYS(DATE '2026-12-28', 7) AS d ORDER BY day",
+        "SELECT weekend AS w, COUNT(*) AS n, MAX(day) AS last FROM HOST_DAYS('2026-12-28'::DATE, 5000) AS d GROUP BY weekend",
+        'SELECT * FROM HOST_DAYS(CAST(NULL AS DATE), 7) AS d',
+        'SELECT visit_id AS id, HOST_HALF(score) AS half, HOST_LABEL(NULL, CAST(NULL AS TEXT)) AS label FROM visits ORDER BY id',
+        'SELECT HOST_SPREAD(score) AS s, HOST_SPREAD(day_no) AS d FROM visits WHERE score IS NULL',
+        'SELECT HOST_SPREAD(score) AS s FROM nothing AS q CROSS JOIN visits',
+        'SELECT day_no AS k, HOST_SPREAD(score) AS s FROM visits GROUP BY day_no HAVING HOST_SPREAD(score) IS NOT NULL ORDER BY k'
+    ], { everyNthAlsoAsync: 1, hostFunctions: true });
+    assertNoDifference(comparison.differing, 'with table functions');
+    assert.equal(comparison.compared - comparison.results, 3);
 });
 
 test('the engine and the slow interpreter agree in a time zone whose clocks change', async () => {

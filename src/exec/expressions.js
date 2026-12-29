@@ -27,12 +27,13 @@
 import { DIAGNOSTIC_CODES, DIAGNOSTIC_SEVERITIES } from '../core/diagnostics.js';
 import { conversionCanFail, conversionError } from '../core/conversions.js';
 import { internalError } from '../core/errors.js';
-import { NULL_HANDLING } from '../core/functions.js';
+import { FUNCTION_LANGUAGES, NULL_HANDLING } from '../core/functions.js';
 import { isNullType } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
+import { checkStatement } from './driver.js';
 import { arithmetic, compare, compareParts, concatenate, divide, isNull, logic, negate, not, nullIfMissing, splitByTruth } from './kernels.js';
 import { compileInSubquery, compileSubqueryValue } from './subqueries.js';
-import { allocateValues, constantVector, copyBytes, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, numbersOf, orderBytes, scatter, setNull, setValue, slotBytes, valueAt, vectorBytes } from './vectors.js';
+import { allocateValues, constantVector, copyBytes, createValidity, gather, gatherBatch, intersectValidity, isValid, makeVector, numbersOf, orderBytes, scatter, setNull, setValue, slotBytes, textBytes, valueAt, vectorBytes } from './vectors.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/columns.js').ColumnVector} ColumnVector */
@@ -301,8 +302,9 @@ function compileCast(expression) {
 }
 
 /**
- * Compiles a call of a built-in scalar function that takes one value for each argument.
+ * Compiles a call of a scalar function that takes one value for each argument.
  * The function is not called for a row in which an argument is NULL, unless its signature asks for that.
+ * A function of the host can take any time for a row, so the limits of the statement are checked before each of its calls.
  * @param {import('../plan/bound.js').BoundCall} expression
  * @returns {CompiledExpression}
  */
@@ -311,6 +313,7 @@ function compileCall(expression) {
     const type = expression.type;
     const implementation = /** @type {(...values: Array<unknown>) => unknown} */ (expression.entry.implementation);
     const callsOnNull = expression.entry.signature.onNull === NULL_HANDLING.CALL;
+    const callsHost = expression.entry.language === FUNCTION_LANGUAGES.JAVASCRIPT;
     return {
         type,
         total: false,
@@ -331,8 +334,15 @@ function compileCall(expression) {
                 for (let position = 0; position < vectors.length; position += 1) {
                     row[position] = valueAt(vectors[position], index);
                 }
+                if (callsHost) {
+                    checkStatement(context);
+                }
                 const result = implementation(...row);
                 if (result !== null && result !== undefined) {
+                    if (callsHost && typeof result === 'string') {
+                        // The size of a text of the host has no bound, so it is counted before the next call.
+                        context.reserveTemporary(textBytes(result));
+                    }
                     setValue(results, index, result);
                 }
             }
@@ -357,7 +367,8 @@ export function compileExpression(expression) {
         return part;
     }
     // A function, a conversion, and the joining of text create new text. Every other part that returns text passes on text that exists.
-    const createsText = expression.type.name === SQL_TYPES.TEXT && (expression.kind === 'call' || expression.kind === 'cast' || expression.kind === 'concat');
+    // A call of a function of the host has counted its text already.
+    const createsText = expression.type.name === SQL_TYPES.TEXT && ((expression.kind === 'call' && expression.entry.language !== FUNCTION_LANGUAGES.JAVASCRIPT) || expression.kind === 'cast' || expression.kind === 'concat');
     return {
         type: part.type,
         total: part.total,

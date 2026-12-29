@@ -33,6 +33,7 @@ import { limitOperator } from '../exec/operators/limit.js';
 import { projectOperator } from '../exec/operators/project.js';
 import { scanOperator, singleRowOperator } from '../exec/operators/scan.js';
 import { sortOperator } from '../exec/operators/sort.js';
+import { tableFunctionOperator } from '../exec/operators/table-function.js';
 import { commonType } from '../core/type-rules.js';
 import { isNullable, mapChildren } from './bound.js';
 import { columnsRead } from './scopes.js';
@@ -48,7 +49,7 @@ import { planWindows } from './window-planner.js';
  * One step of a plan, for a person or a program that wants to see how a statement runs. It
  * holds names and counts. It never holds a value of the statement or of its parameters.
  * @typedef {object} PlanNode
- * @property {'Scan'|'One row'|'Subquery'|'Run once'|'Join'|'Filter'|'Aggregate'|'Window'|'Project'|'Union all'|'Distinct'|'Sort'|'Limit'|'Create table'|'Create view'|'Drop table'|'Drop view'} step The kind of step. These names stay the same.
+ * @property {'Scan'|'One row'|'Subquery'|'Table function'|'Run once'|'Join'|'Filter'|'Aggregate'|'Window'|'Project'|'Union all'|'Distinct'|'Sort'|'Limit'|'Create table'|'Create view'|'Drop table'|'Drop view'} step The kind of step. These names stay the same.
  * @property {string} detail What the step works on, as text for a person. It can change between versions.
  * @property {Array<PlanNode>} inputs The steps whose rows this step reads.
  */
@@ -92,7 +93,7 @@ function overBatches(expression, positions) {
 }
 
 /**
- * Plans a table, a subquery, or a join.
+ * Plans a table, a subquery, a table function, or a join.
  * @param {import('./bound.js').BoundRelation} relation
  * @param {ReadonlySet<number>} used The columns of the rows of FROM that the steps above read.
  * @param {SubqueryPlans} plans The subqueries in the expressions of the statement.
@@ -123,6 +124,16 @@ function planRelation(relation, used, plans) {
             root: inner.root,
             tree: { step: 'Subquery', detail: relation.view !== undefined ? `view "${relation.view}"` : relation.name === '' ? 'without a name' : `"${relation.name}"`, inputs: [inner.tree] },
             positions: new Map(inner.schema.map((_, position) => [offset + position, position]))
+        };
+    }
+
+    if (relation.kind === 'tableFunction') {
+        // Every column is read and checked, also one that nothing uses, for the same reason as in a subquery.
+        const { entry, args, columns } = relation;
+        return {
+            root: tableFunctionOperator(entry, args.map(compileExpression), columns),
+            tree: { step: 'Table function', detail: `${entry.name}, ${columns.length === 1 ? 'column' : 'columns'} ${columns.map((column) => `"${column.name}"`).join(', ')}`, inputs: [] },
+            positions: new Map(columns.map((_, position) => [offset + position, position]))
         };
     }
 
@@ -255,7 +266,7 @@ export function planStatement(statement) {
 /**
  * Plans one bound SELECT.
  *
- * The plan is read from the sources upward: the scans, subqueries, and joins of FROM, filter for WHERE, hash
+ * The plan is read from the sources upward: the scans, subqueries, table functions, and joins of FROM, filter for WHERE, hash
  * aggregate, filter for HAVING, windows, project, distinct, sort, and limit. A step that the statement does
  * not need is left out. A scan reads only the columns that the statement uses.
  * @param {import('./bound.js').BoundSelect} statement The bound statement.

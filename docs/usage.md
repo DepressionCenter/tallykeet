@@ -230,6 +230,7 @@ The parser accepts the parts below. The single-table probes in the test harness 
 - A `SELECT` alias in `WHERE`, `GROUP BY`, `HAVING`, and later `SELECT` items
 - Parameters, in place of a value and after `LIMIT` and `OFFSET`
 - `SHOW TABLES`, `SHOW FUNCTIONS`, `DESCRIBE`, and `EXPLAIN`
+- A table function in `FROM`, such as `GENERATE_SERIES(1, 7) AS days (day)`, and the functions that you register
 - `CREATE TABLE ... AS`, `CREATE VIEW ... AS`, both with or without `OR REPLACE`, `DROP TABLE`, and `DROP VIEW`, both with or without `IF EXISTS`
 
 Any other part of SQL stops the statement with the error code `TK9002`, and the message names the part. Subqueries that use a column of the query around them, `INTERSECT`, `EXCEPT`, other window functions and frames, `DISTINCT` inside an aggregate, `LIKE`, the multiplication of DECIMAL values, and `CAST` between a DOUBLE and text are among the parts that are not built.
@@ -513,6 +514,56 @@ console.log(result.toRows());
 - `STARTSWITH(x, 'ab')` and `ENDSWITH(x, 'ab')` look for a text at the start or the end. They tell upper-case letters from lower-case ones.
 
 [Decision 0009](decisions/0009-empty-and-blank-values.md) has the full rules.
+
+### Add your own functions
+
+You can write a function in JavaScript and call it from a statement. You state the types of the arguments and of the result, and the engine checks them.
+
+```js
+import { Database } from './dist/tallykeet.js';
+
+const database = new Database();
+database.register('visits', [
+    { id: 1, arm: 'a', answer: 'yes', score: 4 },
+    { id: 2, arm: 'a', answer: 'N', score: 9 },
+    { id: 3, arm: 'b', answer: null, score: 5 }
+]);
+
+// Called once for each row.
+database.registerFunction('APP_IS_YES', { args: ['TEXT'], returns: 'BOOLEAN', deterministic: true },
+    (text) => /^(y|yes)$/i.test(text));
+console.log(database.querySync('SELECT id, APP_IS_YES(answer) AS yes FROM visits ORDER BY id').toRows());
+// [ { id: 1, yes: true }, { id: 2, yes: false }, { id: 3, yes: null } ]
+
+// Called once for each group, with all of its values.
+database.registerAggregate('APP_RANGE', { args: ['DOUBLE'], returns: 'DOUBLE', deterministic: true },
+    (values) => { values.sort(); return values[values.length - 1] - values[0]; });
+console.log(database.querySync('SELECT arm, APP_RANGE(score) AS spread FROM visits GROUP BY arm ORDER BY arm').toRows());
+// [ { arm: 'a', spread: 5 }, { arm: 'b', spread: 0 } ]
+
+// Returns rows, and stands in FROM.
+database.registerTableFunction('APP_ARMS', { args: [], columns: [{ name: 'code', type: 'TEXT' }, { name: 'title', type: 'TEXT' }] },
+    () => [{ code: 'a', title: 'Usual care' }, { code: 'b', title: 'New program' }]);
+console.log(database.querySync('SELECT title FROM APP_ARMS() ORDER BY title').toRows());
+// [ { title: 'New program' }, { title: 'Usual care' } ]
+```
+
+- The engine does not call a function for a row with a NULL argument, and the result is NULL. Add `onNull: 'call'` to the signature to get such rows.
+- An aggregate gets the values without the NULLs. A group without a value gives NULL.
+- A DATE, a TIME, or a TIMESTAMP is a text in a function, and an instant is a JavaScript `Date`, as in a result.
+- Set `deterministic: true` when equal arguments always give an equal result. The engine then computes two equal aggregates of a statement only once.
+- A function that throws an error, or that returns a value of another type or a promise, stops the statement with the error code `TK4004`. The original error is in `cause`, and it can hold a data value, so do not log it.
+- A table function returns an array of plain objects or a generator of them. Its arguments are constants or parameters, and not columns.
+- You cannot use the name of a function of the engine, or register a name twice. Start the name with the name of your application.
+
+`GENERATE_SERIES(start, stop, step)` is a table function of the engine. It gives whole numbers in a column named `value`, and you can leave out the step.
+
+```js
+console.log(database.querySync('SELECT day FROM GENERATE_SERIES(1, 7, 3) AS days (day) ORDER BY day').toRows());
+// [ { day: 1 }, { day: 4 }, { day: 7 } ]
+```
+
+[Decision 0017](decisions/0017-functions-of-the-host.md) has the full rules.
 
 ### Experimental functions
 

@@ -2,7 +2,7 @@
 // src/addins/registry.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Installs add-ins for one session and keeps the importers that they supply.
 // Notes: See README file for documentation and full license information.
 //
@@ -27,6 +27,8 @@
 
 import { ADDIN_INTERFACE_VERSION, CAPABILITIES } from '../core/addins.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
+import { FUNCTION_KINDS } from '../core/functions.js';
+import { createHostFunction } from '../functions/host-functions.js';
 
 /** @typedef {import('../core/addins.js').Addin} Addin */
 /** @typedef {import('../core/addins.js').Importer} Importer */
@@ -116,11 +118,53 @@ function checkAddin(addin, grants) {
     }
 }
 
+// Parts of a registry entry that an add-in cannot set yet.
+const UNBUILT_FUNCTION_KEYS = Object.freeze(['aliases', 'profiles', 'status']);
+
+/**
+ * Checks a function that an add-in supplies. It becomes the same entry that registerFunction of the Database creates.
+ * An error of the add-in can leave this function as it is.
+ * @param {import('../core/addins.js').AddinFunction} given
+ * @param {string} label The add-in, for a message.
+ * @param {import('../functions/registry.js').FunctionRegistry} functions The functions of the session.
+ * @param {import('../functions/host-functions.js').HostCode} hostCode
+ * @returns {import('../core/functions.js').FunctionEntry}
+ */
+function checkFunction(given, label, functions, hostCode) {
+    // Each property is read once, so that a getter cannot give another value later.
+    const { name, kind, signature, implementation } = given ?? {};
+    if (kind === FUNCTION_KINDS.AGGREGATE || kind === FUNCTION_KINDS.TABLE) {
+        throw engineMade(notImplemented(`install ${kind === FUNCTION_KINDS.TABLE ? 'a table function' : 'an aggregate'} from an add-in`));
+    }
+    if (kind !== FUNCTION_KINDS.SCALAR) {
+        throw rejected(`${label} supplied a function that does not say its kind. The kind has to be "${FUNCTION_KINDS.SCALAR}".`);
+    }
+    for (const key of UNBUILT_FUNCTION_KEYS) {
+        const value = /** @type {Record<string, unknown>} */ (given)[key];
+        if (value !== undefined && !(Array.isArray(value) && value.length === 0)) {
+            throw engineMade(notImplemented(`use "${key}" for a function of an add-in`));
+        }
+    }
+    try {
+        const entry = createHostFunction(kind, name, signature, implementation, hostCode);
+        functions.checkNewName(entry.name);
+        return entry;
+    } catch (error) {
+        // Both calls throw only errors that the engine creates, and their messages hold no text of the add-in but a checked name.
+        const reason = /** @type {TallykeetError} */ (error);
+        throw reason.code === ERROR_CODES.INVALID_ARGUMENT.code
+            ? engineMade(new TallykeetError(ERROR_CODES.ADDIN_REJECTED, `${label} supplied a function that the engine cannot use. ${reason.message}`, { suggestion: reason.suggestion, cause: reason }))
+            : engineMade(reason);
+    }
+}
+
 /**
  * Creates the store of add-ins for one session.
+ * @param {import('../functions/registry.js').FunctionRegistry} functions Receives the functions that an add-in supplies.
+ * @param {import('../functions/host-functions.js').HostCode} hostCode The way into the code of the host.
  * @returns {AddinStore}
  */
-export function createAddinStore() {
+export function createAddinStore(functions, hostCode) {
     /** @type {Set<string>} */
     const addinNames = new Set();
     /** @type {Map<string, InstalledImporter>} */
@@ -158,6 +202,8 @@ export function createAddinStore() {
             // What the add-in supplies waits here until install has ended without an error.
             /** @type {Map<string, InstalledImporter>} */
             const pending = new Map();
+            /** @type {Map<string, import('../core/functions.js').FunctionEntry>} */
+            const pendingFunctions = new Map();
             let installing = true;
             const checkInstalling = () => {
                 if (!installing) {
@@ -187,9 +233,13 @@ export function createAddinStore() {
                     checkInstalling();
                     throw engineMade(notImplemented('install a connector from an add-in'));
                 },
-                function() {
+                function(given) {
                     checkInstalling();
-                    throw engineMade(notImplemented('install a function from an add-in'));
+                    const entry = checkFunction(given, label, functions, hostCode);
+                    if (pendingFunctions.has(entry.name)) {
+                        throw rejected(`${label} supplied two functions named "${entry.name}".`);
+                    }
+                    pendingFunctions.set(entry.name, entry);
                 }
             });
             try {
@@ -205,7 +255,10 @@ export function createAddinStore() {
             } finally {
                 installing = false;
             }
+            // The code of the add-in can have registered a function of its own in the meantime, so the names are checked again before anything is kept.
+            pendingFunctions.forEach((entry) => functions.checkNewName(entry.name));
             addinNames.add(name);
             pending.forEach((entry, format) => importers.set(format, entry));
+            pendingFunctions.forEach((entry) => functions.add(entry));
     }
 }

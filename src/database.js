@@ -27,16 +27,18 @@ import { createCatalog } from './catalog/memory-catalog.js';
 import { microsOfMilliseconds } from './core/calendar.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from './core/catalog.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from './core/errors.js';
+import { FUNCTION_KINDS } from './core/functions.js';
 import { matchKey } from './core/names.js';
 import { createTimeZone } from './core/time-zones.js';
 import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from './exec/driver.js';
 import { createResultCollector } from './exec/result.js';
 import { createChangeCollector } from './exec/stored-rows.js';
 import { BUILT_IN_FUNCTIONS } from './functions/builtins.js';
+import { createHostCode, createHostFunction } from './functions/host-functions.js';
 import { createFunctionRegistry } from './functions/registry.js';
 import { createColumnBatchSource } from './sources/column-batches.js';
 import { createObjectRowsSource } from './sources/object-rows.js';
-import { planLines, prepareStatement } from './statement.js';
+import { planLines, prepareStatement, RESERVED_FUNCTION_NAMES } from './statement.js';
 
 /* ### Defaults ### */
 
@@ -282,11 +284,10 @@ function withProfile(error, profile) {
  * reads only the data that the host registers. Every method that takes SQL text binds
  * values as parameters and never joins them into the text.
  *
- * A Database registers arrays of plain objects as tables, and it imports text or bytes through
- * an importer. It runs a SELECT over tables and views, SHOW, DESCRIBE, and EXPLAIN, and the
- * statements that create and drop tables and views. The methods lineage, registerFunction,
- * registerAggregate, and registerTableFunction have no behavior yet, and each throws a
- * TallykeetError with the code NOT_IMPLEMENTED.
+ * A Database registers arrays of plain objects as tables, imports text or bytes through an
+ * importer, and takes functions of the host. It runs queries over tables and views, SHOW, DESCRIBE, and
+ * EXPLAIN, and the statements that create and drop tables and views. The method lineage has no
+ * behavior yet, and it throws a TallykeetError with the code NOT_IMPLEMENTED.
  */
 export class Database {
     /** @type {Readonly<ResolvedOptions>} */
@@ -303,7 +304,10 @@ export class Database {
     #registeredData = new Map();
 
     /** @type {import('./functions/registry.js').FunctionRegistry} */
-    #functions = createFunctionRegistry(BUILT_IN_FUNCTIONS);
+    #functions = createFunctionRegistry(BUILT_IN_FUNCTIONS, RESERVED_FUNCTION_NAMES);
+
+    /** @type {import('./functions/host-functions.js').HostCode} */
+    #hostCode = createHostCode();
 
     /** @type {import('./core/platform.js').Clock} */
     #clock;
@@ -312,7 +316,7 @@ export class Database {
     #timeZone;
 
     /** @type {import('./addins/registry.js').AddinStore} */
-    #addins = createAddinStore();
+    #addins = createAddinStore(this.#functions, this.#hostCode);
 
     /**
      * @param {DatabaseOptions} [options] Settings for the session.
@@ -503,15 +507,18 @@ export class Database {
     }
 
     /**
-     * Registers a scalar function written in JavaScript. Only the host can do this.
-     * @param {string} name The function name.
-     * @param {import('./core/functions.js').FunctionSignature} signature Argument and result types.
-     * @param {Function} implementation The function. The engine handles NULL arguments and checks types.
+     * Registers a scalar function written in JavaScript. Only the host can do this. A name can be registered once, and the
+     * name of a function of the engine is refused.
+     * @param {string} name The function name, in letters, digits, and underscores. Statements find it without regard to letter case.
+     * @param {import('./core/functions.js').FunctionSignature} signature The keys args and returns, and if needed deterministic and onNull.
+     * @param {Function} implementation Takes one value for each argument, in the form that a result has, and returns one value.
+     *     The engine calls it once for each row, not for a row with a NULL unless onNull is "call", and checks what it returns.
      * @returns {void}
-     * @throws {TallykeetError}
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT for a name that is taken or a signature that is wrong, and
+     *     NOT_IMPLEMENTED for a part of a signature that is not built. A statement that calls a function which fails ends with FUNCTION_FAILED.
      */
     registerFunction(name, signature, implementation) {
-        throw notImplemented('register a function');
+        this.#registerFunction(FUNCTION_KINDS.SCALAR, name, signature, implementation);
     }
 
     /**
@@ -519,24 +526,37 @@ export class Database {
      * @param {string} name The function name.
      * @param {import('./core/functions.js').FunctionSignature} signature Argument and result types.
      * @param {import('./core/functions.js').ReducerAggregate|import('./core/functions.js').IncrementalAggregate<unknown>} implementation
-     *     One function from the values of a group to a result, or an object with init, step, merge, and final.
+     *     One function from the values of a group, without its NULLs, to a result. A group without a value gives NULL, and the function is
+     *     not called for it. An object with init, step, merge, and final is not accepted yet.
      * @returns {void}
-     * @throws {TallykeetError}
+     * @throws {TallykeetError} As registerFunction does.
      */
     registerAggregate(name, signature, implementation) {
-        throw notImplemented('register an aggregate');
+        this.#registerFunction(FUNCTION_KINDS.AGGREGATE, name, signature, implementation);
     }
 
     /**
      * Registers a table function written in JavaScript. Only the host can do this.
      * @param {string} name The function name.
-     * @param {import('./core/functions.js').FunctionSignature} signature Argument types and output columns.
-     * @param {Function} implementation Returns rows, columns, an iterator of batches, or a source.
+     * @param {import('./core/functions.js').FunctionSignature} signature The keys args and columns, and if needed deterministic and onNull.
+     * @param {Function} implementation Returns an array of plain objects or a generator of them, with one object for each row and
+     *     one key for each column. Columns, batches, and sources are not accepted yet.
      * @returns {void}
-     * @throws {TallykeetError}
+     * @throws {TallykeetError} As registerFunction does.
      */
     registerTableFunction(name, signature, implementation) {
-        throw notImplemented('register a table function');
+        this.#registerFunction(FUNCTION_KINDS.TABLE, name, signature, implementation);
+    }
+
+    /**
+     * @param {string} kind One of FUNCTION_KINDS.
+     * @param {unknown} name
+     * @param {unknown} signature
+     * @param {unknown} implementation
+     */
+    #registerFunction(kind, name, signature, implementation) {
+        this.#checkOpen();
+        this.#functions.add(createHostFunction(kind, name, signature, implementation, this.#hostCode));
     }
 
     /**
@@ -603,12 +623,26 @@ export class Database {
     }
 
     /**
-     * @throws {TallykeetError} With the code INVALID_ARGUMENT when close has been called.
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT when close has been called, or when a function of the host
+     *     makes the call while a statement runs the function.
      */
     #checkOpen() {
+        this.#checkIsNoCallback();
         if (this.#closed) {
             throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'This Database is closed.',
                 { suggestion: 'Create a new Database to register data or run statements.' });
+        }
+    }
+
+    /**
+     * Refuses a call from a function of the host that a statement is running.
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT.
+     */
+    #checkIsNoCallback() {
+        const running = this.#hostCode.running();
+        if (running !== null) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `The function ${running} called the Database while a statement was running the function.`,
+                { suggestion: 'Pass the function what it needs through its arguments, or read the data before you run the statement.' });
         }
     }
 
@@ -779,8 +813,10 @@ export class Database {
      * @returns {void}
      */
     close() {
+        this.#checkIsNoCallback();
         this.#closed = true;
         this.#catalog = createCatalog();
+        this.#functions = createFunctionRegistry(BUILT_IN_FUNCTIONS, RESERVED_FUNCTION_NAMES);
         this.#registeredData.clear();
     }
 }

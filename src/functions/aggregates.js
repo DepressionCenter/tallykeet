@@ -51,11 +51,11 @@ const TEXT_CHARACTER_BYTES = 2;
 /**
  * Returns an array with room for a number of groups, with the old content kept.
  * @template {Float64Array|Uint8Array} T
- * @param {T} array
+ * @param {T} array An array with at least one slot.
  * @param {number} groupCount
  * @returns {T} The same array when it is large enough, and a larger copy otherwise.
  */
-function grown(array, groupCount) {
+export function grown(array, groupCount) {
     if (array.length >= groupCount) {
         return array;
     }

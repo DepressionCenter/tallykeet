@@ -20,14 +20,14 @@ This page describes the parts of Tallykeet that exist in the repository today. T
 | Folder or file | Content |
 |---|---|
 | `src/index.js` | The entry point of the package. It exports the `Database` class and the constants a host needs. |
-| `src/database.js` | The `Database` class. It registers tables and runs statements. The methods for describing a statement, for functions of the host, and for add-ins throw an error that says the part is not built. |
+| `src/database.js` | The `Database` class. It registers tables and runs statements. It also takes functions of the host and add-ins. The method `lineage` throws an error that says the part is not built. |
 | `src/statement.js` | Takes one statement through the parser, the binder, the optimizer, and the planner. |
 | `src/core` | The interfaces and rules that the parts of the engine share. See "Shared files" below. |
 | `src/sql` | The lexer, the parser, and the description of the syntax tree |
 | `src/plan` | The binder, the optimizer, the planner, and the description of a bound statement |
 | `src/exec` | The executor: column vectors, the loops over vectors, compiled expressions, the group table, the two drivers, and the result |
 | `src/exec/operators` | One file for each plan operator |
-| `src/functions` | The function registry and the built-in functions, one family for each file |
+| `src/functions` | The function registry, the built-in functions, one family for each file, and the checks around functions of the host |
 | `src/addins` | The store of installed add-ins, the checked import, and the importers that ship with the engine |
 | `src/catalog` | The catalog of one session, which lives in memory, and the changes that a statement makes to it |
 | `src/sources` | The source that reads an array of objects as a table, and the source for a table that the engine holds as batches of columns |
@@ -126,13 +126,19 @@ A bound view is a subquery that also has the name of the view, so the planner an
 - Each part of an expression counts the vector that it computes for a batch toward the memory limit, through `reserveTemporary` of the context. New text counts in full. Text that a part only passes on counts as one slot for each row. The driver gives this memory back after each step.
 - A scan request carries a function named `reserve`. A source that keeps storage of its own calls it with the size of the columns that the scan reads, before it builds any of them. The source for an array of objects counts a column in every statement that reads it, so a statement counts the same memory every time it runs.
 
+### Functions of the host
+
+A host registers a scalar function, an aggregate, or a table function with a method of the `Database`. `src/functions/host-functions.js` checks the signature and wraps the code of the host, and the result is an ordinary entry of the function registry. The binder and the executor therefore treat it like a built-in function. The wrapper converts the arguments, checks every returned value against its declared type, and replaces an error of the host with one that holds no data value. `src/functions/host-values.js` holds the conversions, and `src/functions/host-reducer.js` collects the values of each group for an aggregate.
+
+A table function is a part of `FROM`, next to a table, a subquery, and a join. The operator in `src/exec/operators/table-function.js` reads its rows one after the other, builds batches from them, and closes the iterator when the statement ends. [Decision 0017](decisions/0017-functions-of-the-host.md) has the rules.
+
 ### Add-ins and imports
 
 An add-in is code that a host passes to the `Database`. `src/addins/registry.js` checks its interface version and the capabilities that it needs before it calls the add-in, and it keeps what the add-in supplies only when the whole installation succeeds. The importers that ship with the engine are add-ins too, so the engine's own code depends on the interface that a host uses.
 
 An import does not go through a plan. `src/addins/import.js` runs the importer, checks the schema and every batch, copies each column, and counts the input and the copies toward the memory limit. An importer counts what it holds in between through the context that it gets. The `Database` then stores the batches behind the source in `src/sources/column-batches.js`, and a statement scans them like any other table.
 
-**Planned:** section 14 of the specification also designs exporters, connectors, function packs, and table functions such as `read_csv`. None of them is built.
+**Planned:** section 14 of the specification also designs exporters, connectors, and table functions such as `read_csv`. None of them is built. An add-in can supply scalar functions, and no other kind yet.
 
 ### Two drivers
 
@@ -170,6 +176,7 @@ Each of these files is written as the example for more of its kind.
 | A type of values | The entry of `INTERVAL` in `src/exec/storage.js` for a type with several arrays, or `src/core/decimals.js` for a type with parameters | `storageOf` in `src/core/type-rules.js`, the conversions in `src/core/conversions.js`, the binder, the slow interpreter, and the statement generator |
 | A window function | An entry of `src/functions/windows.js`. `ROW_NUMBER` needs only the place of the row, and `LAG` reads another row. | A definition in the slow interpreter, a call in the statement generator, and the list of functions that are not built in `src/plan/windows.js` |
 | An aggregate that can be used with `OVER` | The part `overFrame` of `SUM` in `src/functions/aggregates.js` | A call in the statement generator |
+| A table function | The entry of `GENERATE_SERIES` in `src/functions/series.js` | None in the engine. The page on the [verification of functions](function-verification.md) needs a row for it. |
 | An operator that works one batch at a time | `src/exec/operators/filter.js` | The planner |
 | An operator that reads all of its input first | `src/exec/operators/aggregate.js` | The planner |
 | A diagnostic that counts rows | The division in `src/exec/expressions.js`, which calls `context.report` | A code in `src/core/diagnostics.js` |

@@ -3,7 +3,7 @@
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
 // Last Modified: 2026-12-29
-// Summary: Finds the conversion between two types and the form in which a host gets the values of a type.
+// Summary: Finds the conversion between two types, reads a timestamp from text, and gives the values of a type to the host.
 // Notes: See README file for documentation and full license information.
 //
 // Copyright © 2026-2027 The Regents of the University of Michigan
@@ -54,6 +54,16 @@ const dayOf = (micros) => Math.floor(micros / MICROS_PER_DAY);
 const timeOfDay = (micros) => micros - startOfDay(dayOf(micros));
 
 /**
+ * Reads a date with a time of day, such as "2026-12-31 14:30:00".
+ * @param {string} text
+ * @returns {number|undefined} The TIMESTAMP, or undefined for a text that names none. A text with an offset names an instant and not a TIMESTAMP.
+ */
+export function readTimestamp(text) {
+    const read = readDateAndTime(text);
+    return read === undefined || read.offset !== undefined ? undefined : joinDateAndTime(read.days, read.micros);
+}
+
+/**
  * Finds the converter between two types. The function conversionCanFail says which conversions can fail.
  * @param {SqlType} from
  * @param {SqlType} to Another type than from.
@@ -74,10 +84,7 @@ export function converterBetween(from, to, zone) {
         case `${TEXT} to ${TIME}`:
             return readTime;
         case `${TEXT} to ${TIMESTAMP}`:
-            return (text) => {
-                const read = readDateAndTime(text);
-                return read === undefined || read.offset !== undefined ? undefined : joinDateAndTime(read.days, read.micros);
-            };
+            return readTimestamp;
         case `${TEXT} to ${TIMESTAMP_WITH_TIME_ZONE}`:
             return (text) => {
                 const read = readDateAndTime(text);

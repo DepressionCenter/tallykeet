@@ -87,9 +87,9 @@ test('every method that is not built yet throws an error with the code NOT_IMPLE
     const secret = 'participant-0001';
     const calls = [
         () => database.lineage(secret),
-        () => database.registerFunction(secret, { args: [] }, () => 1),
-        () => database.registerAggregate(secret, { args: [] }, () => 1),
-        () => database.registerTableFunction(secret, { args: [] }, () => [])
+        () => database.registerFunction('F', { args: ['TEXT'], returns: 'TEXT', vectorized: true }, () => secret),
+        () => database.registerAggregate('F', { args: ['DOUBLE'], params: ['DOUBLE'], returns: 'DOUBLE' }, () => 1),
+        () => database.registerAggregate('F', { args: ['DOUBLE'], returns: 'DOUBLE' }, { init: () => ({}), step: () => {}, merge: () => {}, final: () => 1 })
     ];
     const check = (/** @type {unknown} */ error) => {
         assert.ok(error instanceof TallykeetError);

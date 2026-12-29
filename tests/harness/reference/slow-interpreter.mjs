@@ -48,6 +48,8 @@
 //   then serves every row and every place that uses it. Decision record 0019 rules that.
 // - A window computes its partition and its sort keys once for each row, and every argument of each of
 //   its functions once for each row. Decision record 0020 rules that.
+// - A table function is called once for each place where it stands in FROM. It is not called when an
+//   argument is NULL, unless its signature asks for NULL, and it then gives no rows.
 // - A statement with LIMIT 0 computes nothing for any row, so no row can fail and no
 //   diagnostic counts a row.
 //
@@ -59,7 +61,7 @@ import { createCatalog } from '../../../src/catalog/memory-catalog.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from '../../../src/core/catalog.js';
 import { DIAGNOSTIC_CODES } from '../../../src/core/diagnostics.js';
 import { ERROR_CODES, TallykeetError } from '../../../src/core/errors.js';
-import { NULL_HANDLING } from '../../../src/core/functions.js';
+import { FUNCTION_LANGUAGES, NULL_HANDLING } from '../../../src/core/functions.js';
 import { createTimeZone } from '../../../src/core/time-zones.js';
 import { SQL_TYPES } from '../../../src/core/types.js';
 import { BUILT_IN_FUNCTIONS } from '../../../src/functions/builtins.js';
@@ -498,6 +500,12 @@ function aggregate(call, argumentRows) {
         return argumentRows.length;
     }
     const values = argumentRows.map((values) => values[0]).filter((value) => value !== null);
+    if (call.entry.language === FUNCTION_LANGUAGES.JAVASCRIPT) {
+        // An aggregate of the host has one definition, as its scalar functions have. The interpreter decides only
+        // which values it gets: those that are not NULL, and none at all means that the result is NULL.
+        const { reduce } = /** @type {import('../../../src/functions/host-reducer.js').ReducerGroupedAggregate} */ (call.entry.implementation);
+        return values.length === 0 ? null : reduce(/** @type {Array<number|string|boolean>} */ (values));
+    }
     const whole = isWhole(call.args[0].type);
     switch (call.entry.name) {
         case 'COUNT':
@@ -709,6 +717,22 @@ function tableRows(relation, records) {
 }
 
 /**
+ * Reads every row of a table function. The function has one definition, which already gives one row after the other.
+ * @param {Extract<import('../../../src/plan/bound.js').BoundRelation, {kind: 'tableFunction'}>} relation
+ * @param {{zeroDivisors: number}} notes
+ * @returns {Array<ReadonlyArray<Value>>}
+ */
+function tableFunctionRows(relation, notes) {
+    const { entry, args } = relation;
+    // No argument reads a column, so each one is computed over a row that has none.
+    const values = args.map((arg) => evaluate(arg, [], notes));
+    if (values.includes(null) && entry.signature.onNull !== NULL_HANDLING.CALL) {
+        return [];
+    }
+    return [.../** @type {import('../../../src/core/functions.js').TableFunction} */ (entry.implementation)(...values)];
+}
+
+/**
  * Computes the rows of a part of FROM. Every row has one place for each column of the whole FROM
  * clause, and the places of the other parts hold NULL.
  * @param {import('../../../src/plan/bound.js').BoundRelation} relation
@@ -721,7 +745,7 @@ function relationRows(relation, width, notes) {
     if (relation.kind !== 'join') {
         const rows = relation.kind === 'table'
             ? tableRows(relation.entry, /** @type {ReadonlyArray<Record<string, unknown>>} */ (notes.recordsOf.get(relation.entry.name)))
-            : queryRows(relation.statement, notes);
+            : relation.kind === 'tableFunction' ? tableFunctionRows(relation, notes) : queryRows(relation.statement, notes);
         return rows.map((values) => {
             const row = empty();
             values.forEach((value, index) => {
@@ -896,8 +920,10 @@ function applyChange(statement, environment, recordsOf) {
  * @param {string} sql One statement.
  * @param {Record<string, ReadonlyArray<Record<string, unknown>>>} tables The rows of each table, by table name.
  * @param {Array<unknown>|Record<string, unknown>} [params] The values of the parameters of the statement.
- * @param {{timeZone?: string, weekStart?: number, clock?: {now: () => number}, before?: Array<string>}} [options] The options of a Database that change what a
+ * @param {{timeZone?: string, weekStart?: number, clock?: {now: () => number}, before?: Array<string>,
+ *     functions?: ReadonlyArray<import('../../../src/core/functions.js').FunctionEntry>}} [options] The options of a Database that change what a
  *     statement answers. The first day of a week is a number from 0 for Sunday. The statements in "before" create and drop tables and views first.
+ *     The functions are the entries of the functions of the host.
  * @returns {SlowResult}
  * @throws {TallykeetError} For everything the parser and the binder of the engine refuse, with the
  *     same code as the engine, and with the code NUMERIC_OVERFLOW for a whole number outside its range.
@@ -923,7 +949,7 @@ export function runSlowly(sql, tables, params, options = {}) {
     const started = (options.clock ?? Date).now() * 1000;
     const environment = {
         catalog,
-        functions: createFunctionRegistry(BUILT_IN_FUNCTIONS),
+        functions: createFunctionRegistry([...BUILT_IN_FUNCTIONS, ...(options.functions ?? [])]),
         timeZone: createTimeZone(options.timeZone ?? 'UTC'),
         weekStart: options.weekStart ?? 0,
         now: () => started

@@ -71,8 +71,10 @@ export const REVIEW_STATUSES = Object.freeze({
  * @property {Array<string>} [params] SQL type names of arguments that must be constant, such as the fraction of a trimmed mean.
  * @property {string} [returns] SQL type name of the result. Absent for a table function. ANY, which only a window function
  *     can return, stands for the common type of the arguments that are ANY.
- * @property {Array<{name: string, type: string}>} [columns] Output columns of a table function.
- * @property {boolean} [deterministic] True when equal arguments always give an equal result. Defaults to false for JavaScript functions.
+ * @property {Array<{name: string, type: string, nullable?: boolean}>} [columns] Output columns of a table function. A column can hold NULL
+ *     unless nullable is false.
+ * @property {boolean} [deterministic] True when equal arguments always give an equal result. The engine may then call the function once
+ *     for two places of a statement that hold the same call. Defaults to false for JavaScript functions.
  * @property {string} [onNull] One of NULL_HANDLING. Defaults to RETURN_NULL.
  * @property {boolean} [vectorized] True when a scalar function takes whole columns with their validity bitmaps.
  * @property {boolean} [neverNull] True when the result is never NULL, such as the result of COUNT.
@@ -85,7 +87,7 @@ export const REVIEW_STATUSES = Object.freeze({
 /**
  * An aggregate that works one value at a time. This shape and ReducerAggregate are the
  * two shapes for an aggregate that a host registers.
- * TODO: wrap both shapes as a GroupedAggregate, so that the hash aggregation operator can run them.
+ * TODO: wrap this shape as a GroupedAggregate, as src/functions/host-reducer.js does for a ReducerAggregate.
  * @template State
  * @typedef {object} IncrementalAggregate
  * @property {() => State} init Creates the state for an empty group.
@@ -94,6 +96,14 @@ export const REVIEW_STATUSES = Object.freeze({
  * @property {(state: State) => unknown} final Returns the result for a group. It must not change the state.
  * @property {(state: State, ...values: Array<unknown>) => void} [inverse] Takes one row out of a group, for sliding windows.
  *     An aggregate that has it must state its numerical error.
+ */
+
+/**
+ * What an aggregate may use while it computes its results.
+ * @typedef {object} AggregateWork
+ * @property {() => void} check Throws when the statement was cancelled or ran past its time limit. An aggregate that runs code of
+ *     the host for each group calls it between the groups.
+ * @property {(bytes: number) => void} reserve Counts memory that the results need beyond one slot for each group, such as new text.
  */
 
 /**
@@ -108,7 +118,7 @@ export const REVIEW_STATUSES = Object.freeze({
  *     A row whose argument is NULL is skipped.
  * @property {(target: State, targetGroupCount: number, other: State, groupMap: Int32Array, count: number) => void} merge
  *     Adds group j of the other state to group groupMap[j] of the target, for every j below count.
- * @property {(state: State, groupCount: number) => import('./columns.js').ColumnVector} final
+ * @property {(state: State, groupCount: number, work?: AggregateWork) => import('./columns.js').ColumnVector} final
  *     Returns one value for each group. It must not change the state.
  * @property {(state: State) => number} bytes Returns an estimate of the memory that the state holds, in bytes.
  *     The operator counts it toward the memory limit of the statement, so it has to grow as the state grows.
@@ -154,8 +164,17 @@ export const REVIEW_STATUSES = Object.freeze({
 
 /**
  * An aggregate written as one function from all values of a group to a result.
- * The engine collects the values, removes NULLs, and calls it once per group or frame.
+ * The engine collects the values, removes NULLs, and calls it once for each group that has a value.
+ * A group without a value gives NULL. Numbers arrive in a Float64Array, and values of every other type in an array.
  * @typedef {(values: Float64Array|Array<unknown>, ...params: Array<unknown>) => unknown} ReducerAggregate
+ */
+
+/**
+ * A table function inside the engine. It takes one value for each argument, in the form that a scalar function
+ * takes, and gives its rows one after the other. Each row is a list with one value for each column of the
+ * signature: null for a NULL, true or false for a BOOLEAN, a text, or a number. The engine reads the rows only
+ * as far as the statement needs them, and it then closes the iterator.
+ * @typedef {(...values: Array<any>) => Iterable<ReadonlyArray<number|string|boolean|null>>} TableFunction
  */
 
 /**
@@ -170,8 +189,9 @@ export const REVIEW_STATUSES = Object.freeze({
  *     and that waits for no statistician, such as UPPER or AVG.
  * @property {Array<string>} profiles The dialect profiles that offer the function. An empty list means every profile.
  * @property {Function|IncrementalAggregate<any>|GroupedAggregate<any>|RankingFunction|OffsetFunction} implementation The code that computes the result.
- *     A built-in scalar function takes one value for each argument and returns one value. A built-in aggregate is a GroupedAggregate,
- *     and a window function is a RankingFunction or an OffsetFunction.
+ *     In the registry, a scalar function takes one value for each argument and returns one value, an aggregate is a
+ *     GroupedAggregate, a window function is a RankingFunction or an OffsetFunction, and a table function is a
+ *     TableFunction. src/functions/host-functions.js brings a function of the host into that form.
  */
 
 export {};
