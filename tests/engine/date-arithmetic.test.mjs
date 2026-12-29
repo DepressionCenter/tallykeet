@@ -106,6 +106,10 @@ test('a day added to an instant keeps the local time, and hours are elapsed time
     assert.deepEqual(valueOf("DATE_TRUNC('hour', TIMESTAMPTZ '2026-11-01 05:45:00Z')", { timeZone: 'Asia/Kolkata' }), at('2026-11-01T05:30:00Z'));
     // Forty minutes that pass one full hour count as one hour, although the clock then shows an earlier time.
     assert.equal(valueOf("DATEDIFF(HOUR, TIMESTAMPTZ '2026-11-01 05:30:00Z', TIMESTAMPTZ '2026-11-01 06:10:00Z')", options), 1);
+    // The clocks on Lord Howe Island go back by half an hour between these two instants. The order of the values only decides the sign.
+    const [before, after] = ["TIMESTAMPTZ '2026-04-04 14:45:00Z'", "TIMESTAMPTZ '2026-04-04 15:15:00Z'"];
+    assert.equal(valueOf(`DATEDIFF(HOUR, ${before}, ${after})`, { timeZone: 'Australia/Lord_Howe' }), 1);
+    assert.equal(valueOf(`DATEDIFF(HOUR, ${after}, ${before})`, { timeZone: 'Australia/Lord_Howe' }), -1);
     // From 10:50 to 11:10 in Kolkata, a full hour of the local clock passes, and no full hour in UTC does.
     assert.equal(valueOf("DATEDIFF(HOUR, TIMESTAMPTZ '2026-11-01 05:20:00Z', TIMESTAMPTZ '2026-11-01 05:40:00Z')", { timeZone: 'Asia/Kolkata' }), 1);
     assert.equal(valueOf("DATEDIFF(DAY, TIMESTAMPTZ '2026-12-28 04:59:00Z', TIMESTAMPTZ '2026-12-28 05:00:00Z')", options), 1);

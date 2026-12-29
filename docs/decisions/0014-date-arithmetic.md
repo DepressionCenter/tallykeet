@@ -42,7 +42,7 @@ Database systems agree on the names of these functions and disagree on details t
 
 #### Counting between two dates
 
-10. `DATEDIFF(unit, start, end)` counts how many times a new unit starts after the start and up to the end. The count is below zero when the end comes first. [SQL Server](https://learn.microsoft.com/en-us/sql/t-sql/functions/datediff-transact-sql) has the same rule and the same order of the values. For two instants, days and longer units are those of the local calendar. Hours and smaller units are counted along elapsed time, so that a clock change adds or drops none.
+10. `DATEDIFF(unit, start, end)` counts how many times a new unit starts after the start and up to the end. The count is below zero when the end comes first. [SQL Server](https://learn.microsoft.com/en-us/sql/t-sql/functions/datediff-transact-sql) has the same rule and the same order of the values. For two instants, days and longer units are those of the local calendar. Hours and smaller units are counted along elapsed time, by the clock of the earlier instant, so that a clock change adds or drops none. When the two values change places, only the sign of the count changes.
 11. `DATEDIFF` with two values is an error that shows the right form. In MySQL such a call takes the end first, so accepting it could reverse a sign.
 12. `TIME_BETWEEN(unit, start, end)` is the elapsed time as a DOUBLE. A day is 24 hours and a week is 7 days. Months, quarters, and years are refused, because their length changes.
 13. One DATE minus another is a number of days. The difference between two timestamps would be an interval, which the engine cannot store yet, so it is an error that names the two functions above.

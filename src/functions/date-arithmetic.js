@@ -276,7 +276,9 @@ export function boundaryFunction(unit, type, zone, weekStart) {
             return numberOfUnit(unit, dayOf(end), weekStart) - numberOfUnit(unit, dayOf(start), weekStart);
         }
         // Hours and smaller units of two instants are counted along one clock, so that a change of the clocks adds or drops none.
-        const shift = type === TIMESTAMP_WITH_TIME_ZONE ? zone.toLocal(start) - start : 0;
+        // It is the clock of the earlier instant, so that the count only changes its sign when the two values change places.
+        const earlier = Math.min(start, end);
+        const shift = type === TIMESTAMP_WITH_TIME_ZONE ? zone.toLocal(earlier) - earlier : 0;
         const scale = type === DATE ? MICROS_PER_DAY : 1;
         const count = numberOfTime(end * scale + shift, unit.micros) - numberOfTime(start * scale + shift, unit.micros);
         if (!Number.isSafeInteger(count)) {
