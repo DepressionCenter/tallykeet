@@ -64,6 +64,7 @@ import { ERROR_CODES, TallykeetError } from '../../../src/core/errors.js';
 import { FUNCTION_LANGUAGES, NULL_HANDLING } from '../../../src/core/functions.js';
 import { createTimeZone } from '../../../src/core/time-zones.js';
 import { SQL_TYPES } from '../../../src/core/types.js';
+import { NATIVE_PROFILE, PROFILES } from '../../../src/core/profiles.js';
 import { BUILT_IN_FUNCTIONS } from '../../../src/functions/builtins.js';
 import { createFunctionRegistry } from '../../../src/functions/registry.js';
 import { bindSelect } from '../../../src/plan/binder.js';
@@ -952,6 +953,8 @@ export function runSlowly(sql, tables, params, options = {}) {
         functions: createFunctionRegistry([...BUILT_IN_FUNCTIONS, ...(options.functions ?? [])]),
         timeZone: createTimeZone(options.timeZone ?? 'UTC'),
         weekStart: options.weekStart ?? 0,
+        profile: NATIVE_PROFILE,
+        profiles: PROFILES,
         now: () => started
     };
     for (const change of options.before ?? []) {

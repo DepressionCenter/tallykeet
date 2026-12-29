@@ -29,6 +29,7 @@ import { createCatalog } from '../../src/catalog/memory-catalog.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from '../../src/core/catalog.js';
 import { createTimeZone } from '../../src/core/time-zones.js';
 import { SQL_TYPES } from '../../src/core/types.js';
+import { NATIVE_PROFILE, PROFILES } from '../../src/core/profiles.js';
 import { createExecutionContext, runPlan } from '../../src/exec/driver.js';
 import { compileExpression } from '../../src/exec/expressions.js';
 import { BUILT_IN_FUNCTIONS } from '../../src/functions/builtins.js';
@@ -342,7 +343,7 @@ test('a statement with subqueries gives back every byte that it reserved, and ev
     // Grain: one row for each i.
     const source = createObjectRowsSource('m', Array.from({ length: 5000 }, (_, i) => ({ i, k: i % 50, t: `t${i}` })));
     catalog.put({ schema: DEFAULT_SCHEMA, name: 'm', kind: RELATION_KINDS.TABLE, columns: source.describe().schema, revision: 1, hidden: false, source });
-    const environment = { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0 };
+    const environment = { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0, profile: NATIVE_PROFILE, profiles: PROFILES };
     for (const sql of [
         'SELECT i + (SELECT MAX(k) FROM m) AS v FROM m WHERE t IN (SELECT t FROM m WHERE k < 9) AND EXISTS (SELECT 1 FROM m)',
         "SELECT a.i FROM m a JOIN m b ON a.i = b.i AND a.t || 'x' <> (SELECT MAX(t) FROM m) LIMIT 3",

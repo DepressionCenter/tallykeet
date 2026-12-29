@@ -89,6 +89,10 @@ export function bindView(entry, environment, notes, position, bindQuery) {
     if (entry.definition === undefined || entry.reads === undefined) {
         throw internalError(`The view "${entry.name}" has no definition.`);
     }
+    const profile = environment.profiles.get(entry.profile ?? environment.profile.name);
+    if (profile === undefined) {
+        throw internalError(`The view "${entry.name}" was created under a profile that the session does not have.`);
+    }
     const { statement, nesting } = parseStatement(entry.definition);
     if (open.size >= MAX_VIEW_DEPTH || views.nesting + nesting > MAX_VIEW_NESTING) {
         throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT,
@@ -98,7 +102,7 @@ export function bindView(entry, environment, notes, position, bindQuery) {
     open.add(key);
     views.nesting += nesting;
     try {
-        const inner = bindQuery(/** @type {import('../sql/syntax.js').QueryExpression} */ (statement), environment, {
+        const inner = bindQuery(/** @type {import('../sql/syntax.js').QueryExpression} */ (statement), { ...environment, profile }, {
             ...notes,
             // Whoever created the view was told how its text uses aliases. The experimental functions concern every reader of the numbers.
             aliasUses: 0,

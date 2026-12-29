@@ -80,6 +80,31 @@ function hasNull(vector) {
 }
 
 /**
+ * Turns some rows of a result into objects.
+ * @param {ReadonlyArray<import('../core/columns.js').ColumnSchema>} columns
+ * @param {ReadonlyArray<ColumnVector>} vectors One whole column for each entry of columns.
+ * @param {number} start The first row.
+ * @param {number} end The row after the last one.
+ * @returns {Array<Record<string, unknown>>} One object for each row, with the values in the form that the host gets.
+ */
+export function rowsBetween(columns, vectors, start, end) {
+    /** @type {Array<Record<string, unknown>>} */
+    const rows = new Array(end - start);
+    for (let index = 0; index < rows.length; index += 1) {
+        rows[index] = {};
+    }
+    columns.forEach((column, position) => {
+        const vector = vectors[position];
+        const convert = hostConverterOf(column.type);
+        const everyRowNull = column.type.name === SQL_TYPES.NULL;
+        for (let index = 0; index < rows.length; index += 1) {
+            setKey(rows[index], column.name, everyRowNull ? null : readValue(vector, convert, start + index));
+        }
+    });
+    return rows;
+}
+
+/**
  * Runs an exporter over the rows of a result.
  * @callback ExportTable
  * @param {import('../addins/export.js').ResultTable} table
@@ -96,13 +121,35 @@ function hasNull(vector) {
  * @param {number|undefined} maxRows The most rows the result may hold.
  * @param {ExportTable} [exportTable]
  *     Runs an exporter over the rows of the result.
- * @returns {{add: (batch: Batch) => void, finish: (diagnostics: Array<import('../core/diagnostics.js').Diagnostic>) => import('../database.js').QueryResult}}
- *     add takes the next batch, and finish returns the result.
+ * @returns {{add: (batch: Batch) => void, finish: (diagnostics: Array<import('../core/diagnostics.js').Diagnostic>) => import('../database.js').QueryResult, finishTable: () => import('../addins/export.js').ResultTable}}
+ *     add takes the next batch, finish returns the result, and finishTable returns only its rows, for a caller that hands them on in another form.
  */
 export function createResultCollector(columns, context, maxRows, exportTable = async () => { throw internalError('A result was made without a way to export it.'); }) {
     /** @type {Array<Batch>} */
     const batches = [];
     let rowCount = 0;
+    /**
+     * Joins the batches into one column for each column of the result.
+     * @returns {Array<ColumnVector>}
+     */
+    const joinBatches = () => {
+        // The result gets arrays of its own, so that it never shares memory with a registered table.
+        // The batches stay in memory until those arrays are complete, so the arrays are counted
+        // on top of the batches, before they are built.
+        let ownBytes = 0;
+        columns.forEach((column, index) => {
+            const holdsNull = batches.some((batch) => batch.columns[index].validity !== null);
+            ownBytes += rowCount * slotBytes(column.type) + (holdsNull ? (rowCount + 7) >> 3 : 0);
+        });
+        context.reserve(ownBytes);
+        const vectors = columns.map((column, index) => concatVectors(column.type, batches.map((batch) => batch.columns[index])));
+        // The result object would keep the batches alive for as long as it lives.
+        batches.length = 0;
+        // The copy is the last step of a statement, and it can take the statement past a limit like any other step.
+        checkStatement(context);
+        return vectors;
+    };
+
     return {
         add(batch) {
             rowCount += batch.length;
@@ -113,43 +160,19 @@ export function createResultCollector(columns, context, maxRows, exportTable = a
             context.reserve(batch.columns.reduce((total, column) => total + vectorBytes(column), 0));
             batches.push(batch);
         },
+        finishTable() {
+            const vectors = joinBatches();
+            return { schema: columns, vectors, rowCount };
+        },
         finish(diagnostics) {
-            // The result gets arrays of its own, so that it never shares memory with a registered table.
-            // The batches stay in memory until those arrays are complete, so the arrays are counted
-            // on top of the batches, before they are built.
-            let ownBytes = 0;
-            columns.forEach((column, index) => {
-                const holdsNull = batches.some((batch) => batch.columns[index].validity !== null);
-                ownBytes += rowCount * slotBytes(column.type) + (holdsNull ? (rowCount + 7) >> 3 : 0);
-            });
-            context.reserve(ownBytes);
-            const vectors = columns.map((column, index) => concatVectors(column.type, batches.map((batch) => batch.columns[index])));
-            // The result object would keep the batches alive for as long as it lives.
-            batches.length = 0;
-            // The copy is the last step of a statement, and it can take the statement past a limit like any other step.
-            checkStatement(context);
+            const vectors = joinBatches();
             return {
                 columns,
                 rowCount,
                 diagnostics,
                 change: null,
                 export: (format, options, settings) => exportTable({ schema: columns, vectors, rowCount }, format, options, settings),
-                toRows() {
-                    /** @type {Array<Record<string, unknown>>} */
-                    const rows = new Array(rowCount);
-                    for (let row = 0; row < rowCount; row += 1) {
-                        rows[row] = {};
-                    }
-                    columns.forEach((column, index) => {
-                        const vector = vectors[index];
-                        const convert = hostConverterOf(column.type);
-                        const everyRowNull = column.type.name === SQL_TYPES.NULL;
-                        for (let row = 0; row < rowCount; row += 1) {
-                            setKey(rows[row], column.name, everyRowNull ? null : readValue(vector, convert, row));
-                        }
-                    });
-                    return rows;
-                },
+                toRows: () => rowsBetween(columns, vectors, 0, rowCount),
                 toColumns() {
                     /** @type {Record<string, unknown>} */
                     const byName = {};

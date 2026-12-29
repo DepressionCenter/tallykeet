@@ -40,6 +40,7 @@ A decision record states one choice that the whole engine depends on, the reason
 | [0019](0019-set-operations-and-subqueries.md) | Set operations, DISTINCT, and subqueries in expressions | Takes effect when its pull request is merged |
 | [0020](0020-window-functions.md) | Window functions | Takes effect when its pull request is merged |
 | [0021](0021-tables-and-views-of-the-session.md) | Tables and views that SQL creates | Takes effect when its pull request is merged |
+| [0022](0022-profile-rules-and-paged-results.md) | Rules of a profile, and results in pages | Takes effect when its pull request is merged |
 
 A record with the status "Proposed" takes effect when the pull request that adds it is merged. Until then it describes what the code of that pull request assumes.
 

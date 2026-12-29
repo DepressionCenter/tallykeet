@@ -29,6 +29,7 @@ import { test } from 'node:test';
 import { createCatalog } from '../../src/catalog/memory-catalog.js';
 import { DEFAULT_SCHEMA, RELATION_KINDS } from '../../src/core/catalog.js';
 import { FUNCTION_KINDS, REVIEW_STATUSES } from '../../src/core/functions.js';
+import { NATIVE_PROFILE, PROFILES } from '../../src/core/profiles.js';
 import { createTimeZone } from '../../src/core/time-zones.js';
 import { createExecutionContext, runPlan } from '../../src/exec/driver.js';
 import { PIECE_ROWS, sortRows } from '../../src/exec/sort-rows.js';
@@ -356,7 +357,7 @@ test('the steps of a plan with windows give back all the memory that they reserv
     const source = createObjectRowsSource('m', Array.from({ length: 5000 }, (_, i) => ({ i, k: `${i % 7}` })));
     catalog.put({ schema: DEFAULT_SCHEMA, name: 'm', kind: RELATION_KINDS.TABLE, columns: source.describe().schema, revision: 1, hidden: false, source });
     const { root } = prepareStatement('SELECT SUM(i) OVER (PARTITION BY k ORDER BY i) AS s, LAG(k) OVER (ORDER BY i DESC) AS b FROM m', undefined,
-        { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0 });
+        { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0, profile: NATIVE_PROFILE, profiles: PROFILES });
     const real = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 1e8, timeMs: 60000 } }).context;
     let held = 0;
     let most = 0;
@@ -454,7 +455,7 @@ test('a definition alone adds a window function, and the part overFrame alone le
         catalog.put({ schema: DEFAULT_SCHEMA, name, kind: RELATION_KINDS.TABLE, columns: source.describe().schema, revision: 1, hidden: false, source });
     }
     for (const entry of fixture.cases) {
-        const { root, columns } = prepareStatement(entry.sql, undefined, { catalog, functions, timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0 });
+        const { root, columns } = prepareStatement(entry.sql, undefined, { catalog, functions, timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0, profile: NATIVE_PROFILE, profiles: PROFILES });
         /** @type {Array<Array<unknown>>} */
         const rows = [];
         const { context, diagnostics } = createExecutionContext({ clock: { now: () => 0 }, limits: { memoryBytes: 1e8, timeMs: 60000 } });
@@ -474,7 +475,7 @@ test('a definition alone adds a window function, and the part overFrame alone le
 
     // A definition can wait for a review, like that of any other function.
     const waiting = createFunctionRegistry(added.map((entry) => ({ ...entry, status: REVIEW_STATUSES.EXPERIMENTAL })));
-    const environment = { catalog, functions: waiting, timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0 };
+    const environment = { catalog, functions: waiting, timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0, profile: NATIVE_PROFILE, profiles: PROFILES };
     const sql = 'SELECT RANK() OVER (ORDER BY id) AS r FROM walks';
     assert.deepEqual(prepareStatement(sql, undefined, environment).diagnostics.map((note) => [note.code, note.function]), [['experimental_function', 'RANK']]);
     assert.throws(() => prepareStatement(sql, undefined, { ...environment, allowExperimental: false }), (error) => error instanceof TallykeetError && error.code === ERROR_CODES.UNSUPPORTED_FEATURE.code);

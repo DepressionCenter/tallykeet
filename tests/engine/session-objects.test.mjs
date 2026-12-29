@@ -30,6 +30,7 @@ import { test } from 'node:test';
 import { planChange } from '../../src/catalog/changes.js';
 import { createCatalog } from '../../src/catalog/memory-catalog.js';
 import { BIGINT, DOUBLE, INTEGER, NULL_TYPE, TEXT } from '../../src/core/type-rules.js';
+import { NATIVE_PROFILE, PROFILES } from '../../src/core/profiles.js';
 import { createTimeZone } from '../../src/core/time-zones.js';
 import { createExecutionContext } from '../../src/exec/driver.js';
 import { createChangeCollector, createRowStore } from '../../src/exec/stored-rows.js';
@@ -269,7 +270,7 @@ test('the limits are checked directly before the catalog changes, after every vi
         events.push(name);
         return /** @type {any} */ (method)(...values);
     }]));
-    const environment = { catalog: /** @type {any} */ (watched), functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0 };
+    const environment = { catalog: /** @type {any} */ (watched), functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: createTimeZone('UTC'), weekStart: 0, now: () => 0, profile: NATIVE_PROFILE, profiles: PROFILES };
     const change = (/** @type {string} */ sql) => planChange(/** @type {any} */ (parseStatement(sql).statement), environment);
     const none = { batches: [], rowCount: 0 };
     change('CREATE TABLE t AS SELECT 1 AS a').apply(none, () => {});
@@ -484,7 +485,7 @@ test('no view reads itself, and views that read each other end at a limit', asyn
     for (const [name, other] of [['p', 'q'], ['q', 'p']]) {
         catalog.put({ schema: 'main', name, kind: 'view', columns: [], revision: 1, hidden: false, definition: `SELECT a FROM ${other}`, reads: [{ schema: 'main', name: other, columns: ['a'] }] });
     }
-    const environment = /** @type {any} */ ({ catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: null, weekStart: 0, now: () => 0 });
+    const environment = /** @type {any} */ ({ catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), timeZone: null, weekStart: 0, now: () => 0, profile: NATIVE_PROFILE, profiles: PROFILES });
     assert.throws(() => bindSelect(/** @type {any} */ (parseStatement('SELECT a FROM p').statement), environment), errorWith(VIEW_DEPENDENCY, /The view "p" reads itself/));
 
     const chain = (/** @type {number} */ length, /** @type {(inner: string) => string} */ query) => {

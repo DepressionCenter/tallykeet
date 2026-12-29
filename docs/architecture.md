@@ -91,6 +91,10 @@ A subquery in an expression is a bound query in the list `subqueries` of the `SE
 
 **Planned:** section 7 of the specification also designs a normalizer, more rules for the optimizer, and joins by a range of time. None of them is built.
 
+### Dialect profiles
+
+`src/core/profiles.js` holds the rules in which the dialect profiles differ. The binder reads them from its environment, and no later stage knows which profile is active. The place of NULL in a sort is the only rule there today, and `placesNullsFirst` shows how to read one. The native profile is the only profile that the engine can run. [Decision 0022](decisions/0022-profile-rules-and-paged-results.md) has the rules.
+
 ### Window functions
 
 `src/sql/window-syntax.js` reads the words after `OVER`, and `src/plan/windows.js` binds them. The binder collects the window functions of a statement in one step that comes after `HAVING`. That step adds one column for each function to the rows that reach it. The planner makes one operator for each different pair of partition and order, so functions with the same pair share one sort.
@@ -183,6 +187,7 @@ Each of these files is written as the example for more of its kind.
 | A function of a date | An entry of `src/functions/dates.js`. A function that sets `readsLocalTime` also takes an instant and gets its local time. | None |
 | An importer for a file format | `src/addins/json-lines.js` | One line in the constructor of the `Database`. [Add an importer](how-to/add-an-importer.md) has the rules. |
 | An exporter for a file format | `src/addins/json-lines-export.js`, with a test that imports the output again | One line in the add-in of the format |
+| A rule in which dialect profiles differ | `nullsFirst` in `src/core/profiles.js`, and `placesNullsFirst` in the binder | `tests/engine/profiles.test.mjs`, which runs statements under a profile of its own |
 | An asynchronous source or a connector, for a test | `tests/harness/lib/mock-sources.mjs` | None |
 | An aggregate | An object of `src/functions/aggregates.js`, with its five parts: `init`, `step`, `merge`, `final`, and `bytes` | A definition in the slow interpreter, and a call in the statement generator |
 | A type of values | The entry of `INTERVAL` in `src/exec/storage.js` for a type with several arrays, or `src/core/decimals.js` for a type with parameters | `storageOf` in `src/core/type-rules.js`, the conversions in `src/core/conversions.js`, the binder, the slow interpreter, and the statement generator |
@@ -245,6 +250,7 @@ You now know where each kind of file belongs, which stages a statement passes th
 - [Project preferences](../skills/project-preferences/SKILL.md)
 - [Decision records](decisions/README.md)
 - [Decision 0018: Asynchronous sources, exporters, and connectors](decisions/0018-asynchronous-sources-exporters-and-connectors.md)
+- [Decision 0022: Rules of a profile, and results in pages](decisions/0022-profile-rules-and-paged-results.md)
 - [Decision 0021: Tables and views that SQL creates](decisions/0021-tables-and-views-of-the-session.md)
 - [Decision 0010: Versions, built files, and releases](decisions/0010-versions-and-built-files.md)
 - [Decision 0019: Set operations, DISTINCT, and subqueries in expressions](decisions/0019-set-operations-and-subqueries.md)
