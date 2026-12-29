@@ -45,13 +45,13 @@ The code of a host is trusted to run, because the host already controls the page
 #### Errors and calls back
 
 10. A function that throws an error or returns a wrong value ends the statement with the code `TK4004`. The message names the function. The original error is only the `cause`, because its message can hold a data value. An error of the class `TallykeetError` gets the same treatment, because the function wrote its message.
-11. A function cannot call its `Database` while a statement runs the function. Such a call could change a table that the statement is reading.
+11. A function cannot call its `Database` while a statement runs the function, and it cannot close it. Such a call could change a table that the statement is reading.
 12. The engine checks the time limit and a request to cancel before each call. It cannot stop a call that is running.
 
 #### Deterministic functions
 
 13. A function is not deterministic unless its signature says so. The setting has two effects today. Two equal aggregates in one statement, or two equal window functions, share one result only when every function in them is deterministic. A subquery in an expression that calls another function runs before the first row that could need it, and [decision 0019](0019-set-operations-and-subqueries.md) otherwise runs it when a row needs it. The answer of a function that changes could ask for the subquery at a moment when it is too late to run it. The engine computes no call ahead of time and keeps no result for a later statement.
-14. An expression in `ORDER BY` or `GROUP BY` that equals a `SELECT` item stands for the value of that item, also when the function is not deterministic. The rows are then sorted by the values that the result shows.
+14. An expression in `ORDER BY` or `GROUP BY` that equals a `SELECT` item stands for the value of that item, also when the function is not deterministic. The rows are then sorted by the values that the result shows. This also holds for an aggregate and for a window function.
 15. A query of `WITH` that a statement reads twice calls its functions for each reading. Two subqueries in expressions that are written alike run once together, so they give the same value.
 
 #### Aggregates

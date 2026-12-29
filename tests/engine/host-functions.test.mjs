@@ -92,6 +92,41 @@ test('a function that changes its answer can decide whether a row needs a subque
     failure(() => database.querySync('SELECT CASE WHEN FLIP(id) THEN (SELECT id FROM t) ELSE 0 END AS v FROM t'), ERROR_CODES.CARDINALITY_VIOLATION);
 });
 
+test('a sort key that is written like a SELECT item sorts by the value that the result shows', () => {
+    const database = createDatabase();
+    let calls = 0;
+    // The values fall with each call, so a second call for a group would give another order.
+    database.registerAggregate('CHANGES', { args: ['INTEGER'], returns: 'INTEGER' }, () => {
+        calls += 1;
+        return 100 - calls;
+    });
+    database.registerFunction('TICK', { args: ['INTEGER'], returns: 'INTEGER' }, () => {
+        calls += 1;
+        return 100 - calls;
+    });
+    for (const [sql, most] of /** @type {Array<[string, number]>} */ ([
+        ['SELECT CHANGES(id) AS v FROM t GROUP BY grp ORDER BY CHANGES(id)', 2],
+        ['SELECT CHANGES(id) AS v FROM t GROUP BY grp ORDER BY CHANGES(t.id) DESC', 2],
+        ['SELECT DISTINCT CHANGES(id) AS v FROM t GROUP BY grp ORDER BY CHANGES(id)', 2],
+        ['SELECT CHANGES(id) + CHANGES(id) AS v, CHANGES(id) AS w FROM t GROUP BY grp ORDER BY CHANGES(id) + CHANGES(id)', 6],
+        ['SELECT LAG(TICK(id)) OVER (ORDER BY id) AS v FROM t ORDER BY LAG(TICK(id)) OVER (ORDER BY id)', 3],
+        ['SELECT DISTINCT LAG(TICK(id)) OVER (ORDER BY TICK(id)) AS v FROM t ORDER BY LAG(TICK(id)) OVER (ORDER BY TICK(id)) DESC', 6],
+        ['SELECT ROW_NUMBER() OVER (ORDER BY CHANGES(id)) AS v FROM t GROUP BY grp ORDER BY ROW_NUMBER() OVER (ORDER BY CHANGES(id))', 2]
+    ])) {
+        calls = 0;
+        const values = database.querySync(sql).toRows().map((row) => /** @type {number|null} */ (row.v));
+        const direction = sql.endsWith('DESC') ? -1 : 1;
+        const present = values.filter((value) => value !== null);
+        assert.deepEqual(present, [...present].sort((left, right) => direction * (left - right)), sql);
+        assert.equal(calls, most, sql);
+    }
+    // Another key has a call of its own, and the calls that were taken back do not disturb it.
+    calls = 0;
+    database.querySync('SELECT CHANGES(id) AS v FROM t GROUP BY grp ORDER BY CHANGES(id), CHANGES(id) + 1, CHANGES(n)');
+    // Two calls for the result, two for the second key, and one for the third, because one group has no value in n.
+    assert.equal(calls, 5);
+});
+
 test('two equal window functions share one result only when every function in them is deterministic', () => {
     const database = createDatabase();
     const counts = { STEADY: 0, OTHER: 0 };
@@ -240,7 +275,7 @@ test('a function cannot use the database while a statement runs it', () => {
     database.registerFunction('CALLS_BACK', { args: [], returns: 'INTEGER' }, () => { action(); return 1; });
     const actions = [
         () => database.querySync('SELECT 1 AS a'), () => database.register('u', []), () => database.unregister('t'), () => database.describe('SELECT 1 AS a'),
-        () => database.registerFunction('G', { args: [], returns: 'INTEGER' }, () => 1)
+        () => database.registerFunction('G', { args: [], returns: 'INTEGER' }, () => 1), () => database.close()
     ];
     for (action of actions) {
         const error = failure(() => database.querySync('SELECT CALLS_BACK() AS a'), ERROR_CODES.FUNCTION_FAILED);

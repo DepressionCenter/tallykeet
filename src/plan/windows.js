@@ -52,6 +52,7 @@ const BOUND_WORDS = Object.freeze({
  * @property {import('../functions/registry.js').FunctionRegistry} functions
  * @property {(name: string) => boolean} isBinderFunction Says whether the binder writes a function itself, so that the registry does not know it.
  * @property {(node: Expression, context: BindContext) => BoundExpression} bindExpression
+ * @property {(expression: BoundExpression) => string} textOf Writes an expression as a text in which two expressions that are written alike read the same.
  * @property {(given: Array<BoundExpression>, nodes: Array<Expression>, construct: string, position: SourcePosition) => {expressions: Array<BoundExpression>, type: import('../core/types.js').SqlType}} withCommonType
  * @property {(entry: import('../core/functions.js').FunctionEntry, position: SourcePosition) => void} noteFunction
  * @property {(node: Expression, clause: string) => void} refuseBareParameter
@@ -71,6 +72,8 @@ const BOUND_WORDS = Object.freeze({
  * @property {(index: number) => Array<{role: string, expression: BoundExpression}>} partsOf Lists what the result of a call
  *     depends on, each part with one of LINEAGE_ROLES.
  * @property {() => number} count How many different calls there are.
+ * @property {(index: number) => number} firstAlike Finds the first call that is written like this one over a window that is written like its window.
+ * @property {(count: number) => void} keepFirst Takes back every call but the first ones, and each window that only those calls used.
  * @property {(index: number, offset: number) => BoundExpression} columnOf Returns the column that holds the result of a call.
  * @property {(offset: number, rewrite: (expression: BoundExpression, position: SourcePosition) => BoundExpression) => import('./bound.js').BoundWindowStep|null} step
  *     Returns the window step of the statement, or null when it has no window function. The offset is the number of
@@ -129,6 +132,10 @@ export function createWindowBinder(tools) {
     const windowIndexes = new Map();
     /** @type {Map<string, number>} */
     const callIndexes = new Map();
+    // For each call, a text that calls written alike share.
+    /** @type {Array<string>} */
+    const callTexts = [];
+    const textsOf = (/** @type {ReadonlyArray<PlacedExpression>} */ parts) => parts.map((part) => tools.textOf(part.expression));
 
     /**
      * Finds the entry of a function that can be used with OVER.
@@ -218,6 +225,7 @@ export function createWindowBinder(tools) {
             if (index === undefined) {
                 index = calls.length;
                 calls.push({ window, entry, args, type, nullable: neverNull !== true });
+                callTexts.push(JSON.stringify([textsOf(partitionBy), orderBy.map((key) => [tools.textOf(key.expression), key.descending, key.nullsFirst]), entry.name, textsOf(args)]));
                 callIndexes.set(callKey, index);
             }
             return { kind: 'window', index, type };
@@ -233,6 +241,19 @@ export function createWindowBinder(tools) {
             ];
         },
         count: () => calls.length,
+        firstAlike: (index) => callTexts.indexOf(callTexts[index]),
+        keepFirst(count) {
+            calls.length = count;
+            callTexts.length = count;
+            windows.length = calls.reduce((used, call) => Math.max(used, call.window + 1), 0);
+            for (const [indexes, length] of /** @type {Array<[Map<string, number>, number]>} */ ([[callIndexes, calls.length], [windowIndexes, windows.length]])) {
+                indexes.forEach((index, key) => {
+                    if (index >= length) {
+                        indexes.delete(key);
+                    }
+                });
+            }
+        },
         columnOf: (index, offset) => ({ kind: 'column', index: offset + index, type: calls[index].type, nullable: calls[index].nullable }),
         step(offset, rewrite) {
             if (calls.length === 0) {

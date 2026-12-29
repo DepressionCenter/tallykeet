@@ -385,6 +385,9 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
     });
     /** @type {Array<import('./bound.js').BoundAggregateCall>} */
     const aggregateCalls = [];
+    // The text of each of these calls. Two calls with one text are written alike, also when each has a result of its own.
+    /** @type {Array<string>} */
+    const aggregateTexts = [];
     /**
      * Notes a function that the statement uses, so that the result can say when the function is experimental.
      * @param {import('../core/functions.js').FunctionEntry} entry
@@ -1052,17 +1055,37 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
         const type = typeNamed(entry.signature.returns ?? SQL_TYPES.NULL);
         // Two equal calls share one result, unless a function in them can give another value when it is called again.
         const repeats = entry.signature.deterministic === true && args.every(isDeterministic);
-        const key = `${entry.name}(${args.map(fingerprint).join(',')})${repeats ? '' : ` ${aggregateCalls.length}`}`;
+        const text = `${entry.name}(${args.map(fingerprint).join(',')})`;
+        const key = repeats ? text : `${text} ${aggregateCalls.length}`;
         let index = aggregateIndexes.get(key);
         if (index === undefined) {
             index = aggregateCalls.length;
             aggregateCalls.push({ entry, args, type, nullable: entry.signature.neverNull !== true });
+            aggregateTexts.push(text);
             aggregateIndexes.set(key, index);
         }
         return { kind: 'aggregate', index, type };
     };
 
+    /**
+     * Writes an expression as a text in which two expressions that are written alike read the same, also when they call a function that can
+     * give another value each time.
+     * @param {BoundExpression} expression
+     * @returns {string}
+     */
+    const textOf = (expression) => {
+        /** @type {(part: BoundExpression) => BoundExpression} */
+        const withFirstCalls = (part) => {
+            if (part.kind === 'aggregate') {
+                return { ...part, index: aggregateTexts.indexOf(aggregateTexts[part.index]) };
+            }
+            return part.kind === 'window' ? { ...part, index: windows.firstAlike(part.index) } : mapChildren(part, withFirstCalls);
+        };
+        return fingerprint(withFirstCalls(expression));
+    };
+
     const windows = createWindowBinder({
+        textOf,
         functions: environment.functions,
         isBinderFunction: (name) => UNIT_FUNCTION_ALIASES.has(name) || BINDER_FUNCTIONS.some((definition) => definition.name === name),
         bindExpression: (node, context) => bindExpression(node, context),
@@ -1459,6 +1482,14 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
 
     const findOutput = outputFinder(items.map((item) => item.name));
 
+    /** @type {Array<string>|null} */
+    let knownTexts = null;
+    /** @returns {Array<string>} The text of each item of the SELECT list. */
+    const itemTexts = () => {
+        knownTexts ??= items.map((item) => textOf(item.expression));
+        return knownTexts;
+    };
+
     /** @type {Array<{output: number, expression: BoundExpression|null, descending: boolean, nullsFirst: boolean}>} */
     const order = statement.orderBy.map((item) => {
         const node = item.expression;
@@ -1475,7 +1506,22 @@ function bindSelectQuery(statement, environment, commonTables, notes, place) {
                 return { output, expression: null, ...placement };
             }
         }
-        return { output: -1, expression: bindExpression(node, { clause: 'ORDER BY', visibleAliases: everyAlias, aggregates: 'allowed' }), ...placement };
+        const [aggregatesBefore, windowsBefore] = [aggregateCalls.length, windows.count()];
+        const expression = bindExpression(node, { clause: 'ORDER BY', visibleAliases: everyAlias, aggregates: 'allowed' });
+        const output = itemTexts().indexOf(textOf(expression));
+        if (output < 0) {
+            return { output, expression, ...placement };
+        }
+        // The key stands for the value that the result shows, so the calls that only the key would need are taken back.
+        aggregateCalls.length = aggregatesBefore;
+        aggregateTexts.length = aggregatesBefore;
+        aggregateIndexes.forEach((index, key) => {
+            if (index >= aggregatesBefore) {
+                aggregateIndexes.delete(key);
+            }
+        });
+        windows.keepFirst(windowsBefore);
+        return { output, expression: null, ...placement };
     });
 
     /* ### Lineage, from the expressions over the rows of FROM ### */

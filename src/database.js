@@ -627,14 +627,22 @@ export class Database {
      *     makes the call while a statement runs the function.
      */
     #checkOpen() {
+        this.#checkIsNoCallback();
+        if (this.#closed) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'This Database is closed.',
+                { suggestion: 'Create a new Database to register data or run statements.' });
+        }
+    }
+
+    /**
+     * Refuses a call from a function of the host that a statement is running.
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT.
+     */
+    #checkIsNoCallback() {
         const running = this.#hostCode.running();
         if (running !== null) {
             throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, `The function ${running} called the Database while a statement was running the function.`,
                 { suggestion: 'Pass the function what it needs through its arguments, or read the data before you run the statement.' });
-        }
-        if (this.#closed) {
-            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'This Database is closed.',
-                { suggestion: 'Create a new Database to register data or run statements.' });
         }
     }
 
@@ -805,6 +813,7 @@ export class Database {
      * @returns {void}
      */
     close() {
+        this.#checkIsNoCallback();
         this.#closed = true;
         this.#catalog = createCatalog();
         this.#functions = createFunctionRegistry(BUILT_IN_FUNCTIONS, RESERVED_FUNCTION_NAMES);
