@@ -36,17 +36,19 @@ const expectedFailures = JSON.parse(readFileSync(new URL('./expected-failures.js
  * Runs statements on the engine and on the slow interpreter and collects the ones on which they differ.
  * @param {Record<string, Array<Record<string, unknown>>>} tables
  * @param {Iterable<string>} statements
- * @param {{everyNthAlsoAsync?: number}} [options] Also runs every statement at such a position through the asynchronous driver.
+ * @param {{everyNthAlsoAsync?: number, timeZone?: string}} [options] Also runs every statement at such a position through the asynchronous driver,
+ *     and runs all of them in a time zone other than UTC.
  * @returns {Promise<{compared: number, results: number, differing: Array<string>}>} How many statements were compared, how many
  *     of them ended with a result on both sides, and a description of each statement on which the outcomes differ.
  */
 async function compareAll(tables, statements, options = {}) {
-    const database = databaseOf(tables);
+    const settings = { timeZone: options.timeZone ?? 'UTC' };
+    const database = databaseOf(tables, settings);
     const differing = [];
     let compared = 0;
     let results = 0;
     for (const sql of statements) {
-        const expected = runOnInterpreter(tables, sql);
+        const expected = runOnInterpreter(tables, sql, undefined, settings);
         const differences = differencesBetween(runOnEngine(database, sql), expected);
         if (options.everyNthAlsoAsync !== undefined && compared % options.everyNthAlsoAsync === 0) {
             differences.push(...differencesBetween(await runOnEngineAsync(database, sql), expected).map((difference) => `Through the asynchronous driver: ${difference}`));
@@ -170,6 +172,29 @@ test('the engine and the slow interpreter agree on 2,000 generated statements ov
         results += comparison.results;
     }
     assert.ok(results >= 1500, `Only ${results} of the 2,000 statements gave a result.`);
+});
+
+test('the engine and the slow interpreter agree in a time zone whose clocks change', async () => {
+    for (const [seed, timeZone] of /** @type {Array<[number, string]>} */ ([[31, 'America/Detroit'], [32, 'Australia/Lord_Howe'], [33, 'Asia/Kolkata']])) {
+        const comparison = await compareAll({ m: createEdgeRows(seed, 40) }, take(200, createStatementGenerator(seed)), { timeZone });
+        assertNoDifference(comparison.differing, `in the time zone ${timeZone}`);
+    }
+});
+
+test('the engine and the slow interpreter agree on a text that cannot be converted, and on the rows that never meet it', async () => {
+    const comparison = await compareAll({ m: createEdgeRows(41, 40) }, [
+        'SELECT CAST(written AS DATE) AS day FROM m',
+        'SELECT id AS id FROM m WHERE CAST(written AS TIMESTAMP) IS NULL',
+        'SELECT CASE WHEN TRY_CAST(written AS TIMESTAMP) IS NOT NULL THEN CAST(written AS TIMESTAMP) END AS moment FROM m',
+        'SELECT id AS id FROM m WHERE TRY_CAST(written AS DATE) IS NOT NULL AND CAST(written AS DATE) > at ORDER BY id',
+        'SELECT COALESCE(TRY_CAST(written AS DATE), CAST(label AS DATE)) AS day FROM m',
+        "SELECT CAST('north' AS DATE) AS day FROM m WHERE FALSE",
+        "SELECT (FALSE AND CAST('north' AS DATE) IS NULL) AS answer",
+        "SELECT CAST('north' AS DATE) AS day FROM m",
+        "SELECT CAST('north' AS DATE) AS day FROM m LIMIT 0"
+    ]);
+    assertNoDifference(comparison.differing, 'with a CAST that can fail');
+    assert.equal(comparison.results, 5);
 });
 
 test('a statement gives the same outcome with its values as parameters and with its values written in the statement', () => {

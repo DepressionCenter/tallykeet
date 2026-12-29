@@ -23,6 +23,7 @@
 import { ERROR_CODES, TallykeetError } from './core/errors.js';
 import { matchKey } from './core/names.js';
 import { BIGINT, BOOLEAN, INTEGER, TEXT } from './core/type-rules.js';
+import { SQL_TYPES } from './core/types.js';
 import { FUNCTION_KINDS } from './core/functions.js';
 import { BINDER_FUNCTIONS, bindSelect, findRelation } from './plan/binder.js';
 import { bindParameters } from './plan/parameters.js';
@@ -191,7 +192,7 @@ export function prepareStatement(sql, params, environment) {
     const columns = bound.outputs.map((output, index) => ({
         position: index + 1,
         name: output.name,
-        type: output.type,
+        type: output.type.name === SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE ? { ...output.type, timeZone: environment.timeZone.name } : output.type,
         nullable: output.nullable,
         lineage: output.lineage
     }));

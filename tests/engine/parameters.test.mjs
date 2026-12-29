@@ -110,7 +110,7 @@ test('the number and the form of the values have to fit the statement', () => {
     failure('SELECT ? AS a', [undefined], INVALID_ARGUMENT, /value of parameter 1 is undefined/);
     failure('SELECT ? AS a', [() => SECRET], INVALID_ARGUMENT, /is a function or a symbol/);
     failure('SELECT ? AS a', [2n ** 60n], NOT_IMPLEMENTED, /whole number above 9007199254740991 as the value of parameter 1/);
-    failure('SELECT ? AS a', [new Date(0)], NOT_IMPLEMENTED, /use a date as the value of parameter 1/);
+    failure('SELECT ? AS a', [new Date(NaN)], INVALID_ARGUMENT, /value of parameter 1 is a JavaScript Date that is not valid/);
     failure('SELECT :who AS a', { who: { name: SECRET } }, NOT_IMPLEMENTED, /use an object as the value of parameter "who"/);
     assert.match(String(failure('SELECT id FROM visits WHERE site IN (?)', [[SECRET]], NOT_IMPLEMENTED, /use a list/).suggestion), /one parameter for each item/);
 });

@@ -92,6 +92,16 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
+ * A value converted to another type.
+ * @typedef {object} BoundCast
+ * @property {'cast'} kind
+ * @property {BoundExpression} operand A value whose type is not the type NULL.
+ * @property {import('../core/conversions.js').Converter} convert Converts one value that is not NULL. It returns undefined for a value that cannot be converted.
+ * @property {boolean} lenient True when such a value becomes NULL and does not end the statement.
+ * @property {SqlType} type
+ */
+
+/**
  * @typedef {object} BoundLogic
  * @property {'logic'} kind
  * @property {'AND'|'OR'} operator
@@ -172,7 +182,7 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
- * @typedef {BoundColumn|BoundConstant|BoundNegate|BoundNot|BoundArithmetic|BoundConcat|BoundCompare|BoundLogic|BoundIsNull|BoundIn|BoundCase|BoundCoalesce|BoundNullIf|BoundNullIfMissing|BoundCall|BoundAggregateResult} BoundExpression
+ * @typedef {BoundColumn|BoundConstant|BoundNegate|BoundNot|BoundArithmetic|BoundConcat|BoundCast|BoundCompare|BoundLogic|BoundIsNull|BoundIn|BoundCase|BoundCoalesce|BoundNullIf|BoundNullIfMissing|BoundCall|BoundAggregateResult} BoundExpression
  */
 
 /**
@@ -232,6 +242,7 @@ export function childrenOf(expression) {
         case 'not':
         case 'isNull':
         case 'nullIfMissing':
+        case 'cast':
             return [expression.operand];
         case 'arithmetic':
         case 'concat':
@@ -265,6 +276,7 @@ export function mapChildren(expression, replace) {
         case 'not':
         case 'isNull':
         case 'nullIfMissing':
+        case 'cast':
             return { ...expression, operand: replace(expression.operand) };
         case 'arithmetic':
         case 'concat':
@@ -304,7 +316,8 @@ export function fingerprint(expression) {
             // Two parameters are two expressions, also when the caller passes the same value for both. Whether a
             // statement is valid then never depends on the values.
             if (expression.parameter !== undefined) {
-                return `parameter ${typeof expression.parameter} ${expression.parameter}`;
+                // The type is part of the name, because one parameter can stand for a text in one place and for a date in another.
+                return `parameter ${typeof expression.parameter} ${expression.parameter} as ${expression.type.name}`;
             }
             return `${expression.type.name} ${typeof expression.value === 'number' ? String(expression.value) : JSON.stringify(expression.value)}`;
         case 'aggregate':
@@ -320,6 +333,8 @@ export function fingerprint(expression) {
             return `case${expression.otherwise === null ? '' : ' else'}(${inner()})`;
         case 'nullIfMissing':
             return `null if ${expression.level}(${inner()})`;
+        case 'cast':
+            return `${expression.lenient ? 'try cast' : 'cast'} to ${expression.type.name}(${inner()})`;
         case 'call':
             return `call ${expression.entry.name}(${inner()})`;
         default:
@@ -343,6 +358,9 @@ export function isNullable(expression) {
         case 'arithmetic':
             // A division by zero gives NULL under the native profile.
             return expression.operator === '/' || isNullable(expression.left) || isNullable(expression.right);
+        case 'cast':
+            // Only a text can be a value that has no counterpart in the other type.
+            return isNullable(expression.operand) || (expression.lenient && expression.operand.type.name === SQL_TYPES.TEXT);
         case 'negate':
         case 'not':
         case 'concat':

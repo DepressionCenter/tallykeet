@@ -50,6 +50,9 @@ const VALUE_POOLS = Object.freeze({
     big: [0, 12, 5000000000, -5000000000, 4000000000000, null],
     x: [0.5, -0.5, 2.25, 0, -0, 0.1, 1e300, 1e-300, NaN, Infinity, -Infinity, null],
     flag: [true, false, null],
+    at: [new Date(0), new Date(Date.UTC(2026, 2, 8, 6, 59, 59, 999)), new Date(Date.UTC(2026, 2, 8, 7)), new Date(Date.UTC(2026, 10, 1, 5, 30)), new Date(Date.UTC(2026, 10, 1, 6, 30)),
+        new Date(Date.UTC(2026, 11, 28, 3)), new Date(-1), null],
+    written: ['2026-03-08', '2026-03-08 02:30:00', '2026-11-01T01:30:00', '2026-12-27 22:00:00.25', '2024-02-29', '2026-02-29', '2026-12-28T03:00:00Z', 'north', '', null],
     label: ['north', 'South', 'south', '', 'caf\u00e9', 'stra\u00dfe', ' ', '\t\u200b', ' north', 'north\u200b', null]
 });
 
@@ -62,10 +65,11 @@ const RARE_VALUES = Object.freeze({
 /**
  * Creates the rows of the table that the generated statements read.
  * Grain: one row for each id, counted from 1.
- * Columns: id INTEGER without NULL, grp TEXT, n INTEGER, big BIGINT, x DOUBLE, flag BOOLEAN, label TEXT.
+ * Columns: id INTEGER without NULL, grp TEXT, n INTEGER, big BIGINT, x DOUBLE, flag BOOLEAN, label TEXT,
+ * at TIMESTAMP WITH TIME ZONE, written TEXT with dates, times, and texts that name neither.
  * @param {number} seed
  * @param {number} rowCount At least 8, so that every column shows its type.
- * @returns {Array<Record<string, number|string|boolean|null>>}
+ * @returns {Array<Record<string, number|string|boolean|Date|null>>}
  */
 export function createEdgeRows(seed, rowCount) {
     const random = createRandom(seed);
@@ -79,12 +83,14 @@ export function createEdgeRows(seed, rowCount) {
             big: random() < 0.02 ? pick(RARE_VALUES.big) : pick(VALUE_POOLS.big),
             x: pick(VALUE_POOLS.x),
             flag: pick(VALUE_POOLS.flag),
-            label: pick(VALUE_POOLS.label)
+            label: pick(VALUE_POOLS.label),
+            at: pick(VALUE_POOLS.at),
+            written: pick(VALUE_POOLS.written)
         });
     }
     // The first rows fix the type of every column, whatever the seed drew.
-    Object.assign(rows[0], { grp: 'a', n: 1, big: 5000000000, x: 0.5, flag: true, label: 'north' });
-    Object.assign(rows[1], { grp: null, n: null, big: null, x: null, flag: null, label: null });
+    Object.assign(rows[0], { grp: 'a', n: 1, big: 5000000000, x: 0.5, flag: true, label: 'north', at: new Date(0), written: '2026-03-08' });
+    Object.assign(rows[1], { grp: null, n: null, big: null, x: null, flag: null, label: null, at: null, written: null });
     return rows;
 }
 
@@ -106,12 +112,36 @@ export function createStatementGenerator(seed) {
     const replacement = () => pick(['COALESCE', 'COALESCE_EMPTY', 'COALESCE_BLANK', 'IFEMPTY', 'IFBLANK']);
     const comparison = () => pick(['=', '<>', '<', '<=', '>', '>=']);
 
+    // Texts are read with TRY_CAST only. A CAST that fails would be a second kind of error, and the order in which
+    // the parts of a statement are computed decides which of two errors ends it.
+    const momentLeaf = () => pick(['at', 'at', "DATE '2026-03-08'", "TIMESTAMP '2026-11-01 01:30:00'", "TIMESTAMP WITH TIME ZONE '2026-12-28 03:00:00+00'",
+        'TRY_CAST(written AS DATE)', 'TRY_CAST(written AS TIMESTAMP)', 'TRY_CAST(written AS TIMESTAMP WITH TIME ZONE)']);
+
+    /** @param {number} depth @returns {string} An expression that gives a date, a timestamp, or an instant. */
+    const moment = (depth) => {
+        if (depth <= 0 || chance(0.4)) {
+            return momentLeaf();
+        }
+        switch (pick(['cast', 'cast', 'case', 'coalesce', 'nullif'])) {
+            case 'cast':
+                return chance(0.5) ? `CAST(${moment(depth - 1)} AS ${pick(['DATE', 'TIMESTAMP', 'TIMESTAMP WITH TIME ZONE'])})` : `(${moment(depth - 1)})::${pick(['DATE', 'TIMESTAMP', 'TIMESTAMPTZ'])}`;
+            case 'case':
+                return `CASE WHEN ${condition(depth - 1)} THEN ${moment(depth - 1)}${chance(0.7) ? ` ELSE ${pick([moment, () => "'2026-01-01'"])(depth - 1)}` : ''} END`;
+            case 'coalesce':
+                return `${replacement()}(${moment(depth - 1)}, ${chance(0.3) ? "'2026-01-01'" : moment(depth - 1)})`;
+            default:
+                return `NULLIF(CAST(${moment(depth - 1)} AS DATE), ${chance(0.5) ? "'2026-03-08'" : `CAST(${moment(depth - 1)} AS DATE)`})`;
+        }
+    };
+
     /** @param {number} depth @returns {string} An expression that gives a number. */
     const number = (depth) => {
         if (depth <= 0 || chance(0.3)) {
             return numberLeaf();
         }
-        switch (pick(['operator', 'operator', 'operator', 'negate', 'case', 'coalesce', 'nullif', 'function'])) {
+        switch (pick(['operator', 'operator', 'operator', 'negate', 'case', 'coalesce', 'nullif', 'function', 'part'])) {
+            case 'part':
+                return chance(0.8) ? `${pick(['YEAR', 'QUARTER', 'MONTH', 'DAY', 'HOUR', 'MINUTE', 'SECOND'])}(${moment(depth - 1)})` : `HOUR(TRY_CAST(${text(depth - 1)} AS TIME))`;
             case 'operator':
                 return `(${number(depth - 1)} ${pick(['+', '-', '*', '/'])} ${number(depth - 1)})`;
             case 'negate':
@@ -132,7 +162,9 @@ export function createStatementGenerator(seed) {
         if (depth <= 0 || chance(0.4)) {
             return textLeaf();
         }
-        switch (pick(['upper', 'lower', 'concat', 'case', 'coalesce', 'nullif'])) {
+        switch (pick(['upper', 'lower', 'concat', 'case', 'coalesce', 'nullif', 'cast'])) {
+            case 'cast':
+                return `CAST(${moment(depth - 1)} AS TEXT)`;
             case 'upper':
                 return `UPPER(${text(depth - 1)})`;
             case 'lower':
@@ -159,7 +191,11 @@ export function createStatementGenerator(seed) {
                 () => pick(['TRUE', 'FALSE'])
             ])();
         }
-        switch (pick(['and', 'or', 'guard', 'guard', 'not', 'compare', 'compareText', 'in', 'inText', 'isNull', 'isMissing', 'startOrEnd', 'null'])) {
+        switch (pick(['and', 'or', 'guard', 'guard', 'not', 'compare', 'compareText', 'in', 'inText', 'isNull', 'isMissing', 'startOrEnd', 'null', 'compareMoment', 'inMoment'])) {
+            case 'compareMoment':
+                return `${moment(depth - 1)} ${comparison()} ${pick([moment, moment, () => "'2026-03-08'"])(depth - 1)}`;
+            case 'inMoment':
+                return `${moment(depth - 1)} ${chance(0.3) ? 'NOT ' : ''}IN (${moment(depth - 1)}, '2026-12-27'${chance(0.3) ? ', NULL' : ''})`;
             case 'guard': {
                 // A condition to the left of a part that can count a row or fail: a division, or a sum or a
                 // product that can leave its range. AND and OR compute that part only for some rows.
@@ -185,9 +221,9 @@ export function createStatementGenerator(seed) {
             case 'inText':
                 return `${text(depth - 1)} ${chance(0.3) ? 'NOT ' : ''}IN (${textLeaf()}, ${textLeaf()}${chance(0.3) ? ', NULL' : ''})`;
             case 'isNull':
-                return `(${pick([number, text])(depth - 1)}) IS ${chance(0.5) ? 'NOT ' : ''}NULL`;
+                return `(${pick([number, text, moment])(depth - 1)}) IS ${chance(0.5) ? 'NOT ' : ''}NULL`;
             case 'isMissing':
-                return `${pick(['ISEMPTY', 'ISBLANK'])}(${pick([number, text, text, condition])(depth - 1)})`;
+                return `${pick(['ISEMPTY', 'ISBLANK'])}(${pick([number, text, text, condition, moment])(depth - 1)})`;
             case 'startOrEnd':
                 return chance(0.5)
                     ? `${pick(['STARTSWITH', 'ENDSWITH'])}(${text(depth - 1)}, ${textLeaf()})`
@@ -197,7 +233,7 @@ export function createStatementGenerator(seed) {
         }
     }
 
-    const anyValue = (/** @type {number} */ depth) => pick([number, number, text, condition])(depth);
+    const anyValue = (/** @type {number} */ depth) => pick([number, number, text, condition, moment])(depth);
     const direction = () => `${chance(0.4) ? ' DESC' : ''}${chance(0.4) ? pick([' NULLS FIRST', ' NULLS LAST']) : ''}`;
     const limit = () => (chance(0.3) ? ` LIMIT ${pick([0, 1, 3, 10])}${chance(0.4) ? ` OFFSET ${pick([0, 1, 5])}` : ''}` : '');
 
@@ -217,7 +253,7 @@ export function createStatementGenerator(seed) {
 
     /** @returns {string} A statement with aggregates, with or without GROUP BY. */
     const grouped = () => {
-        const keys = Array.from({ length: Math.floor(random() * 3) }, () => pick(['grp', 'flag', 'label', 'n', 'x', 'UPPER(grp)', 'COALESCE(n, 0)', "IFBLANK(label, 'none')", 'COALESCE_EMPTY(grp, label)', '(n > 0)', '(x * 0)', '(grp || label)']));
+        const keys = Array.from({ length: Math.floor(random() * 3) }, () => pick(['grp', 'flag', 'label', 'n', 'x', 'UPPER(grp)', 'COALESCE(n, 0)', "IFBLANK(label, 'none')", 'COALESCE_EMPTY(grp, label)', '(n > 0)', '(x * 0)', '(grp || label)', 'at', 'CAST(at AS DATE)', 'TRY_CAST(written AS DATE)', 'TRY_CAST(written AS TIMESTAMP)', 'MONTH(at)']));
         const distinctKeys = [...new Set(keys)];
         const aggregate = () => pick([
             () => 'COUNT(*)',
@@ -245,6 +281,7 @@ export function createStatementGenerator(seed) {
 /**
  * Replaces every number and every text value of a generated statement by a parameter. Equal values share
  * one parameter, so that an expression in GROUP BY still matches the same expression in the SELECT list.
+ * The text of a date such as DATE '2026-03-08' stays too, because it is a part of the date and no value of its own.
  * A number such as 2e0 stays as it is, because JavaScript cannot tell it from the whole number 2 and SQL can.
  * @param {string} sql A statement of createStatementGenerator, which writes no comment and no quoted name.
  * @returns {{sql: string, params: Array<number|string>}} The statement with $1, $2, and so on, and the values in their order.
@@ -254,7 +291,10 @@ export function withParameters(sql) {
     const numbers = new Map();
     /** @type {Array<number|string>} */
     const params = [];
-    const written = sql.replace(/'(?:[^']|'')*'|\b[0-9]+(?:e-?[0-9]+)?\b/g, (literal) => {
+    const written = sql.replace(/\b(?:DATE|TIMESTAMP|ZONE) '[^']*'|'(?:[^']|'')*'|\b[0-9]+(?:e-?[0-9]+)?\b/g, (literal) => {
+        if (/^[A-Z]/.test(literal)) {
+            return literal;
+        }
         if (/e/.test(literal) && literal[0] !== "'" && Number.isSafeInteger(Number(literal))) {
             return literal;
         }

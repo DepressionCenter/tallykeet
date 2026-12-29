@@ -29,17 +29,21 @@ const SPECIAL_NUMBERS = new Map([['NaN', NaN], ['Infinity', Infinity], ['-Infini
  * Turns one value of a fixture file into the JavaScript value that it stands for.
  * @param {unknown} value A value of a table row or of an expected row.
  * @param {string} place Where the value stands, for an error message.
- * @returns {number|string|boolean|null}
- * @throws {Error} When the value is an object that does not name one of the special numbers.
+ * @returns {number|string|boolean|null|Date}
+ * @throws {Error} When the value is an object that names neither one of the special numbers nor an instant.
  */
 export function decodeValue(value, place) {
     if (value === null || typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
         return value;
     }
+    const instant = typeof value === 'object' && Object.keys(value).join() === 'instant' ? /** @type {{instant: unknown}} */ (value).instant : undefined;
+    if (typeof instant === 'string' && !Number.isNaN(Date.parse(instant)) && new Date(instant).toISOString() === instant) {
+        return new Date(instant);
+    }
     const text = typeof value === 'object' && Object.keys(value).join() === 'number' ? /** @type {{number: unknown}} */ (value).number : undefined;
     const number = typeof text === 'string' ? SPECIAL_NUMBERS.get(text) : undefined;
     if (number === undefined) {
-        throw new Error(`${place} holds a value that is neither a number, a text, true, false, null, nor one of {"number": "NaN"}, {"number": "Infinity"}, and {"number": "-Infinity"}.`);
+        throw new Error(`${place} holds a value that is neither a number, a text, true, false, null, nor one of {"number": "NaN"}, {"number": "Infinity"}, {"number": "-Infinity"}, and {"instant": "2026-12-31T14:30:00.000Z"}.`);
     }
     return number;
 }

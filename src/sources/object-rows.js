@@ -21,8 +21,9 @@
 // limitations under the License.
 
 
+import { microsOfDate, UNSTORABLE_DATE } from '../core/calendar.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
-import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT } from '../core/type-rules.js';
+import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, TIMESTAMP_WITH_TIME_ZONE } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { allocateValues, BATCH_ROWS, createValidity, makeVector, setNull, sliceVector, slotBytes } from '../exec/vectors.js';
 
@@ -38,6 +39,8 @@ import { allocateValues, BATCH_ROWS, createValidity, makeVector, setNull, sliceV
  * @property {number} wholeNumbers Rows that hold a larger whole number that a BIGINT holds exactly.
  * @property {number} fractions Rows that hold any other number, including NaN, the infinities, and negative zero.
  * @property {number} texts Rows that hold a text value.
+ * @property {number} instants Rows that hold a JavaScript Date.
+ * @property {number} badDates Rows that hold a Date that the engine cannot store, as UNSTORABLE_DATE describes them.
  * @property {string} unsupported A kind of value in this column that the engine cannot store yet, or an empty string.
  */
 
@@ -78,8 +81,16 @@ function countValue(profile, value) {
             profile.texts += 1;
             return;
         case 'object':
-            if (value !== null) {
-                profile.unsupported = value instanceof Date ? 'a date' : 'a nested value';
+            // One nested value is enough to refuse the column, so the later ones are not looked at.
+            if (value !== null && profile.unsupported === '') {
+                const instant = microsOfDate(value);
+                if (instant === undefined) {
+                    profile.unsupported = 'a nested value';
+                } else if (instant === null) {
+                    profile.badDates += 1;
+                } else {
+                    profile.instants += 1;
+                }
             }
             return;
         default:
@@ -94,7 +105,8 @@ function countValue(profile, value) {
  * @param {string} tableName The table name, for the error message.
  * @returns {SqlType}
  * @throws {TallykeetError} With the code NOT_IMPLEMENTED for a column that holds a kind of
- *     value without storage, or values of more than one kind.
+ *     value without storage, or values of more than one kind, and with the code SOURCE_FAILED for
+ *     a column with a JavaScript Date that the engine cannot store.
  */
 function typeOfProfile(profile, tableName) {
     if (profile.unsupported !== '') {
@@ -102,8 +114,13 @@ function typeOfProfile(profile, tableName) {
             suggestion: `The column "${profile.name}" of the table "${tableName}" holds such a value. Leave the column out, or turn its values into text or numbers.`
         });
     }
+    if (profile.badDates > 0) {
+        throw new TallykeetError(ERROR_CODES.SOURCE_FAILED,
+            `The column "${profile.name}" of the table "${tableName}" holds a JavaScript Date ${UNSTORABLE_DATE}.`,
+            { suggestion: 'Use null in a row that has no date, and correct the code that creates the dates.' });
+    }
     const numbers = profile.integers + profile.wholeNumbers + profile.fractions;
-    const values = profile.booleans + numbers + profile.texts;
+    const values = profile.booleans + numbers + profile.texts + profile.instants;
     if (values === 0) {
         return NULL_TYPE;
     }
@@ -112,6 +129,9 @@ function typeOfProfile(profile, tableName) {
     }
     if (profile.texts === values) {
         return TEXT;
+    }
+    if (profile.instants === values) {
+        return TIMESTAMP_WITH_TIME_ZONE;
     }
     if (numbers === values) {
         return profile.fractions > 0 ? DOUBLE : profile.wholeNumbers > 0 ? BIGINT : INTEGER;
@@ -193,7 +213,7 @@ export function createObjectRowsSource(tableName, rows) {
                 column = keys[index];
                 let profile = profiles.get(keys[index]);
                 if (profile === undefined) {
-                    profile = { name: keys[index], booleans: 0, integers: 0, wholeNumbers: 0, fractions: 0, texts: 0, unsupported: '' };
+                    profile = { name: keys[index], booleans: 0, integers: 0, wholeNumbers: 0, fractions: 0, texts: 0, instants: 0, badDates: 0, unsupported: '' };
                     profiles.set(keys[index], profile);
                 }
                 countValue(profile, record[keys[index]]);
@@ -213,7 +233,7 @@ export function createObjectRowsSource(tableName, rows) {
     const types = new Map();
     for (const profile of profiles.values()) {
         const type = typeOfProfile(profile, tableName);
-        const values = profile.booleans + profile.integers + profile.wholeNumbers + profile.fractions + profile.texts;
+        const values = profile.booleans + profile.integers + profile.wholeNumbers + profile.fractions + profile.texts + profile.instants;
         types.set(profile.name, type);
         schema.push({ name: profile.name, type, nullable: values < rowCount });
     }
@@ -289,6 +309,14 @@ export function createObjectRowsSource(tableName, rows) {
                     }
                     texts[row] = value;
                     break;
+                case SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE: {
+                    const instant = typeof value === 'object' ? microsOfDate(/** @type {object} */ (value)) : undefined;
+                    if (instant === undefined || instant === null) {
+                        throw changed;
+                    }
+                    numbers[row] = instant;
+                    break;
+                }
                 default:
                     // The column held no value when it was registered, and it holds one now.
                     throw changed;

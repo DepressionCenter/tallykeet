@@ -53,6 +53,7 @@ import { DEFAULT_SCHEMA, RELATION_KINDS } from '../../../src/core/catalog.js';
 import { DIAGNOSTIC_CODES } from '../../../src/core/diagnostics.js';
 import { ERROR_CODES, TallykeetError } from '../../../src/core/errors.js';
 import { NULL_HANDLING } from '../../../src/core/functions.js';
+import { createTimeZone } from '../../../src/core/time-zones.js';
 import { SQL_TYPES } from '../../../src/core/types.js';
 import { BUILT_IN_FUNCTIONS } from '../../../src/functions/builtins.js';
 import { createFunctionRegistry } from '../../../src/functions/registry.js';
@@ -68,7 +69,8 @@ import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
 
 /**
  * One value of a row. NULL is null, a number of any numeric type is a JavaScript number,
- * and a BOOLEAN is true or false.
+ * and a BOOLEAN is true or false. A date is a count of days since 1970-01-01, and a time, a
+ * timestamp, or an instant is a count of microseconds.
  * @typedef {number|string|boolean|null} Value
  */
 
@@ -76,7 +78,8 @@ import { EngineUnavailableError } from '../engines/tallykeet-engine.mjs';
  * What the interpreter returns for a statement.
  * @typedef {object} SlowResult
  * @property {Array<{name: string, type: string}>} columns The label and the SQL type name of each column.
- * @property {Array<Array<Value>>} rows The rows in order. Each row lists its values in the order of the columns.
+ * @property {Array<Array<Value|Date>>} rows The rows in order. Each row lists its values in the order of the columns. An
+ *     instant is a JavaScript Date, and a date, a time, or a timestamp is text, as in a result of the engine.
  * @property {Array<{code: string, count: number}>} diagnostics The code of each diagnostic and the number of rows it counts.
  * @property {boolean} ordered True when the statement has ORDER BY, so that the order of the rows is part of the result.
  */
@@ -198,6 +201,37 @@ function and(left, right) {
     return left === null || right === null ? null : true;
 }
 
+/**
+ * Gives a value of a result the form in which the engine gives it to the host.
+ * @param {Value} value
+ * @param {SqlType} type
+ * @returns {Value|Date}
+ */
+function hostValue(value, type) {
+    if (typeof value !== 'number') {
+        return value;
+    }
+    // The JavaScript Date of UTC writes the calendar, and the digits of a microsecond that it cannot hold are added.
+    const isoText = (/** @type {number} */ micros) => {
+        const exact = BigInt(micros);
+        const fraction = String(((exact % 1000000n) + 1000000n) % 1000000n).padStart(6, '0').replace(/0+$/, '');
+        const text = new Date(Number((exact - (((exact % 1000n) + 1000n) % 1000n)) / 1000n)).toISOString();
+        return { date: text.slice(0, 10), time: text.slice(11, 19) + (fraction === '' ? '' : `.${fraction}`) };
+    };
+    switch (type.name) {
+        case SQL_TYPES.DATE:
+            return isoText(value * 86400000000).date;
+        case SQL_TYPES.TIME:
+            return isoText(value).time;
+        case SQL_TYPES.TIMESTAMP:
+            return `${isoText(value).date} ${isoText(value).time}`;
+        case SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE:
+            return new Date(Number(BigInt(value) / 1000n) - (value < 0 && value % 1000 !== 0 ? 1 : 0));
+        default:
+            return value;
+    }
+}
+
 /* ### Expressions ### */
 
 /**
@@ -206,7 +240,8 @@ function and(left, right) {
  * @param {ReadonlyArray<Value>} row The values that a column of the expression reads, by position.
  * @param {{zeroDivisors: number}} notes Counts what the diagnostics of the statement report.
  * @returns {Value}
- * @throws {TallykeetError} With the code NUMERIC_OVERFLOW for a whole number outside the range of its type.
+ * @throws {TallykeetError} With the code NUMERIC_OVERFLOW for a whole number outside the range of its type, and
+ *     INVALID_CAST for a text that CAST cannot convert.
  */
 function evaluate(expression, row, notes) {
     const compute = (/** @type {BoundExpression} */ inner) => evaluate(inner, row, notes);
@@ -315,6 +350,15 @@ function evaluate(expression, row, notes) {
             }
             const blank = typeof value === 'string' ? BLANK_TEXT.test(value) : Number.isNaN(value);
             return blank ? null : value;
+        }
+        case 'cast': {
+            // A conversion has one definition, as a scalar function has. The fixtures of the date types judge it.
+            const value = compute(expression.operand);
+            const converted = value === null ? null : expression.convert(value);
+            if (converted === undefined && !expression.lenient) {
+                throw new TallykeetError(ERROR_CODES.INVALID_CAST, 'The slow interpreter met a text that names no value of the type.');
+            }
+            return converted ?? null;
         }
         case 'call': {
             // A scalar function has one definition, which already works on one row. The interpreter
@@ -440,7 +484,7 @@ function group(grouping, rows, notes) {
  * Reads the rows of a registered table from the objects of the host, one value for each
  * column of the table. Only an own key counts, and a missing key is NULL. A JavaScript
  * BigInt is a whole number like any other. A table holds one only when a BIGINT holds it
- * exactly, because the engine refuses to register a larger one.
+ * exactly, because the engine refuses to register a larger one. A JavaScript Date is an instant.
  * @param {import('../../../src/core/catalog.js').RelationEntry} relation
  * @param {ReadonlyArray<Record<string, unknown>>} records
  * @returns {Array<Array<Value>>}
@@ -450,6 +494,9 @@ function tableRows(relation, records) {
         const value = Object.prototype.hasOwnProperty.call(record, column.name) ? record[column.name] : null;
         if (value === undefined) {
             return null;
+        }
+        if (value instanceof Date) {
+            return value.getTime() * 1000;
         }
         return typeof value === 'bigint' ? Number(value) : /** @type {Value} */ (value);
     }));
@@ -512,7 +559,7 @@ function runBound(statement, records) {
     if (notes.zeroDivisors > 0) {
         found.push({ code: DIAGNOSTIC_CODES.DIVISION_BY_ZERO, count: notes.zeroDivisors });
     }
-    return { columns, rows: kept.map((result) => result.values), diagnostics: found, ordered: statement.order.length > 0 };
+    return { columns, rows: kept.map((result) => result.values.map((value, index) => hostValue(value, statement.outputs[index].type))), diagnostics: found, ordered: statement.order.length > 0 };
 }
 
 /**
@@ -520,11 +567,12 @@ function runBound(statement, records) {
  * @param {string} sql One statement.
  * @param {Record<string, ReadonlyArray<Record<string, unknown>>>} tables The rows of each table, by table name.
  * @param {Array<unknown>|Record<string, unknown>} [params] The values of the parameters of the statement.
+ * @param {{timeZone?: string, clock?: {now: () => number}}} [options] The options of a Database that change what a statement answers.
  * @returns {SlowResult}
  * @throws {TallykeetError} For everything the parser and the binder of the engine refuse, with the
  *     same code as the engine, and with the code NUMERIC_OVERFLOW for a whole number outside its range.
  */
-export function runSlowly(sql, tables, params) {
+export function runSlowly(sql, tables, params, options = {}) {
     const catalog = createCatalog();
     /** @type {Map<string, ReadonlyArray<Record<string, unknown>>>} */
     const recordsOf = new Map();
@@ -543,7 +591,14 @@ export function runSlowly(sql, tables, params) {
         recordsOf.set(name, records);
     }
     const parsed = parseStatement(sql);
-    const statement = bindSelect(parsed.statement, { catalog, functions: createFunctionRegistry(BUILT_IN_FUNCTIONS), parameters: bindParameters(parsed.parameters, params) });
+    const started = (options.clock ?? Date).now() * 1000;
+    const statement = bindSelect(parsed.statement, {
+        catalog,
+        functions: createFunctionRegistry(BUILT_IN_FUNCTIONS),
+        parameters: bindParameters(parsed.parameters, params),
+        timeZone: createTimeZone(options.timeZone ?? 'UTC'),
+        now: () => started
+    });
     return runBound(statement, statement.relation === null ? [] : /** @type {ReadonlyArray<Record<string, unknown>>} */ (recordsOf.get(statement.relation.name)));
 }
 

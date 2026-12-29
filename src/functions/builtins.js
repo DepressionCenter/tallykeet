@@ -22,6 +22,7 @@
 
 
 import { aggregateFunctions } from './aggregates.js';
+import { dateFunctions } from './dates.js';
 import { mathFunctions } from './math.js';
 import { textFunctions } from './text.js';
 
@@ -29,6 +30,7 @@ import { textFunctions } from './text.js';
 /** @type {ReadonlyArray<import('../core/functions.js').FunctionEntry>} */
 export const BUILT_IN_FUNCTIONS = Object.freeze([
     ...textFunctions,
+    ...dateFunctions,
     ...mathFunctions,
     ...aggregateFunctions
 ]);

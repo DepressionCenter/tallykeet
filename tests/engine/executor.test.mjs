@@ -25,7 +25,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ERROR_CODES, FUNCTION_KINDS, TallykeetError } from '../../src/index.js';
 import { NOT_READY } from '../../src/core/operators.js';
-import { BIGINT, BOOLEAN, DOUBLE, INTEGER, NULL_TYPE, TEXT } from '../../src/core/type-rules.js';
+import { BIGINT, BOOLEAN, DATE, DOUBLE, INTEGER, NULL_TYPE, TEXT, TIMESTAMP_WITH_TIME_ZONE } from '../../src/core/type-rules.js';
 import { asAsyncOperator, createExecutionContext, runPlan, runPlanAsync } from '../../src/exec/driver.js';
 import { GroupTable } from '../../src/exec/group-table.js';
 import { compileExpression } from '../../src/exec/expressions.js';
@@ -237,7 +237,12 @@ test('the registry chooses the form of a function that fits the argument types m
     assert.equal(registry.resolve('MAX', [TEXT]).signature.returns, 'TEXT');
     assert.equal(registry.resolve('COUNT', [BOOLEAN]).signature.returns, 'BIGINT');
     assert.equal(registry.resolve('UPPER', [NULL_TYPE]).signature.returns, 'TEXT');
-    assert.deepEqual(registry.names().sort(), ['AVG', 'COUNT', 'ENDSWITH', 'ENDSWITH_BLANK', 'INV_LOGIT', 'LOWER', 'MAX', 'MIN', 'STARTSWITH', 'STARTSWITH_BLANK', 'SUM', 'UPPER']);
+    // A date widens to a timestamp. An instant is no timestamp, and only a function that reads the local time takes it as one.
+    assert.deepEqual(registry.resolve('YEAR', [DATE]).signature.args, ['DATE']);
+    assert.deepEqual(registry.resolve('YEAR', [TIMESTAMP_WITH_TIME_ZONE]).signature.args, ['TIMESTAMP']);
+    assert.deepEqual(registry.resolve('HOUR', [DATE]).signature.args, ['TIMESTAMP']);
+    assert.deepEqual(registry.names().sort(), ['AVG', 'COUNT', 'DAY', 'ENDSWITH', 'ENDSWITH_BLANK', 'HOUR', 'INV_LOGIT', 'LOWER', 'MAX', 'MIN', 'MINUTE', 'MONTH', 'QUARTER', 'SECOND',
+        'STARTSWITH', 'STARTSWITH_BLANK', 'SUM', 'UPPER', 'YEAR']);
 });
 
 /* ### Drivers ### */

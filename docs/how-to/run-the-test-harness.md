@@ -89,7 +89,7 @@ When the two differ, the test fails and shows each statement with the difference
 2. Correct the side that is wrong. Never change the engine or the interpreter only to make the difference go away.
 3. Add the statement as a probe with the rows of the reference, so that the case stays covered.
 
-A change that adds an aggregate, a form of expression, or a clause adds it to the slow interpreter and to the statement generator in the same pull request. A scalar function needs nothing there, because the interpreter calls the function itself.
+A change that adds an aggregate, a form of expression, or a clause adds it to the slow interpreter and to the statement generator in the same pull request. A scalar function needs nothing there, because the interpreter calls the function itself. The same holds for a conversion between two types.
 
 ### Fixture files
 
@@ -100,7 +100,7 @@ A change that adds an aggregate, a form of expression, or a clause adds it to th
 
 ### Fixture files for functions
 
-The folder `tests/fixtures` holds one fixture file for each statistical or mathematical function, with expected values from R or SciPy. `npm test` runs every file in it. [Add a mathematical function](add-a-mathematical-function.md) describes the format and the comparison.
+The folder `tests/fixtures` holds one fixture file for each statistical or mathematical function, with expected values from R or SciPy. The file `dates-and-times.json` holds dates and times with expected values from DuckDB. `npm test` runs every file in it. [Add a mathematical function](add-a-mathematical-function.md) describes the format and the comparison.
 
 ### Check the known answers
 

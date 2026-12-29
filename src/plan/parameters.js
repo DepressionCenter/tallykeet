@@ -20,9 +20,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { microsOfDate, UNSTORABLE_DATE } from '../core/calendar.js';
 import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { suggestNames } from '../core/names.js';
-import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT } from '../core/type-rules.js';
+import { BIGINT, BOOLEAN, DOUBLE, INTEGER, MAX_EXACT_BIGINT, MAX_INTEGER, MIN_INTEGER, NULL_TYPE, TEXT, TIMESTAMP_WITH_TIME_ZONE } from '../core/type-rules.js';
 
 /** @typedef {import('./bound.js').BoundConstant} BoundConstant */
 
@@ -77,7 +78,14 @@ function constantOf(key, value) {
             }
             return constant(Number(value), value >= MIN_INTEGER && value <= MAX_INTEGER ? INTEGER : BIGINT);
         case 'object': {
-            const kind = readSafely(() => (value instanceof Date ? 'a date' : Array.isArray(value) ? 'a list' : 'an object'));
+            const instant = microsOfDate(value);
+            if (instant === null) {
+                throw invalid(`The value of ${labelOf(key)} is a JavaScript Date ${UNSTORABLE_DATE}.`, 'Pass null when there is no date.');
+            }
+            if (instant !== undefined) {
+                return constant(instant, TIMESTAMP_WITH_TIME_ZONE);
+            }
+            const kind = readSafely(() => (Array.isArray(value) ? 'a list' : 'an object'));
             throw notImplemented(`use ${kind} as the value of ${labelOf(key)}`,
                 { suggestion: kind === 'a list' ? 'Write one parameter for each item of the list, such as IN (?, ?, ?).' : undefined });
         }

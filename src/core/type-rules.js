@@ -2,7 +2,7 @@
 // src/core/type-rules.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Holds the rules that decide which SQL types fit together and how each type is stored.
 // Notes: See README file for documentation and full license information.
 //
@@ -32,6 +32,10 @@ export const INTEGER = Object.freeze({ name: SQL_TYPES.INTEGER });
 export const BIGINT = Object.freeze({ name: SQL_TYPES.BIGINT });
 export const DOUBLE = Object.freeze({ name: SQL_TYPES.DOUBLE });
 export const TEXT = Object.freeze({ name: SQL_TYPES.TEXT });
+export const DATE = Object.freeze({ name: SQL_TYPES.DATE });
+export const TIME = Object.freeze({ name: SQL_TYPES.TIME });
+export const TIMESTAMP = Object.freeze({ name: SQL_TYPES.TIMESTAMP });
+export const TIMESTAMP_WITH_TIME_ZONE = Object.freeze({ name: SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE });
 export const NULL_TYPE = Object.freeze({ name: SQL_TYPES.NULL });
 
 // The largest and smallest values of an INTEGER.
@@ -46,19 +50,26 @@ export const MAX_EXACT_BIGINT = Number.MAX_SAFE_INTEGER;
 /** @type {ReadonlyArray<string>} */
 const NUMERIC_ORDER = Object.freeze([SQL_TYPES.INTEGER, SQL_TYPES.BIGINT, SQL_TYPES.DOUBLE]);
 
+// The types that name a point in time, from the narrowest to the widest. A date stands for its midnight,
+// and a timestamp stands for the instant at which the clocks of the session show it. A TIME names no day,
+// so it is not in the list.
+/** @type {ReadonlyArray<string>} */
+const POINT_IN_TIME_ORDER = Object.freeze([SQL_TYPES.DATE, SQL_TYPES.TIMESTAMP, SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE]);
+
 /** @type {Map<string, SqlType>} */
-const TYPES_BY_NAME = new Map([BOOLEAN, INTEGER, BIGINT, DOUBLE, TEXT, NULL_TYPE].map((type) => [type.name, type]));
+const TYPES_BY_NAME = new Map([BOOLEAN, INTEGER, BIGINT, DOUBLE, TEXT, DATE, TIME, TIMESTAMP, TIMESTAMP_WITH_TIME_ZONE, NULL_TYPE].map((type) => [type.name, type]));
 
 /**
  * Finds the shared object of a type name that the engine can compute with.
  * @param {string} name A name from SQL_TYPES.
+ * @param {import('./errors.js').ErrorDetails} [details] Details for the error.
  * @returns {SqlType}
  * @throws {import('./errors.js').TallykeetError} With the code NOT_IMPLEMENTED for a type that has no storage yet.
  */
-export function typeNamed(name) {
+export function typeNamed(name, details) {
     const type = TYPES_BY_NAME.get(name);
     if (type === undefined) {
-        throw notImplemented(`compute with the type ${name}`);
+        throw notImplemented(`compute with the type ${name}`, details);
     }
     return type;
 }
@@ -73,6 +84,14 @@ export function isNumeric(type) {
 
 /**
  * @param {SqlType} type
+ * @returns {boolean} True for DATE, TIME, TIMESTAMP, and TIMESTAMP WITH TIME ZONE.
+ */
+export function isTemporal(type) {
+    return type.name === SQL_TYPES.TIME || POINT_IN_TIME_ORDER.includes(type.name);
+}
+
+/**
+ * @param {SqlType} type
  * @returns {boolean} True for the type of a NULL that nothing else gives a type.
  */
 export function isNullType(type) {
@@ -81,8 +100,8 @@ export function isNullType(type) {
 
 /**
  * Finds the one type that two values can both take without a cast in the statement.
- * Two numbers take the wider numeric type, and an untyped NULL takes the type of the other value.
- * A number and a text value have no common type.
+ * Two numbers take the wider numeric type, two points in time take the wider of their types, and an untyped
+ * NULL takes the type of the other value. A number and a text value have no common type.
  * @param {SqlType} left
  * @param {SqlType} right
  * @returns {SqlType|null} The common type, or null when there is none.
@@ -94,8 +113,12 @@ export function commonType(left, right) {
     if (isNullType(right) || left.name === right.name) {
         return left;
     }
-    if (isNumeric(left) && isNumeric(right)) {
-        return NUMERIC_ORDER.indexOf(left.name) > NUMERIC_ORDER.indexOf(right.name) ? left : right;
+    for (const order of [NUMERIC_ORDER, POINT_IN_TIME_ORDER]) {
+        const leftRank = order.indexOf(left.name);
+        const rightRank = order.indexOf(right.name);
+        if (leftRank >= 0 && rightRank >= 0) {
+            return leftRank > rightRank ? left : right;
+        }
     }
     return null;
 }
@@ -104,14 +127,15 @@ export function commonType(left, right) {
  * Measures how far a value's type is from the type a function takes.
  * @param {SqlType} from The type of the value.
  * @param {string} to The type name in the function's signature. ANY takes every type.
- * @returns {number} 0 for the same type, a small number for a wider numeric type, and -1 when the value does not fit.
+ * @returns {number} 0 for the same type, a small number for a wider type of the same family, and -1 when the value does not fit.
  */
 export function wideningDistance(from, to) {
     if (from.name === to || to === SQL_TYPES.ANY || isNullType(from)) {
         return 0;
     }
-    const fromRank = NUMERIC_ORDER.indexOf(from.name);
-    const toRank = NUMERIC_ORDER.indexOf(to);
+    const order = isNumeric(from) ? NUMERIC_ORDER : POINT_IN_TIME_ORDER;
+    const fromRank = order.indexOf(from.name);
+    const toRank = order.indexOf(to);
     return fromRank >= 0 && toRank > fromRank ? toRank - fromRank : -1;
 }
 
@@ -127,9 +151,13 @@ export function storageOf(type) {
         case SQL_TYPES.NULL:
             return 'uint8';
         case SQL_TYPES.INTEGER:
+        case SQL_TYPES.DATE:
             return 'int32';
         case SQL_TYPES.BIGINT:
         case SQL_TYPES.DOUBLE:
+        case SQL_TYPES.TIME:
+        case SQL_TYPES.TIMESTAMP:
+        case SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE:
             return 'float64';
         case SQL_TYPES.TEXT:
             return 'strings';

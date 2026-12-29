@@ -2,7 +2,7 @@
 // src/core/functions.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Describes an entry of the function registry: a scalar function, an aggregate, or a table function, built in or added.
 // Notes: See README file for documentation and full license information.
 //
@@ -73,6 +73,8 @@ export const REVIEW_STATUSES = Object.freeze({
  * @property {string} [onNull] One of NULL_HANDLING. Defaults to RETURN_NULL.
  * @property {boolean} [vectorized] True when a scalar function takes whole columns with their validity bitmaps.
  * @property {boolean} [neverNull] True when the result is never NULL, such as the result of COUNT.
+ * @property {boolean} [readsLocalTime] True when an argument of the type TIMESTAMP also takes an instant. The engine
+ *     then passes the local time of the instant in the time zone of the session.
  * @property {Array<number>} [lineageArguments] Positions of the arguments whose values reach the result.
  *     When absent, lineage assumes that every argument does.
  */

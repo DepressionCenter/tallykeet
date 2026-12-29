@@ -2,7 +2,7 @@
 // src/exec/result.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Collects the batches of a statement into a result, and turns the result into rows or columns on request.
 // Notes: See README file for documentation and full license information.
 //
@@ -21,6 +21,7 @@
 // limitations under the License.
 
 
+import { hostConverterOf } from '../core/conversions.js';
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { SQL_TYPES } from '../core/types.js';
 import { checkStatement } from './driver.js';
@@ -50,16 +51,16 @@ function setKey(target, key, value) {
 /**
  * Reads one row of a result column as a JavaScript value.
  * @param {ColumnVector} vector
- * @param {boolean} isBoolean True for a BOOLEAN column, which is stored as 0 and 1.
+ * @param {((value: any) => unknown)|null} convert Turns a stored value into the value for the host, or null when they are the same.
  * @param {number} row
  * @returns {unknown} null for a NULL.
  */
-function readValue(vector, isBoolean, row) {
+function readValue(vector, convert, row) {
     if (!isValid(vector.validity, row)) {
         return null;
     }
     const value = /** @type {ArrayLike<unknown>} */ (vector.values)[row];
-    return isBoolean ? value === 1 : value;
+    return convert === null ? value : convert(value);
 }
 
 /**
@@ -127,10 +128,10 @@ export function createResultCollector(columns, context, maxRows) {
                     }
                     columns.forEach((column, index) => {
                         const vector = vectors[index];
-                        const isBoolean = column.type.name === SQL_TYPES.BOOLEAN;
+                        const convert = hostConverterOf(column.type);
                         const everyRowNull = column.type.name === SQL_TYPES.NULL;
                         for (let row = 0; row < rowCount; row += 1) {
-                            setKey(rows[row], column.name, everyRowNull ? null : readValue(vector, isBoolean, row));
+                            setKey(rows[row], column.name, everyRowNull ? null : readValue(vector, convert, row));
                         }
                     });
                     return rows;
@@ -140,15 +141,15 @@ export function createResultCollector(columns, context, maxRows) {
                     const byName = {};
                     columns.forEach((column, index) => {
                         const vector = vectors[index];
-                        const isBoolean = column.type.name === SQL_TYPES.BOOLEAN;
+                        const convert = hostConverterOf(column.type);
                         const everyRowNull = column.type.name === SQL_TYPES.NULL;
-                        if (!isBoolean && !everyRowNull && !Array.isArray(vector.values) && !hasNull(vector)) {
+                        if (convert === null && !everyRowNull && !Array.isArray(vector.values) && !hasNull(vector)) {
                             setKey(byName, column.name, vector.values);
                             return;
                         }
                         const values = new Array(rowCount);
                         for (let row = 0; row < rowCount; row += 1) {
-                            values[row] = everyRowNull ? null : readValue(vector, isBoolean, row);
+                            values[row] = everyRowNull ? null : readValue(vector, convert, row);
                         }
                         setKey(byName, column.name, values);
                     });

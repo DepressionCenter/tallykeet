@@ -25,6 +25,7 @@
 // nobody has checked. Nothing that an importer returns is trusted: the schema, every
 // batch, and every value are checked here, and the engine keeps its own copy.
 
+import { END_DAY, FIRST_DAY, MICROS_PER_DAY, staysExact } from '../core/calendar.js';
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { MAX_EXACT_BIGINT, storageOf, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
@@ -436,6 +437,20 @@ function copyBatch(batch, schema, failed, hold) {
 }
 
 /**
+ * Says whether a number is the stored form of a date or a time.
+ * @param {string} typeName The name of a type for dates or times.
+ * @param {number} value
+ * @returns {boolean}
+ */
+function isStoredTime(typeName, value) {
+    if (typeName === SQL_TYPES.TIME) {
+        return Number.isInteger(value) && value >= 0 && value < MICROS_PER_DAY;
+    }
+    const unit = typeName === SQL_TYPES.DATE ? 1 : MICROS_PER_DAY;
+    return Number.isInteger(value) && value >= FIRST_DAY * unit && value < END_DAY * unit && staysExact(value);
+}
+
+/**
  * Checks the values of a copied column.
  * @param {import('../core/columns.js').ColumnVector} vector
  * @param {ColumnSchema} column
@@ -468,8 +483,16 @@ function checkValues(vector, column, wrong) {
                     throw wrong('of the type BIGINT with a value that is not a whole number the engine can keep exact.');
                 }
                 break;
+            case SQL_TYPES.DATE:
+            case SQL_TYPES.TIME:
+            case SQL_TYPES.TIMESTAMP:
+            case SQL_TYPES.TIMESTAMP_WITH_TIME_ZONE:
+                if (!isStoredTime(column.type.name, /** @type {number} */ (value))) {
+                    throw wrong(`of the type ${column.type.name} with a value that names no date or time in the years 1 to 9999, or one that the engine cannot keep exactly.`);
+                }
+                break;
             default:
-                // An Int32Array holds only INTEGER values, and every Float64Array value is a DOUBLE.
+                // An Int32Array holds only INTEGER values here, and every Float64Array value is a DOUBLE.
                 break;
         }
     }
