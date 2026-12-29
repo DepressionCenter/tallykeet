@@ -2,7 +2,7 @@
 // src/sources/object-rows.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-28
 // Summary: Reads an array of plain objects as a table, and builds each typed column the first time a statement reads it.
 // Notes: See README file for documentation and full license information.
 //
@@ -122,6 +122,22 @@ function typeOfProfile(profile, tableName) {
 }
 
 /**
+ * Creates the error for data of the host that threw an error while the engine read it. The original
+ * error can hold a value from the data, whatever its class, so it is kept only as the cause.
+ * @param {string} tableName
+ * @param {string|undefined} column The column that was read, when one was.
+ * @param {unknown} cause What the data threw.
+ * @returns {TallykeetError}
+ */
+function readingFailed(tableName, column, cause) {
+    const place = column === undefined ? 'a row' : `the column "${column}"`;
+    return new TallykeetError(ERROR_CODES.SOURCE_FAILED, `The data of the table "${tableName}" threw an error while the engine read ${place}.`, {
+        suggestion: 'A property of the registered objects runs code when it is read, and that code failed. Correct that code, or register objects that hold plain values.',
+        cause
+    });
+}
+
+/**
  * Creates a source over an array of plain objects. Each object is a row, and each key is a column.
  *
  * The array is read in place and is not copied. Registering inspects every row once to
@@ -132,13 +148,18 @@ function typeOfProfile(profile, tableName) {
  * of each object, so a key such as "__proto__" is a column like any other. An object from
  * another frame or another script context is a plain object too.
  *
+ * Reading a key can run code of the host, because the key can be a getter or the object can be a
+ * Proxy. Each value is read once when the table is registered and once when its column is built.
+ * An error of that code never leaves the engine as it is, because its message can hold a data value.
+ *
  * Grain: one row for each element of the array, in the order of the array.
  * @param {string} tableName The table name, for error messages.
  * @param {ReadonlyArray<unknown>} rows The objects. A key that an object lacks is NULL in that row,
  *     and so is a value of null or undefined.
  * @returns {import('../core/sources.js').Source}
  * @throws {TallykeetError} With the code NOT_IMPLEMENTED when a row is not a plain object or a
- *     column holds values that the engine cannot store yet.
+ *     column holds values that the engine cannot store yet, and with the code SOURCE_FAILED when
+ *     the data throws an error while the engine reads it.
  */
 export function createObjectRowsSource(tableName, rows) {
     const rowCount = rows.length;
@@ -148,27 +169,42 @@ export function createObjectRowsSource(tableName, rows) {
     const profiles = new Map();
     // True when a row has a prototype other than the Object.prototype of this script context.
     let hasForeignRows = false;
-    for (let row = 0; row < rowCount; row += 1) {
-        const record = /** @type {Record<string, unknown>} */ (rows[row]);
-        const prototype = record === null || typeof record !== 'object' ? undefined : Object.getPrototypeOf(record);
-        if (prototype !== Object.prototype && prototype !== null) {
-            // A plain object from another frame has the Object.prototype of that frame, which itself has no prototype.
-            if (prototype === undefined || Array.isArray(record) || Object.getPrototypeOf(prototype) !== null) {
-                throw notImplemented('read rows that are not plain objects', {
-                    suggestion: `The table "${tableName}" has such a row. Register an array of objects that have one key for each column.`
-                });
+    // The column that is being read, and the error that this function itself throws from the loop.
+    /** @type {string|undefined} */
+    let column;
+    /** @type {TallykeetError|undefined} */
+    let refusal;
+    try {
+        for (let row = 0; row < rowCount; row += 1) {
+            const record = /** @type {Record<string, unknown>} */ (rows[row]);
+            const prototype = record === null || typeof record !== 'object' ? undefined : Object.getPrototypeOf(record);
+            if (prototype !== Object.prototype && prototype !== null) {
+                // A plain object from another frame has the Object.prototype of that frame, which itself has no prototype.
+                if (prototype === undefined || Array.isArray(record) || Object.getPrototypeOf(prototype) !== null) {
+                    refusal = notImplemented('read rows that are not plain objects', {
+                        suggestion: `The table "${tableName}" has such a row. Register an array of objects that have one key for each column.`
+                    });
+                    throw refusal;
+                }
+                hasForeignRows = true;
             }
-            hasForeignRows = true;
-        }
-        const keys = Object.keys(record);
-        for (let index = 0; index < keys.length; index += 1) {
-            let profile = profiles.get(keys[index]);
-            if (profile === undefined) {
-                profile = { name: keys[index], booleans: 0, integers: 0, wholeNumbers: 0, fractions: 0, texts: 0, unsupported: '' };
-                profiles.set(keys[index], profile);
+            const keys = Object.keys(record);
+            for (let index = 0; index < keys.length; index += 1) {
+                column = keys[index];
+                let profile = profiles.get(keys[index]);
+                if (profile === undefined) {
+                    profile = { name: keys[index], booleans: 0, integers: 0, wholeNumbers: 0, fractions: 0, texts: 0, unsupported: '' };
+                    profiles.set(keys[index], profile);
+                }
+                countValue(profile, record[keys[index]]);
             }
-            countValue(profile, record[keys[index]]);
+            column = undefined;
         }
+    } catch (error) {
+        if (error === refusal && refusal !== undefined) {
+            throw refusal;
+        }
+        throw readingFailed(tableName, column, error);
     }
 
     /** @type {Array<import('../core/columns.js').ColumnSchema>} */
@@ -194,10 +230,11 @@ export function createObjectRowsSource(tableName, rows) {
      * Builds the typed column of one key by reading every row once.
      * @param {string} name The key.
      * @param {SqlType} type The type that registering found.
+     * @param {TallykeetError} changed The error to throw when a value no longer fits the type.
      * @returns {ColumnVector}
-     * @throws {TallykeetError} With the code SOURCE_CHANGED when a value no longer fits the type.
+     * @throws {unknown} The given error, or whatever the data throws while it is read.
      */
-    const buildColumn = (name, type) => {
+    const readColumn = (name, type, changed) => {
         const values = allocateValues(type, rowCount);
         const numbers = /** @type {Uint8Array|Int32Array|Float64Array} */ (values);
         const texts = /** @type {Array<string>} */ (values);
@@ -208,7 +245,7 @@ export function createObjectRowsSource(tableName, rows) {
         for (let row = 0; row < rowCount; row += 1) {
             const record = /** @type {Record<string, unknown>} */ (rows[row]);
             if (record === null || typeof record !== 'object') {
-                throw changedError();
+                throw changed;
             }
             let value = inherited && !hasOwnProperty.call(record, name) ? undefined : record[name];
             if (value === undefined || value === null) {
@@ -224,40 +261,57 @@ export function createObjectRowsSource(tableName, rows) {
             switch (type.name) {
                 case SQL_TYPES.BOOLEAN:
                     if (typeof value !== 'boolean') {
-                        throw changedError();
+                        throw changed;
                     }
                     numbers[row] = value ? 1 : 0;
                     break;
                 case SQL_TYPES.INTEGER:
                     if (typeof value !== 'number' || (value | 0) !== value) {
-                        throw changedError();
+                        throw changed;
                     }
                     numbers[row] = value;
                     break;
                 case SQL_TYPES.BIGINT:
                     if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
-                        throw changedError();
+                        throw changed;
                     }
                     numbers[row] = value;
                     break;
                 case SQL_TYPES.DOUBLE:
                     if (typeof value !== 'number') {
-                        throw changedError();
+                        throw changed;
                     }
                     numbers[row] = value;
                     break;
                 case SQL_TYPES.TEXT:
                     if (typeof value !== 'string') {
-                        throw changedError();
+                        throw changed;
                     }
                     texts[row] = value;
                     break;
                 default:
                     // The column held no value when it was registered, and it holds one now.
-                    throw changedError();
+                    throw changed;
             }
         }
         return makeVector(type, values, validity, rowCount);
+    };
+
+    /**
+     * Builds the typed column of one key, and replaces an error of the data by a safe one.
+     * @param {string} name The key.
+     * @param {SqlType} type The type that registering found.
+     * @returns {ColumnVector}
+     * @throws {TallykeetError} With the code SOURCE_CHANGED when a value no longer fits the type, and
+     *     with the code SOURCE_FAILED when the data throws an error.
+     */
+    const buildColumn = (name, type) => {
+        const changed = changedError();
+        try {
+            return readColumn(name, type, changed);
+        } catch (error) {
+            throw error === changed ? changed : readingFailed(tableName, name, error);
+        }
     };
 
     /**

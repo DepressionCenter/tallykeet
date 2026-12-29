@@ -381,7 +381,7 @@
       "id": "J03",
       "group": "Requirements added in draft 3",
       "input": "An object with a getter that throws",
-      "requiredOutcome": "The getter is not called, and the column is absent"
+      "requiredOutcome": "An error that names the table and the column, and that does not show the message of the getter"
     },
     {
       "id": "J04",

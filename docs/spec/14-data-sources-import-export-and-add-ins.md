@@ -137,7 +137,7 @@ A JavaScript value and its JSON text are queried the same way. `PARSE_JSON(text)
 
 Safety and consistency rules:
 
-- The engine reads own, enumerable data properties. It does not call getters and does not walk the prototype chain, unless the caller opts in for a class it trusts. Reading a property must never run code.
+- The engine reads own, enumerable properties, and a getter is one of them. It does not walk the prototype chain, unless the caller opts in for a class it trusts. An error that a getter throws is replaced by one that names the table and the column and holds no data value. [Decision 0011](../decisions/0011-registered-objects-that-run-code.md) gives the reasons.
 - Property names are data. A key such as `__proto__` or `constructor` is an ordinary column name and never reaches an object as a property path.
 - Arrays of objects are read in place and are not copied. The engine does not notice a change that the host makes afterwards. The host calls `db.replace()` or `db.touch(name)` to publish a new revision, or registers with `copy: true` to take a snapshot. Changing registered data while a query is running is an error on the host's side with undefined results.
 - Types are inferred from a sample and verified on the first full scan. A column with mixed types becomes an ANY column with a diagnostic, never a silent coercion.

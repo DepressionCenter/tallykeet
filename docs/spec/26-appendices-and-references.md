@@ -503,7 +503,7 @@ The reference date is Sunday 2026-12-27 unless a row says otherwise. The fiscal 
 | L04 | `LINEAGE('t.a', direction => 'downstream')` | Every view, saved query, and materialized view that reads `t.a` | |
 | J01 | An array of objects in which one object lacks a key and one has the key `__proto__` | A NULL for the missing key, and a column named `__proto__` that holds the value | |
 | J02 | `SELECT * FROM :m` where `m` is a `Map` of three entries | Three rows with `key` and `value` | |
-| J03 | An object with a getter that throws | The getter is not called, and the column is absent | |
+| J03 | An object with a getter that throws | An error that names the table and the column, and that does not show the message of the getter | |
 | J04 | The tagged template with a text value of `'; DROP TABLE t; --` | The value is compared as text. No statement is added. | |
 | A01 | An importer add-in that returns a column shorter than its schema says | A query error that names the add-in | |
 | A02 | `REMOTE_QUERY` on a connector without the pass-through grant | An error when the statement is bound. The connector is not called. | |
