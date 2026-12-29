@@ -2,7 +2,7 @@
 // src/plan/binder.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Resolves the names of a SELECT statement, gives every expression a type, and records where each result column comes from.
 // Notes: See README file for documentation and full license information.
 //
@@ -35,10 +35,12 @@ import { BIGINT, BOOLEAN, commonType, DATE, DOUBLE, INTEGER, isNullType, isNumer
 import { SQL_TYPES } from '../core/types.js';
 import { addFunction, boundaryFunction, checkDays, dayFunction, daysBetween, elapsedFunction, intervalFunction, truncateFunction } from '../functions/date-arithmetic.js';
 import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
+import { createScope, findColumn, findQualifier, joinScopes, relationScope, splitCondition, withNullableColumns } from './scopes.js';
 
 /** @typedef {import('../core/types.js').SqlType} SqlType */
 /** @typedef {import('../sql/syntax.js').Expression} Expression */
 /** @typedef {import('../sql/syntax.js').SourcePosition} SourcePosition */
+/** @typedef {import('../sql/syntax.js').Identifier} Identifier */
 /** @typedef {import('./bound.js').BoundExpression} BoundExpression */
 
 /**
@@ -56,10 +58,29 @@ import { childrenOf, fingerprint, isNullable, mapChildren } from './bound.js';
 /**
  * Where an expression stands, which decides what it may contain.
  * @typedef {object} BindContext
- * @property {'SELECT'|'WHERE'|'GROUP BY'|'HAVING'|'ORDER BY'} clause
+ * @property {'SELECT'|'ON'|'WHERE'|'GROUP BY'|'HAVING'|'ORDER BY'} clause
  * @property {number} visibleAliases How many SELECT items, counted from the first, may be used by their alias here.
  * @property {'allowed'|'forbidden'|'inside'} aggregates Whether an aggregate may appear: yes, no, or no because the expression is already inside one.
+ * @property {import('./scopes.js').Scope} [scope] The columns that can be named here. Defaults to those of the whole FROM clause.
  */
+
+/**
+ * What the queries of one statement share while they are bound.
+ * @typedef {object} StatementNotes
+ * @property {number} aliasUses How often a SELECT alias is used in a place that other databases refuse.
+ * @property {Set<string>} experimentalFunctions The names of the experimental functions, each listed once, however often the function is called.
+ */
+
+/**
+ * A query that WITH defines, bound once. Every use of the name reads the same bound statement.
+ * @typedef {object} BoundCommonTable
+ * @property {string} name
+ * @property {import('./bound.js').BoundSelect} statement
+ */
+
+// The most tables and subqueries that one statement may read, once each name from WITH is replaced by its query.
+// Queries of WITH that use each other twice double the work with every step. The limit stops such a statement early.
+export const MAX_RELATIONS = 1000;
 
 // The most expression parts that one statement may gain by using SELECT aliases. Each use of an
 // alias binds the aliased expression again, so aliases that build on each other can double an
@@ -170,31 +191,99 @@ export function findRelation(reference, catalog) {
  * @param {BindEnvironment} environment The catalog and the functions.
  * @returns {import('./bound.js').BoundSelect} The bound statement. Binding reads no data.
  * @throws {TallykeetError} With a code for an unknown or ambiguous name, a type mismatch, a
- *     grouping error, a part of SQL that is not built, or expressions that grow past
- *     MAX_ALIAS_EXPANSION or nest deeper than MAX_BOUND_DEPTH through reused aliases.
+ *     grouping error, a part of SQL that is not built, expressions that grow past
+ *     MAX_ALIAS_EXPANSION or nest deeper than MAX_BOUND_DEPTH through reused aliases, or a
+ *     statement that reads more than MAX_RELATIONS tables and subqueries.
  *     No message holds a data value.
  */
 export function bindSelect(statement, environment) {
-    /* ### The table ### */
-
-    /** @type {import('../core/catalog.js').RelationEntry|null} */
-    let relation = null;
-    // The name by which the statement refers to the table: its alias, or else its own name.
-    let tableQualifier = '';
-    if (statement.from !== null) {
-        relation = findRelation(statement.from, environment.catalog);
-        tableQualifier = matchKey(statement.from.alias === null ? relation.name : statement.from.alias.name);
+    /** @type {StatementNotes} */
+    const notes = { aliasUses: 0, experimentalFunctions: new Set() };
+    const bound = bindQuery(statement, environment, new Map(), notes);
+    /** @type {Array<import('../core/diagnostics.js').Diagnostic>} */
+    const diagnostics = [];
+    if (notes.aliasUses > 0) {
+        diagnostics.push({
+            code: DIAGNOSTIC_CODES.ALIAS_REUSE,
+            severity: DIAGNOSTIC_SEVERITIES.INFORMATION,
+            count: notes.aliasUses,
+            message: 'The statement uses a SELECT alias in WHERE, GROUP BY, HAVING, or a later SELECT item. SQL Server rejects that, and PostgreSQL and Oracle accept it in at most some of those places.'
+        });
     }
-    const tableColumns = relation === null ? [] : relation.columns;
-    const tableLabel = relation === null ? '' : relation.name;
-    // The positions of the columns of the table, under their names without regard to letter case.
-    /** @type {Map<string, Array<number>>} */
-    const columnsByName = new Map();
-    tableColumns.forEach((column, index) => {
-        const sameName = columnsByName.get(matchKey(column.name)) ?? [];
-        sameName.push(index);
-        columnsByName.set(matchKey(column.name), sameName);
-    });
+    for (const name of [...notes.experimentalFunctions].sort()) {
+        diagnostics.push({
+            code: DIAGNOSTIC_CODES.EXPERIMENTAL_FUNCTION,
+            severity: DIAGNOSTIC_SEVERITIES.WARNING,
+            count: 1,
+            function: name,
+            message: `The statement uses the function ${name}, which is experimental. No statistician has reviewed its method, and it has not been validated for research conclusions or clinical decisions. Read its method sheet before you rely on the result.`
+        });
+    }
+    return { ...bound, diagnostics };
+}
+
+/**
+ * A column of a table that a column of the FROM clause comes from.
+ * @typedef {object} ColumnSource
+ * @property {string} relation
+ * @property {string} column
+ * @property {string} role One of LINEAGE_ROLES.
+ * @property {string} kind One of LINEAGE_KINDS.
+ * @property {number} hop
+ * @property {Array<string>} via
+ */
+
+// The kinds of computation from the least to the most that happens to a value on its way through a subquery.
+/** @type {Array<string>} */
+const KINDS_BY_CHANGE = [LINEAGE_KINDS.COPY, LINEAGE_KINDS.CAST, LINEAGE_KINDS.EXPRESSION, LINEAGE_KINDS.AGGREGATE];
+
+/**
+ * Gives the columns of a query the names that stand after its own name, as in q (a, b).
+ * @param {import('./bound.js').BoundSelect} statement
+ * @param {ReadonlyArray<Identifier>|null} names The names, or null to keep the ones that the query gives.
+ * @returns {import('./bound.js').BoundSelect}
+ * @throws {TallykeetError} With the code PARSE_ERROR for a list that does not fit the columns.
+ */
+function renameOutputs(statement, names) {
+    if (names === null) {
+        return statement;
+    }
+    if (names.length !== statement.outputs.length) {
+        throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `The query returns ${statement.outputs.length} columns, and the list after its name has ${names.length} names.`,
+            { position: names[0].position, suggestion: 'Write one name for each column of the query, or leave the list out.' });
+    }
+    const seen = new Set();
+    for (const { name, position } of names) {
+        if (seen.has(name)) {
+            throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `The list of columns has the name "${name}" twice.`, { position });
+        }
+        seen.add(name);
+    }
+    return { ...statement, outputs: statement.outputs.map((output, index) => ({ ...output, name: names[index].name })) };
+}
+
+/**
+ * Binds a SELECT that is a whole statement or a query inside one.
+ * @param {import('../sql/syntax.js').SelectStatement} statement
+ * @param {BindEnvironment} environment
+ * @param {ReadonlyMap<string, BoundCommonTable>} outerTables The queries of WITH that the statement around this one has defined.
+ * @param {StatementNotes} notes Receives what the whole statement reports.
+ * @returns {import('./bound.js').BoundSelect}
+ */
+function bindQuery(statement, environment, outerTables, notes) {
+    /* ### WITH ### */
+
+    // A definition can read the ones before it, and it hides a table or an outer definition of the same name.
+    const commonTables = new Map(outerTables);
+    const definedHere = new Set();
+    for (const { name, columns, query } of statement.with) {
+        const key = matchKey(name.name);
+        if (definedHere.has(key)) {
+            throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `WITH defines the name "${name.name}" twice.`, { position: name.position, suggestion: 'Give each query of WITH a name of its own.' });
+        }
+        definedHere.add(key);
+        commonTables.set(key, { name: name.name, statement: renameOutputs(bindQuery(query, environment, commonTables, notes), columns) });
+    }
 
     /* ### State of one statement ### */
 
@@ -210,9 +299,6 @@ export function bindSelect(statement, environment) {
     });
     /** @type {Array<import('./bound.js').BoundAggregateCall>} */
     const aggregateCalls = [];
-    // The names of the experimental functions that the statement uses. A name is listed once, however often the function is called.
-    /** @type {Set<string>} */
-    const experimentalFunctions = new Set();
     /**
      * Notes a function that the statement uses, so that the result can say when the function is experimental.
      * @param {import('../core/functions.js').FunctionEntry} entry
@@ -227,12 +313,11 @@ export function bindSelect(statement, environment) {
                     `The function ${entry.name} is experimental, and this Database is set to refuse experimental functions. No statistician has reviewed its method.`,
                     { position, suggestion: 'Remove the function from the statement, or create the Database with allowExperimental set to true.' });
             }
-            experimentalFunctions.add(entry.name);
+            notes.experimentalFunctions.add(entry.name);
         }
     };
     /** @type {Map<string, number>} */
     const aggregateIndexes = new Map();
-    let aliasUses = 0;
     // How many alias expansions enclose the expression that is being bound, and how many parts they have produced so far.
     let aliasDepth = 0;
     let expandedParts = 0;
@@ -260,30 +345,8 @@ export function bindSelect(statement, environment) {
     /* ### Names ### */
 
     /**
-     * Finds a column of the table by name, without regard to letter case.
-     * @param {string} name
-     * @param {SourcePosition} position
-     * @returns {number} The position of the column in the table, or -1 when the table has no such column.
-     * @throws {TallykeetError} With the code AMBIGUOUS_COLUMN when two columns differ only in
-     *     letter case and neither is written exactly like the name.
-     */
-    const findColumn = (name, position) => {
-        const matches = columnsByName.get(matchKey(name)) ?? [];
-        if (matches.length <= 1) {
-            return matches.length === 1 ? matches[0] : -1;
-        }
-        const exact = matches.find((index) => tableColumns[index].name === name);
-        if (exact === undefined) {
-            throw new TallykeetError(ERROR_CODES.AMBIGUOUS_COLUMN,
-                `The table "${tableLabel}" has more than one column that "${name}" can mean, because their names differ only in letter case.`,
-                { position, suggestion: 'Write the name with the same letter case as the column you want.' });
-        }
-        return exact;
-    };
-
-    /**
-     * Finds the SELECT alias that a name means. The rule is the one that findColumn applies to
-     * columns: letter case is set aside, unless more than one alias then fits.
+     * Finds the SELECT alias that a name means. The rule is the one for the columns of one
+     * table: letter case is set aside, unless more than one alias then fits.
      * @param {string} name
      * @param {number} visibleAliases Only the SELECT items before this position can be meant.
      * @param {SourcePosition} position
@@ -305,21 +368,6 @@ export function bindSelect(statement, environment) {
     };
 
     /**
-     * Checks the table name in front of a column or an asterisk.
-     * @param {import('../sql/syntax.js').Identifier} qualifier
-     */
-    const checkQualifier = (qualifier) => {
-        if (relation === null || matchKey(qualifier.name) !== tableQualifier) {
-            throw new TallykeetError(ERROR_CODES.UNKNOWN_RELATION, `The statement reads no table that it calls "${qualifier.name}".`, {
-                position: qualifier.position,
-                suggestion: statement.from !== null && statement.from.alias !== null
-                    ? `The statement gives the table "${tableLabel}" the name "${statement.from.alias.name}". Use that name.`
-                    : undefined
-            });
-        }
-    };
-
-    /**
      * @param {import('../sql/syntax.js').ColumnReference} node
      * @param {BindContext} context
      * @returns {BoundExpression}
@@ -329,16 +377,14 @@ export function bindSelect(statement, environment) {
             throw notImplemented('read a column through a schema name or inside a nested value', { position: node.position });
         }
         const identifier = node.path[node.path.length - 1];
-        if (node.path.length === 2) {
-            checkQualifier(node.path[0]);
-        }
-        const index = findColumn(identifier.name, identifier.position);
-        if (index >= 0) {
-            return { kind: 'column', index, type: tableColumns[index].type, nullable: tableColumns[index].nullable };
+        const names = context.scope ?? scope;
+        const column = findColumn(names, node.path.length === 2 ? node.path[0] : null, identifier);
+        if (column !== undefined) {
+            return column.expression;
         }
         const alias = node.path.length === 1 ? findAlias(identifier.name, context.visibleAliases, identifier.position) : undefined;
         if (alias !== undefined) {
-            aliasUses += 1;
+            notes.aliasUses += 1;
             // TODO: compute an aliased expression once for each row and share the result between its uses.
             // That removes the growth that MAX_ALIAS_EXPANSION limits, and it lets a filter on an alias of
             // a function that is not deterministic see the same value that the SELECT list returns.
@@ -347,12 +393,18 @@ export function bindSelect(statement, environment) {
             aliasDepth -= 1;
             return expanded;
         }
-        if (relation === null) {
+        if (names.relations.length === 0) {
             throw new TallykeetError(ERROR_CODES.UNKNOWN_COLUMN, `The statement has no FROM, so "${identifier.name}" names nothing.`, { position: identifier.position });
         }
-        throw new TallykeetError(ERROR_CODES.UNKNOWN_COLUMN, `The table "${tableLabel}" has no column named "${identifier.name}".`, {
+        const searched = node.path.length === 2 ? [findQualifier(names, node.path[0])] : names.relations;
+        throw new TallykeetError(ERROR_CODES.UNKNOWN_COLUMN, searched.length === 1
+            ? `The ${searched[0].label} has no column named "${identifier.name}".`
+            : `None of the ${searched.length} tables that can be read here has a column named "${identifier.name}".`, {
             position: identifier.position,
-            suggestion: suggestNames(identifier.name, [...tableColumns.map((column) => column.name), ...statement.items.flatMap((item) => (item.alias === null ? [] : [item.alias.name]))])
+            suggestion: suggestNames(identifier.name, [
+                ...searched.flatMap((relation) => relation.columns.map((candidate) => candidate.name)),
+                ...(context.clause === 'ON' ? [] : statement.items.flatMap((item) => (item.alias === null ? [] : [item.alias.name])))
+            ])
         });
     };
 
@@ -1011,6 +1063,181 @@ export function bindSelect(statement, environment) {
         return condition;
     };
 
+    /* ### FROM ### */
+
+    // For each column of the rows of the FROM clause: its name, and the columns of tables that it comes from.
+    /** @type {Array<{name: string, sources: Array<ColumnSource>}>} */
+    const fromColumns = [];
+    // The columns of tables that decide which rows the subqueries of FROM return.
+    /** @type {Array<ColumnSource>} */
+    const innerRowSources = [];
+    /** @type {Array<BoundExpression>} */
+    const joinExpressions = [];
+    let relationCount = 0;
+
+    /**
+     * Names what a column of a subquery comes from, seen from this statement.
+     * @param {import('../core/lineage.js').LineageEdge} edge
+     * @param {string} name The name of the subquery.
+     * @returns {ColumnSource}
+     */
+    const throughSubquery = (edge, name) => ({ relation: edge.sourceRelation, column: edge.sourceColumn, role: edge.role, kind: edge.kind, hop: edge.hop + 1, via: [name, ...edge.via] });
+
+    /**
+     * @param {string} name
+     * @param {import('./bound.js').BoundSelect} inner
+     * @param {Identifier|null} alias
+     * @param {SourcePosition} position
+     * @returns {{relation: import('./bound.js').BoundRelation, scope: import('./scopes.js').Scope}}
+     */
+    const bindSubquery = (name, inner, alias, position) => {
+        const offset = fromColumns.length;
+        const shown = alias === null ? name : alias.name;
+        countRelations(1 + inner.relationCount, position);
+        inner.outputs.forEach((output) => {
+            fromColumns.push({ name: output.name, sources: output.lineage.map((edge) => throughSubquery(edge, shown)) });
+        });
+        inner.rowLineage.forEach((edge) => {
+            innerRowSources.push(throughSubquery(edge, shown));
+        });
+        return {
+            relation: { kind: 'subquery', name: shown, statement: inner, offset, width: inner.outputs.length },
+            scope: relationScope({ key: matchKey(shown), label: name === '' ? 'subquery' : `query "${name}"`, alias: alias === null ? null : alias.name }, inner.outputs, offset)
+        };
+    };
+
+    /**
+     * @param {number} count
+     * @param {SourcePosition} position
+     */
+    const countRelations = (count, position) => {
+        relationCount += count;
+        if (relationCount > MAX_RELATIONS) {
+            throw new TallykeetError(ERROR_CODES.RESOURCE_LIMIT, `The statement reads more than ${MAX_RELATIONS} tables and subqueries, once each name from WITH is replaced by its query.`,
+                { position, suggestion: 'Use the queries of WITH in fewer places, or split the statement.' });
+        }
+    };
+
+    /**
+     * Joins the scopes of two sides that name columns after USING.
+     * @param {import('../sql/syntax.js').JoinReference} node
+     * @param {ReadonlyArray<Identifier>} using
+     * @param {import('./scopes.js').Scope} left
+     * @param {import('./scopes.js').Scope} right
+     * @returns {{keys: Array<{left: BoundExpression, right: BoundExpression}>, scope: import('./scopes.js').Scope}}
+     */
+    const bindUsing = (node, using, left, right) => {
+        /** @type {Array<{left: BoundExpression, right: BoundExpression}>} */
+        const keys = [];
+        /** @type {Array<import('./scopes.js').ScopeColumn>} */
+        const merged = [];
+        /** @type {Set<import('./scopes.js').ScopeColumn>} */
+        const replaced = new Set();
+        for (const identifier of using) {
+            const sides = [left, right].map((side, index) => {
+                const column = findColumn(side, null, identifier);
+                if (column === undefined) {
+                    throw new TallykeetError(ERROR_CODES.UNKNOWN_COLUMN, `USING names the column "${identifier.name}", and the ${index === 0 ? 'left' : 'right'} side of the join has no such column.`,
+                        { position: identifier.position, suggestion: 'Write the condition with ON when the two columns have different names.' });
+                }
+                if (replaced.has(column)) {
+                    throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `USING names the column "${identifier.name}" twice.`, { position: identifier.position });
+                }
+                replaced.add(column);
+                return column;
+            });
+            const type = commonType(sides[0].expression.type, sides[1].expression.type);
+            if (type === null) {
+                throw typeMismatch(`USING cannot compare the column "${identifier.name}" of the type ${sides[0].expression.type.name} with one of the type ${sides[1].expression.type.name}.`, identifier.position,
+                    'Write the condition with ON, and convert one side with CAST.');
+            }
+            const [leftKey, rightKey] = sides.map((column) => convertTo(column.expression, type));
+            keys.push({ left: leftKey, right: rightKey });
+            // A row without a partner has its value on one side only.
+            merged.push({
+                name: sides[0].name,
+                relation: null,
+                expression: node.type === 'RIGHT' ? rightKey : node.type === 'FULL' ? { kind: 'coalesce', args: [withNullableColumns(leftKey), withNullableColumns(rightKey)], type } : leftKey
+            });
+        }
+        // The two columns stay reachable through the names of their tables, and an asterisk returns the joined column in their place.
+        const [leftRest, rightRest] = [left, right].map((side) => createScope(side.relations, side.columns.filter((column) => !replaced.has(column))));
+        const joined = joinScopes(node.type, leftRest, rightRest);
+        return { keys, scope: createScope(joined.relations, [...merged, ...joined.columns]) };
+    };
+
+    /**
+     * Binds a part of the FROM clause. Its columns follow the ones that are bound already.
+     * @param {import('../sql/syntax.js').FromItem} node
+     * @returns {{relation: import('./bound.js').BoundRelation, scope: import('./scopes.js').Scope}}
+     */
+    const bindFrom = (node) => {
+        const offset = fromColumns.length;
+        if (node.kind === 'table') {
+            const common = node.path.length === 1 ? commonTables.get(matchKey(node.path[0].name)) : undefined;
+            if (common !== undefined) {
+                return bindSubquery(common.name, common.statement, node.alias, node.position);
+            }
+            const entry = findRelation(node, environment.catalog);
+            countRelations(1, node.position);
+            entry.columns.forEach((column) => {
+                fromColumns.push({ name: column.name, sources: [{ relation: entry.name, column: column.name, role: LINEAGE_ROLES.VALUE, kind: LINEAGE_KINDS.COPY, hop: 1, via: [] }] });
+            });
+            const alias = node.alias === null ? null : node.alias.name;
+            return {
+                relation: { kind: 'table', entry, offset, width: entry.columns.length },
+                scope: relationScope({ key: matchKey(alias ?? entry.name), label: `table "${entry.name}"`, alias }, entry.columns, offset)
+            };
+        }
+        if (node.kind === 'subquery') {
+            return bindSubquery('', renameOutputs(bindQuery(node.query, environment, commonTables, notes), node.columns), node.alias, node.position);
+        }
+        const left = bindFrom(node.left);
+        const rightOffset = fromColumns.length;
+        const right = bindFrom(node.right);
+        for (const { key, label, alias } of right.scope.relations) {
+            if (key !== '' && left.scope.relations.some((relation) => relation.key === key)) {
+                throw new TallykeetError(ERROR_CODES.PARSE_ERROR, `The FROM clause calls two tables "${alias ?? key}". The second one is the ${label}.`,
+                    { position: node.right.position, suggestion: 'Give each table a name of its own with AS.' });
+            }
+        }
+        /** @type {{keys: Array<{left: BoundExpression, right: BoundExpression}>, rest: BoundExpression|null}} */
+        let condition = { keys: [], rest: null };
+        /** @type {import('./scopes.js').Scope} */
+        let joined;
+        if (node.using !== null) {
+            const using = bindUsing(node, node.using, left.scope, right.scope);
+            condition = { keys: using.keys, rest: null };
+            joined = using.scope;
+        } else {
+            if (node.on !== null) {
+                // The condition can name only the two sides of its own join, and no alias of the SELECT list.
+                condition = splitCondition(bindCondition(node.on, { clause: 'ON', visibleAliases: 0, aggregates: 'forbidden', scope: joinScopes('INNER', left.scope, right.scope) }), rightOffset);
+            }
+            joined = joinScopes(node.type, left.scope, right.scope);
+        }
+        condition.keys.forEach((key) => {
+            joinExpressions.push(key.left, key.right);
+        });
+        if (condition.rest !== null) {
+            joinExpressions.push(condition.rest);
+        }
+        return {
+            relation: { kind: 'join', type: node.type, left: left.relation, right: right.relation, ...condition, offset, width: fromColumns.length - offset },
+            scope: joined
+        };
+    };
+
+    // The clauses that follow name the columns of the whole FROM clause.
+    let scope = createScope([], []);
+    /** @type {import('./bound.js').BoundRelation|null} */
+    let from = null;
+    if (statement.from !== null) {
+        const bound = bindFrom(statement.from);
+        from = bound.relation;
+        scope = bound.scope;
+    }
+
     /* ### Clauses, in the order in which SQL applies them ### */
 
     const everyAlias = statement.items.length;
@@ -1026,22 +1253,20 @@ export function bindSelect(statement, environment) {
 
     // The label of an item is a name when it comes from an alias or a column. Otherwise it is the text of an
     // expression, which can hold a value from the statement and therefore never goes into an error message.
-    /** @type {Array<{name: string, labelIsName: boolean, expression: BoundExpression, position: SourcePosition}>} */
+    /** @type {Array<{name: string, labelIsName: boolean, fromStar: boolean, expression: BoundExpression, position: SourcePosition}>} */
     const items = [];
     statement.items.forEach((item, index) => {
         const node = item.expression;
         if (node.kind === 'star') {
-            if (relation === null) {
+            if (from === null) {
                 throw new TallykeetError(ERROR_CODES.PARSE_ERROR, 'An asterisk needs a table, and the statement has no FROM.', { position: node.position });
             }
             if (node.qualifier.length > 1) {
                 throw notImplemented('read a table through more than a schema name', { position: node.position });
             }
-            if (node.qualifier.length === 1) {
-                checkQualifier(node.qualifier[0]);
-            }
-            tableColumns.forEach((column, columnIndex) => {
-                items.push({ name: column.name, labelIsName: true, expression: { kind: 'column', index: columnIndex, type: column.type, nullable: column.nullable }, position: node.position });
+            const named = node.qualifier.length === 1 ? findQualifier(scope, node.qualifier[0]).columns : scope.columns;
+            named.forEach((column) => {
+                items.push({ name: column.name, labelIsName: true, fromStar: true, expression: column.expression, position: node.position });
             });
             return;
         }
@@ -1052,16 +1277,18 @@ export function bindSelect(statement, environment) {
         } else if (node.kind === 'column') {
             // A plain column keeps the name it has in the table. A reused alias keeps the name as written.
             const identifier = node.path[node.path.length - 1];
-            const columnIndex = findColumn(identifier.name, identifier.position);
-            name = columnIndex >= 0 ? tableColumns[columnIndex].name : identifier.name;
+            const column = findColumn(scope, node.path.length === 2 ? node.path[0] : null, identifier);
+            name = column === undefined ? identifier.name : column.name;
         }
-        items.push({ name, labelIsName: item.alias !== null || node.kind === 'column', expression, position: item.position });
+        items.push({ name, labelIsName: item.alias !== null || node.kind === 'column', fromStar: false, expression, position: item.position });
     });
     const seenNames = new Set();
     for (const item of items) {
         if (seenNames.has(item.name)) {
             throw notImplemented(item.labelIsName ? `return two columns that are both named "${item.name}"` : 'return two columns that have the same expression as their label',
-                { position: item.position, suggestion: 'Give each column a name of its own with AS.' });
+                { position: item.position, suggestion: item.fromStar
+                    ? 'List the columns in place of the asterisk, and give one of the two another name with AS.'
+                    : 'Give each column a name of its own with AS.' });
         }
         seenNames.add(item.name);
     }
@@ -1101,10 +1328,10 @@ export function bindSelect(statement, environment) {
         return { output: -1, expression: bindExpression(node, { clause: 'ORDER BY', visibleAliases: everyAlias, aggregates: 'allowed' }), ...placement };
     });
 
-    /* ### Lineage, from the expressions over the table ### */
+    /* ### Lineage, from the expressions over the rows of FROM ### */
 
     /**
-     * Lists the table columns an expression reads, each with the way it is used.
+     * Lists the columns of FROM that an expression reads, each with the way it is used.
      * @param {BoundExpression} expression
      * @param {boolean} inAggregate True inside the argument of an aggregate.
      * @param {boolean} inTest True inside the WHEN of a CASE, where a column decides and does not flow into the value.
@@ -1130,7 +1357,7 @@ export function bindSelect(statement, environment) {
 
     /**
      * @param {Array<BoundExpression|null>} expressions
-     * @returns {Array<number>} The table columns that the expressions read, each once.
+     * @returns {Array<number>} The columns of FROM that the expressions read, each once.
      */
     const columnsOf = (expressions) => {
         /** @type {Array<{column: number, inAggregate: boolean, inTest: boolean}>} */
@@ -1142,9 +1369,48 @@ export function bindSelect(statement, environment) {
         });
         return [...new Set(uses.map((use) => use.column))];
     };
-    const filterColumns = columnsOf([where, having]);
-    const groupColumns = columnsOf(keys);
-    const orderColumns = columnsOf(order.map((entry) => (entry.output >= 0 ? items[entry.output].expression : entry.expression)));
+
+    /**
+     * Names the columns of tables behind a column of FROM. A column of a subquery can come from several.
+     * @param {number} column
+     * @param {string} role
+     * @param {string} kind
+     * @returns {Array<ColumnSource>}
+     */
+    const sourcesOf = (column, role, kind) => fromColumns[column].sources.map((source) => (source.role === LINEAGE_ROLES.VALUE
+        ? { ...source, role, kind: KINDS_BY_CHANGE[Math.max(KINDS_BY_CHANGE.indexOf(kind), KINDS_BY_CHANGE.indexOf(source.kind))] }
+        : { ...source, role: role === LINEAGE_ROLES.VALUE ? source.role : role }));
+
+    // The columns that decide which rows the statement returns, and in which order.
+    const rowSources = [
+        ...columnsOf([where, having]).flatMap((column) => sourcesOf(column, LINEAGE_ROLES.FILTER, LINEAGE_KINDS.EXPRESSION)),
+        ...columnsOf(keys).flatMap((column) => sourcesOf(column, LINEAGE_ROLES.GROUP, LINEAGE_KINDS.EXPRESSION)),
+        ...columnsOf(order.map((entry) => (entry.output >= 0 ? items[entry.output].expression : entry.expression)))
+            .flatMap((column) => sourcesOf(column, LINEAGE_ROLES.ORDER, LINEAGE_KINDS.EXPRESSION)),
+        ...columnsOf(joinExpressions).flatMap((column) => sourcesOf(column, LINEAGE_ROLES.JOIN, LINEAGE_KINDS.EXPRESSION)),
+        ...innerRowSources
+    ];
+
+    /**
+     * Writes each source once as an edge to an output column.
+     * @param {ReadonlyArray<ColumnSource>} sources
+     * @param {string} column The name of the output column.
+     * @param {number} ordinal Position of the output column, starting at 1.
+     * @returns {Array<import('../core/lineage.js').LineageEdge>}
+     */
+    const edgesTo = (sources, column, ordinal) => {
+        /** @type {Array<import('../core/lineage.js').LineageEdge>} */
+        const edges = [];
+        const seen = new Set();
+        for (const source of sources) {
+            const key = JSON.stringify([source.relation, source.column, source.role, source.via]);
+            if (!seen.has(key)) {
+                seen.add(key);
+                edges.push({ relation: '', column, ordinal, sourceRelation: source.relation, sourceColumn: source.column, role: source.role, kind: source.kind, hop: source.hop, via: source.via });
+            }
+        }
+        return edges;
+    };
 
     /**
      * Records where one result column comes from.
@@ -1153,31 +1419,14 @@ export function bindSelect(statement, environment) {
      * @returns {Array<import('../core/lineage.js').LineageEdge>}
      */
     const lineageOf = (item, ordinal) => {
-        /** @type {Array<import('../core/lineage.js').LineageEdge>} */
-        const edges = [];
-        const seen = new Set();
-        /**
-         * @param {number} column
-         * @param {string} role
-         * @param {string} kind
-         */
-        const addEdge = (column, role, kind) => {
-            if (!seen.has(`${column} ${role}`)) {
-                seen.add(`${column} ${role}`);
-                edges.push({ relation: '', column: item.name, ordinal, sourceRelation: tableLabel, sourceColumn: tableColumns[column].name, role, kind, hop: 1, via: [] });
-            }
-        };
         /** @type {Array<{column: number, inAggregate: boolean, inTest: boolean}>} */
         const uses = [];
         collectUses(item.expression, false, false, uses);
-        for (const use of uses) {
-            const kind = item.expression.kind === 'column' ? LINEAGE_KINDS.COPY : use.inAggregate ? LINEAGE_KINDS.AGGREGATE : LINEAGE_KINDS.EXPRESSION;
-            addEdge(use.column, use.inTest ? LINEAGE_ROLES.CONDITION : LINEAGE_ROLES.VALUE, kind);
-        }
-        filterColumns.forEach((column) => addEdge(column, LINEAGE_ROLES.FILTER, LINEAGE_KINDS.EXPRESSION));
-        groupColumns.forEach((column) => addEdge(column, LINEAGE_ROLES.GROUP, LINEAGE_KINDS.EXPRESSION));
-        orderColumns.forEach((column) => addEdge(column, LINEAGE_ROLES.ORDER, LINEAGE_KINDS.EXPRESSION));
-        return edges;
+        return edgesTo([
+            ...uses.flatMap((use) => sourcesOf(use.column, use.inTest ? LINEAGE_ROLES.CONDITION : LINEAGE_ROLES.VALUE,
+                item.expression.kind === 'column' ? LINEAGE_KINDS.COPY : use.inAggregate ? LINEAGE_KINDS.AGGREGATE : LINEAGE_KINDS.EXPRESSION)),
+            ...rowSources
+        ], item.name, ordinal);
     };
     const lineages = items.map((item, index) => lineageOf(item, index + 1));
 
@@ -1187,7 +1436,7 @@ export function bindSelect(statement, environment) {
     const keyIndexes = new Map(keys.map((key, index) => [fingerprint(key), index]));
 
     /**
-     * Rewrites an expression over the table as an expression over the grouped rows, which
+     * Rewrites an expression over the rows of FROM as an expression over the grouped rows, which
      * hold one column for each GROUP BY expression and then one for each aggregate call.
      * @param {BoundExpression} expression
      * @param {SourcePosition} position Position of the clause item, for the error message.
@@ -1203,8 +1452,8 @@ export function bindSelect(statement, environment) {
             return { kind: 'column', index: keys.length + expression.index, type: expression.type, nullable: aggregateCalls[expression.index].nullable };
         }
         if (expression.kind === 'column') {
-            throw groupingError(`The column "${tableColumns[expression.index].name}" has to appear in GROUP BY or inside an aggregate, because the statement groups its rows.`, position,
-                `Add "${tableColumns[expression.index].name}" to GROUP BY, or wrap it in an aggregate such as MAX.`);
+            throw groupingError(`The column "${fromColumns[expression.index].name}" has to appear in GROUP BY or inside an aggregate, because the statement groups its rows.`, position,
+                `Add "${fromColumns[expression.index].name}" to GROUP BY, or wrap it in an aggregate such as MAX.`);
         }
         return mapChildren(expression, (child) => overGroups(child, position));
     };
@@ -1221,7 +1470,7 @@ export function bindSelect(statement, environment) {
         return sameAsOutput >= 0 ? { ...entry, output: sameAsOutput, expression: null } : { ...entry, expression };
     });
 
-    /* ### Row limits and notes ### */
+    /* ### Row limits ### */
 
     /**
      * @param {import('../sql/syntax.js').SelectStatement['limit']} node
@@ -1247,28 +1496,8 @@ export function bindSelect(statement, environment) {
         return count;
     };
 
-    /** @type {Array<import('../core/diagnostics.js').Diagnostic>} */
-    const diagnostics = [];
-    if (aliasUses > 0) {
-        diagnostics.push({
-            code: DIAGNOSTIC_CODES.ALIAS_REUSE,
-            severity: DIAGNOSTIC_SEVERITIES.INFORMATION,
-            count: aliasUses,
-            message: 'The statement uses a SELECT alias in WHERE, GROUP BY, HAVING, or a later SELECT item. SQL Server rejects that, and PostgreSQL and Oracle accept it in at most some of those places.'
-        });
-    }
-    for (const name of [...experimentalFunctions].sort()) {
-        diagnostics.push({
-            code: DIAGNOSTIC_CODES.EXPERIMENTAL_FUNCTION,
-            severity: DIAGNOSTIC_SEVERITIES.WARNING,
-            count: 1,
-            function: name,
-            message: `The statement uses the function ${name}, which is experimental. No statistician has reviewed its method, and it has not been validated for research conclusions or clinical decisions. Read its method sheet before you rely on the result.`
-        });
-    }
-
     return {
-        relation,
+        from,
         where,
         aggregate: groups ? { keys, calls: aggregateCalls } : null,
         having: finalHaving,
@@ -1276,6 +1505,8 @@ export function bindSelect(statement, environment) {
         order: finalOrder,
         limit: rowCountOf(statement.limit, 'LIMIT'),
         offset: rowCountOf(statement.offset, 'OFFSET') ?? 0,
-        diagnostics
+        rowLineage: edgesTo(rowSources, '', 0),
+        relationCount,
+        diagnostics: []
     };
 }

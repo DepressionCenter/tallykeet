@@ -2,7 +2,7 @@
 // tests/engine/database.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Tests the parts of the Database class that have behavior: its options, its close method, and the errors of the methods that are not built yet.
 // Notes: See README file for documentation and full license information.
 //
@@ -101,6 +101,6 @@ test('every method that is not built yet throws an error with the code NOT_IMPLE
     for (const call of calls) {
         assert.throws(call, check);
     }
-    assert.throws(() => database.querySync(`SELECT '${secret}' FROM a JOIN b ON 1 = 1`), check);
+    assert.throws(() => database.querySync(`SELECT '${secret}' FROM a NATURAL JOIN b`), check);
     await assert.rejects(database.query(`SELECT CAST('${secret}' AS INTEGER)`), check);
 });

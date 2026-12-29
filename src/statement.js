@@ -2,7 +2,7 @@
 // src/statement.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Turns the text of one statement into a plan that is ready to run.
 // Notes: See README file for documentation and full license information.
 //
@@ -26,6 +26,7 @@ import { BIGINT, BOOLEAN, INTEGER, TEXT } from './core/type-rules.js';
 import { SQL_TYPES } from './core/types.js';
 import { FUNCTION_KINDS } from './core/functions.js';
 import { BINDER_FUNCTIONS, bindSelect, findRelation } from './plan/binder.js';
+import { tablesRead } from './plan/bound.js';
 import { bindParameters } from './plan/parameters.js';
 import { planSelect } from './plan/planner.js';
 import { createListing } from './sources/listing.js';
@@ -134,7 +135,7 @@ function listColumns(columns) {
  */
 function selectAll(relation) {
     return {
-        relation,
+        from: { kind: 'table', entry: relation, offset: 0, width: relation.columns.length },
         where: null,
         aggregate: null,
         having: null,
@@ -142,6 +143,8 @@ function selectAll(relation) {
         order: [],
         limit: null,
         offset: 0,
+        rowLineage: [],
+        relationCount: 1,
         diagnostics: []
     };
 }
@@ -158,12 +161,12 @@ function bindStatement(statement, environment) {
     switch (statement.kind) {
         case 'select': {
             const bound = bindSelect(statement, environment);
-            return { bound, relations: bound.relation === null ? [] : [bound.relation.name] };
+            return { bound, relations: [...tablesRead(bound)].sort(byName) };
         }
         case 'show':
             return listed(statement.subject === 'tables' ? listTables(environment) : listFunctions(environment));
         case 'describe':
-            return listed(listColumns('kind' in statement.target
+            return listed(listColumns(statement.target.kind === 'select'
                 ? bindSelect(statement.target, environment).outputs
                 : findRelation(statement.target, environment.catalog).columns));
         default: {

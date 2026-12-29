@@ -2,7 +2,7 @@
 // src/plan/bound.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Describes the bound form of a statement, in which every name is resolved and every expression has a type.
 // Notes: See README file for documentation and full license information.
 //
@@ -214,13 +214,55 @@ import { SQL_TYPES } from '../core/types.js';
  */
 
 /**
+ * How a join treats a row without a partner. INNER drops it, LEFT keeps the rows of the left side, RIGHT those of the
+ * right side, and FULL those of both. CROSS pairs every row with every row.
+ * @typedef {'INNER'|'LEFT'|'RIGHT'|'FULL'|'CROSS'} JoinType
+ */
+
+/**
+ * The place of a part of FROM in the rows that the whole FROM clause gives.
+ * @typedef {object} ColumnRange
+ * @property {number} offset Position of its first column.
+ * @property {number} width How many columns it has.
+ */
+
+/**
+ * @typedef {object} BoundTableFields
+ * @property {'table'} kind
+ * @property {import('../core/catalog.js').RelationEntry} entry The table, at the revision the statement was bound against.
+ */
+
+/**
+ * @typedef {object} BoundSubqueryFields
+ * @property {'subquery'} kind
+ * @property {string} name The name that the statement gives it, or an empty text.
+ * @property {BoundSelect} statement
+ */
+
+/**
+ * Two parts of FROM joined into one. The expressions read the rows of the whole FROM clause.
+ * @typedef {object} BoundJoinFields
+ * @property {'join'} kind
+ * @property {JoinType} type
+ * @property {BoundRelation} left
+ * @property {BoundRelation} right
+ * @property {Array<{left: BoundExpression, right: BoundExpression}>} keys The equalities between the two sides. Two rows are a pair only when every one is true.
+ * @property {BoundExpression|null} rest The rest of the condition, or null. It is computed only for pairs of rows whose keys are equal.
+ */
+
+/**
+ * @typedef {(BoundTableFields & ColumnRange)|(BoundSubqueryFields & ColumnRange)|(BoundJoinFields & ColumnRange)} BoundRelation
+ */
+
+/**
  * A bound SELECT statement.
  *
- * Before grouping, a column index is a position in the table's list of columns. In a
+ * Before grouping, a column index is a position in the rows that the FROM clause gives: the columns of
+ * each table and each subquery, in the order in which the statement names them. In a
  * statement that groups, the outputs, the HAVING condition, and the sort keys read the
  * grouped rows instead: first one column for each GROUP BY expression, then one for each aggregate call.
  * @typedef {object} BoundSelect
- * @property {import('../core/catalog.js').RelationEntry|null} relation The table, at the revision the statement was bound against, or null without FROM.
+ * @property {BoundRelation|null} from Null for a statement without FROM.
  * @property {BoundExpression|null} where
  * @property {{keys: Array<BoundExpression>, calls: Array<BoundAggregateCall>}|null} aggregate Null for a statement that does not group.
  * @property {BoundExpression|null} having
@@ -228,8 +270,44 @@ import { SQL_TYPES } from '../core/types.js';
  * @property {Array<BoundOrder>} order
  * @property {number|null} limit The most rows to return, or null for no limit.
  * @property {number} offset Rows to skip before the first one returned.
- * @property {Array<import('../core/diagnostics.js').Diagnostic>} diagnostics Notes that the binder found without reading data.
+ * @property {Array<import('../core/lineage.js').LineageEdge>} rowLineage The columns that decide which rows the statement returns and
+ *     in which order. The lineage of every output holds them too. The names of the output are empty.
+ * @property {number} relationCount How many tables and subqueries the statement reads, those of its subqueries included.
+ * @property {Array<import('../core/diagnostics.js').Diagnostic>} diagnostics Notes that the binder found without reading data. A subquery
+ *     holds none, because the statement around it holds its notes.
  */
+
+/**
+ * Lists the tables whose rows a statement reads.
+ * @param {BoundSelect} statement
+ * @returns {Set<string>} The names, also of the tables that only a subquery reads.
+ */
+export function tablesRead(statement) {
+    /** @type {Set<string>} */
+    const names = new Set();
+    /** @param {BoundRelation} relation */
+    const visit = (relation) => {
+        if (relation.kind === 'table') {
+            names.add(relation.entry.name);
+        } else if (relation.kind === 'join') {
+            visit(relation.left);
+            visit(relation.right);
+        } else {
+            visitStatement(relation.statement);
+        }
+    };
+    // A query of WITH that is used twice is one object, so each statement is visited once.
+    /** @type {Set<BoundSelect>} */
+    const visited = new Set();
+    const visitStatement = (/** @type {BoundSelect} */ inner) => {
+        if (!visited.has(inner) && inner.from !== null) {
+            visited.add(inner);
+            visit(inner.from);
+        }
+    };
+    visitStatement(statement);
+    return names;
+}
 
 /**
  * Lists the expressions directly inside an expression.

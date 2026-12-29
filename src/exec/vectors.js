@@ -2,7 +2,7 @@
 // src/exec/vectors.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Creates, slices, gathers, and joins column vectors and their validity bitmaps.
 // Notes: See README file for documentation and full license information.
 //
@@ -209,6 +209,28 @@ export function gather(vector, indexes, count) {
             if (isValid(vector.validity, indexes[row])) {
                 setValid(validity, row);
             }
+        }
+    }
+    return makeVector(vector.type, values, validity, count);
+}
+
+/**
+ * Copies chosen rows of a vector into a new vector, with NULL where no row is chosen.
+ * @param {ColumnVector} vector
+ * @param {Int32Array} indexes The rows to copy, in the order of the result. The number -1 gives NULL.
+ * @param {number} count How many entries of indexes to use.
+ * @returns {ColumnVector}
+ */
+export function gatherOrNull(vector, indexes, count) {
+    const values = allocateValues(vector.type, count);
+    const validity = createValidity(count, false);
+    const source = /** @type {ArrayLike<number|string>} */ (vector.values);
+    const target = /** @type {Array<number|string>} */ (/** @type {unknown} */ (values));
+    for (let row = 0; row < count; row += 1) {
+        const index = indexes[row];
+        if (index >= 0 && isValid(vector.validity, index)) {
+            target[row] = source[index];
+            setValid(validity, row);
         }
     }
     return makeVector(vector.type, values, validity, count);
