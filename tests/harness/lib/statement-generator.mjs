@@ -120,9 +120,10 @@ export function createSideRows(seed, rowCount) {
 /**
  * Creates a writer of statements over the table of createEdgeRows, registered as "m".
  * @param {number} seed
- * @param {{joins?: boolean, queries?: boolean, windows?: boolean}} [options] With joins, the statements also read the table of createSideRows, registered as "s".
+ * @param {{joins?: boolean, queries?: boolean, windows?: boolean, source?: string}} [options] With joins, the statements also read the table of createSideRows, registered as "s".
  *     With queries, they read it too, and they hold subqueries in expressions, DISTINCT, UNION, and equalities between two tables in WHERE.
  *     With windows, they also use window functions.
+ *     The source is what stands after FROM in a statement without joins, such as "o AS m" for a view or a stored table with the columns of "m".
  * @returns {() => string} Returns the next statement.
  */
 export function createStatementGenerator(seed, options = {}) {
@@ -388,7 +389,7 @@ export function createStatementGenerator(seed, options = {}) {
     const relations = () => {
         readsSide = false;
         if (options.joins !== true && (options.queries !== true || chance(0.4))) {
-            return { from: 'FROM m', identifiers: ['id'] };
+            return { from: `FROM ${options.source ?? 'm'}`, identifiers: ['id'] };
         }
         if (chance(0.15)) {
             // A subquery alone, with a query of WITH behind it or without one.

@@ -120,6 +120,7 @@ export function createResultCollector(columns, context, maxRows) {
                 columns,
                 rowCount,
                 diagnostics,
+                change: null,
                 toRows() {
                     /** @type {Array<Record<string, unknown>>} */
                     const rows = new Array(rowCount);

@@ -22,10 +22,12 @@
 
 import { ERROR_CODES, TallykeetError } from './core/errors.js';
 import { matchKey } from './core/names.js';
+import { planChange } from './catalog/changes.js';
+import { noRowsOperator } from './exec/stored-rows.js';
 import { BIGINT, BOOLEAN, INTEGER, TEXT, typeText } from './core/type-rules.js';
 import { SQL_TYPES } from './core/types.js';
 import { FUNCTION_KINDS } from './core/functions.js';
-import { BINDER_FUNCTIONS, bindSelect, findRelation } from './plan/binder.js';
+import { BINDER_FUNCTIONS, bindSelect, columnsNow, findRelation } from './plan/binder.js';
 import { tablesRead } from './plan/bound.js';
 import { optimizeQuery } from './plan/optimizer.js';
 import { bindParameters } from './plan/parameters.js';
@@ -43,7 +45,9 @@ import { parseStatement } from './sql/parser.js';
  * @property {Array<import('./database.js').ResultColumn>} columns The columns of the result, with their lineage.
  * @property {Array<import('./core/diagnostics.js').Diagnostic>} diagnostics Notes that were found without reading data.
  * @property {import('./plan/planner.js').PlanNode} tree A description of the plan.
- * @property {Array<string>} relations The names of the relations whose rows the statement reads, sorted.
+ * @property {Array<string>} relations The names of the tables and views that the statement reads at every level, sorted.
+ * @property {Array<string>} baseSources The names of the tables among them, sorted.
+ * @property {import('./catalog/changes.js').PlannedChange|null} change What the statement changes in the session, or null for a statement that returns rows.
  */
 
 /**
@@ -155,26 +159,37 @@ function selectAll(relation) {
 }
 
 /**
- * Binds a statement of any kind. A statement that lists something becomes a SELECT over a small table that holds the list.
- * @param {import('./sql/syntax.js').Statement} statement
+ * Lists what a statement reads.
+ * @param {BoundQuery} bound
+ * @returns {{relations: Array<string>, baseSources: Array<string>}}
+ */
+function relationsOf(bound) {
+    /** @type {Set<string>} */
+    const views = new Set();
+    const tables = tablesRead(bound, views);
+    return { relations: [...tables, ...views].sort(byName), baseSources: [...tables].sort(byName) };
+}
+
+/**
+ * Binds a statement that returns rows. A statement that lists something becomes a SELECT over a small table that holds the list.
+ * @param {Exclude<import('./sql/syntax.js').Statement, import('./sql/syntax.js').CreateStatement|import('./sql/syntax.js').DropStatement>} statement
  * @param {BindEnvironment} environment
  * @param {ReadonlyArray<import('./plan/optimizer.js').RewriteRule>|undefined} rules The rules of the optimizer, for the plan that EXPLAIN shows.
- * @returns {{bound: BoundQuery, relations: Array<string>}} The statement, and the names of the relations whose rows it reads.
+ * @returns {{bound: BoundQuery, relations: Array<string>, baseSources: Array<string>}} The statement, and the names of what it reads.
  */
 function bindStatement(statement, environment, rules) {
-    /** @type {(listing: import('./core/catalog.js').RelationEntry) => {bound: BoundQuery, relations: Array<string>}} */
-    const listed = (listing) => ({ bound: selectAll(listing), relations: [] });
+    const listed = (/** @type {import('./core/catalog.js').RelationEntry} */ listing) => ({ bound: selectAll(listing), relations: [], baseSources: [] });
     switch (statement.kind) {
         case 'select':
         case 'setOperation': {
             const bound = bindSelect(statement, environment);
-            return { bound, relations: [...tablesRead(bound)].sort(byName) };
+            return { bound, ...relationsOf(bound) };
         }
         case 'show':
             return listed(statement.subject === 'tables' ? listTables(environment) : listFunctions(environment));
         case 'describe':
             return listed(listColumns(statement.target.kind === 'table'
-                ? findRelation(statement.target, environment.catalog).columns
+                ? columnsNow(findRelation(statement.target, environment.catalog), environment, statement.target.position)
                 : bindSelect(statement.target, environment).outputs));
         default: {
             const lines = planLines(planStatement(optimizeQuery(bindSelect(statement.statement, environment), rules)).tree);
@@ -184,7 +199,7 @@ function bindStatement(statement, environment, rules) {
 }
 
 /**
- * Parses, binds, rewrites, and plans one statement. It reads no rows of a table.
+ * Parses, binds, rewrites, and plans one statement. It reads no rows of a table and changes nothing.
  * @param {unknown} sql One SQL statement.
  * @param {unknown} params The values of the parameters of the statement.
  * @param {BindEnvironment} environment The catalog and the functions of the session.
@@ -199,7 +214,21 @@ export function prepareStatement(sql, params, environment, rules) {
         throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'A statement must be text, such as "SELECT 1 AS one".');
     }
     const { statement, parameters } = parseStatement(sql);
-    const { bound, relations } = bindStatement(statement, { ...environment, parameters: bindParameters(parameters, params) }, rules);
+    const bindEnvironment = { ...environment, parameters: bindParameters(parameters, params) };
+    if (statement.kind === 'create' || statement.kind === 'drop') {
+        const change = planChange(statement, bindEnvironment);
+        // A view stores its query and no rows, so its query is planned only to show it.
+        const plan = change.query === null ? null : planStatement(optimizeQuery(change.query, rules));
+        return {
+            root: plan === null || change.columns === null ? noRowsOperator() : plan.root,
+            columns: [],
+            diagnostics: change.query === null ? [] : change.query.diagnostics,
+            tree: { step: change.step, detail: `"${change.name}"`, inputs: plan === null ? [] : [plan.tree] },
+            ...(change.query === null ? { relations: [], baseSources: [] } : relationsOf(change.query)),
+            change
+        };
+    }
+    const { bound, relations, baseSources } = bindStatement(statement, bindEnvironment, rules);
     const { root, tree } = planStatement(optimizeQuery(bound, rules));
     const columns = bound.outputs.map((output, index) => ({
         position: index + 1,
@@ -208,5 +237,5 @@ export function prepareStatement(sql, params, environment, rules) {
         nullable: output.nullable,
         lineage: output.lineage
     }));
-    return { root, columns, diagnostics: bound.diagnostics, tree, relations };
+    return { root, columns, diagnostics: bound.diagnostics, tree, relations, baseSources, change: null };
 }

@@ -2,7 +2,7 @@
 // src/core/catalog.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-29
 // Summary: Describes the entries of the catalog: tables, views, materialized views, saved queries, and remote relations.
 // Notes: See README file for documentation and full license information.
 //
@@ -19,6 +19,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+
+import { matchKey } from './names.js';
 
 /**
  * Kinds of relation. A relation is anything a query can name in FROM.
@@ -47,6 +49,17 @@ export const SAVED_QUERY_STATES = Object.freeze({
 export const DEFAULT_SCHEMA = 'main';
 
 /**
+ * Builds the text under which a relation is found. Two names give the same text when they differ in letter case only.
+ * @param {string} name
+ * @param {string} [schema] Defaults to DEFAULT_SCHEMA.
+ * @returns {string}
+ */
+export function relationKey(name, schema = DEFAULT_SCHEMA) {
+    // The separator cannot be part of a name that a person types.
+    return `${matchKey(schema)}\u0000${matchKey(name)}`;
+}
+
+/**
  * A column of a relation, as the catalog records it.
  * @typedef {object} ColumnDefinition
  * @property {string} name The name as written when the column was defined. Names are matched without regard to letter case.
@@ -54,6 +67,14 @@ export const DEFAULT_SCHEMA = 'main';
  * @property {boolean} nullable False only when no row can be NULL.
  * @property {string} [comment] A description for people. It follows a column through lineage only when the column is copied unchanged.
  * @property {Record<string, unknown>} [properties] Facts the host attached, such as a unit, a display format, or a list of allowed values.
+ */
+
+/**
+ * A relation that the query of a view names, as it was when the view was created.
+ * @typedef {object} RelationRead
+ * @property {string} schema
+ * @property {string} name
+ * @property {Array<string>} columns The names of all its columns, in order. An asterisk in the view stands for these.
  */
 
 /**
@@ -68,6 +89,8 @@ export const DEFAULT_SCHEMA = 'main';
  * @property {string} [comment] A description for people.
  * @property {Record<string, unknown>} [properties] Facts the host attached.
  * @property {string} [definition] The SQL text of a view, a materialized view, or a saved query.
+ * @property {Array<RelationRead>} [reads] For a view: each relation that its query names. A view inside the view is listed, and what that view reads is not.
+ * @property {boolean} [createdBySql] True for a relation that an SQL statement created. Only such a relation can be replaced or dropped with SQL.
  * @property {string} [profile] The dialect profile the definition was written under.
  * @property {string} [state] For a saved query: one of SAVED_QUERY_STATES.
  * @property {string} [stateReason] For a broken saved query: a sentence that names the missing object.

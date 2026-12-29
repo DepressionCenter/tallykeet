@@ -2,7 +2,7 @@
 // src/catalog/memory-catalog.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-29
 // Summary: Keeps the relations of one session in memory and finds them by name without regard to letter case.
 // Notes: See README file for documentation and full license information.
 //
@@ -21,21 +21,10 @@
 // limitations under the License.
 
 
-import { DEFAULT_SCHEMA } from '../core/catalog.js';
+import { DEFAULT_SCHEMA, relationKey } from '../core/catalog.js';
 import { matchKey } from '../core/names.js';
 
 /** @typedef {import('../core/catalog.js').RelationEntry} RelationEntry */
-
-/**
- * Builds the key under which a relation is stored.
- * @param {string} name
- * @param {string} schema
- * @returns {string}
- */
-function keyOf(name, schema) {
-    // The separator cannot be part of a name that a person types.
-    return `${matchKey(schema)}\u0000${matchKey(name)}`;
-}
 
 /**
  * Creates an empty catalog.
@@ -46,7 +35,7 @@ export function createCatalog() {
     const relations = new Map();
     return {
         get(name, schema = DEFAULT_SCHEMA) {
-            return relations.get(keyOf(name, schema));
+            return relations.get(relationKey(name, schema));
         },
         list(options = {}) {
             const wantedSchema = options.schema === undefined ? null : matchKey(options.schema);
@@ -54,10 +43,10 @@ export function createCatalog() {
                 (wantedSchema === null || matchKey(entry.schema) === wantedSchema) && (options.includeHidden === true || !entry.hidden));
         },
         put(entry) {
-            relations.set(keyOf(entry.name, entry.schema), entry);
+            relations.set(relationKey(entry.name, entry.schema), entry);
         },
         remove(name, schema = DEFAULT_SCHEMA) {
-            return relations.delete(keyOf(name, schema));
+            return relations.delete(relationKey(name, schema));
         }
     };
 }

@@ -2,7 +2,7 @@
 // src/core/errors.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-29
 // Summary: Defines the error class, the error categories, and the stable error codes that every part of the engine uses.
 // Notes: See README file for documentation and full license information.
 //
@@ -35,6 +35,7 @@ export const ERROR_CATEGORIES = Object.freeze({
     RESOURCE: 'resource limit',
     SOURCE: 'source error',
     CANCELLED: 'cancelled',
+    CATALOG: 'conflict with an object of the session',
     USAGE: 'incorrect use of the interface',
     ADDIN: 'add-in error',
     INTERNAL: 'defect in the engine'
@@ -70,6 +71,10 @@ export const ERROR_CODES = Object.freeze({
     RESOURCE_LIMIT: Object.freeze({ code: 'TK5001', category: ERROR_CATEGORIES.RESOURCE }),
     SOURCE_CHANGED: Object.freeze({ code: 'TK6001', category: ERROR_CATEGORIES.SOURCE }),
     SOURCE_FAILED: Object.freeze({ code: 'TK6002', category: ERROR_CATEGORIES.SOURCE }),
+    RELATION_EXISTS: Object.freeze({ code: 'TK6003', category: ERROR_CATEGORIES.CATALOG }),
+    WRONG_RELATION_KIND: Object.freeze({ code: 'TK6004', category: ERROR_CATEGORIES.CATALOG }),
+    RELATION_PROTECTED: Object.freeze({ code: 'TK6005', category: ERROR_CATEGORIES.CATALOG }),
+    VIEW_DEPENDENCY: Object.freeze({ code: 'TK6006', category: ERROR_CATEGORIES.CATALOG }),
     INVALID_ARGUMENT: Object.freeze({ code: 'TK7001', category: ERROR_CATEGORIES.USAGE }),
     ADDIN_REJECTED: Object.freeze({ code: 'TK7002', category: ERROR_CATEGORIES.ADDIN }),
     CAPABILITY_NOT_GRANTED: Object.freeze({ code: 'TK7003', category: ERROR_CATEGORIES.ADDIN }),

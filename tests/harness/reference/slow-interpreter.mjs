@@ -866,12 +866,38 @@ function runBound(statement, recordsOf) {
 }
 
 /**
+ * Applies a statement that changes the session. A table keeps the rows that its query gives at that moment, and a view
+ * keeps the text of its query, which the binder reads again for each statement. No rule about names or views is checked.
+ * @param {import('../../../src/sql/syntax.js').CreateStatement|import('../../../src/sql/syntax.js').DropStatement} statement
+ * @param {import('../../../src/plan/binder.js').BindEnvironment} environment
+ * @param {Map<string, ReadonlyArray<Record<string, unknown>>>} recordsOf The rows of each table, by table name.
+ * @returns {void}
+ */
+function applyChange(statement, environment, recordsOf) {
+    const { name } = statement.path[statement.path.length - 1];
+    if (statement.kind === 'drop') {
+        environment.catalog.remove(name);
+        return;
+    }
+    const query = bindSelect(statement.query, environment);
+    const columns = query.outputs.map((output) => ({ name: output.name, type: output.type, nullable: output.nullable }));
+    const entry = { schema: DEFAULT_SCHEMA, name, columns, revision: 1, hidden: false };
+    if (statement.object === 'view') {
+        environment.catalog.put({ ...entry, kind: RELATION_KINDS.VIEW, definition: statement.queryText, reads: query.reads });
+        return;
+    }
+    const rows = queryRows(query, { zeroDivisors: 0, tiedRows: 0, recordsOf, answers: new Map() });
+    environment.catalog.put({ ...entry, kind: RELATION_KINDS.TABLE });
+    recordsOf.set(name, rows.map((values) => Object.fromEntries(values.map((value, index) => [columns[index].name, value]))));
+}
+
+/**
  * Runs one query over tables that are arrays of plain objects.
  * @param {string} sql One statement.
  * @param {Record<string, ReadonlyArray<Record<string, unknown>>>} tables The rows of each table, by table name.
  * @param {Array<unknown>|Record<string, unknown>} [params] The values of the parameters of the statement.
- * @param {{timeZone?: string, weekStart?: number, clock?: {now: () => number}}} [options] The options of a Database that change what a
- *     statement answers. The first day of a week is a number from 0 for Sunday.
+ * @param {{timeZone?: string, weekStart?: number, clock?: {now: () => number}, before?: Array<string>}} [options] The options of a Database that change what a
+ *     statement answers. The first day of a week is a number from 0 for Sunday. The statements in "before" create and drop tables and views first.
  * @returns {SlowResult}
  * @throws {TallykeetError} For everything the parser and the binder of the engine refuse, with the
  *     same code as the engine, and with the code NUMERIC_OVERFLOW for a whole number outside its range.
@@ -894,16 +920,19 @@ export function runSlowly(sql, tables, params, options = {}) {
         });
         recordsOf.set(name, records);
     }
-    const parsed = parseStatement(sql);
     const started = (options.clock ?? Date).now() * 1000;
-    const statement = bindSelect(parsed.statement, {
+    const environment = {
         catalog,
         functions: createFunctionRegistry(BUILT_IN_FUNCTIONS),
-        parameters: bindParameters(parsed.parameters, params),
         timeZone: createTimeZone(options.timeZone ?? 'UTC'),
         weekStart: options.weekStart ?? 0,
         now: () => started
-    });
+    };
+    for (const change of options.before ?? []) {
+        applyChange(/** @type {any} */ (parseStatement(change).statement), environment, recordsOf);
+    }
+    const parsed = parseStatement(sql);
+    const statement = bindSelect(/** @type {any} */ (parsed.statement), { ...environment, parameters: bindParameters(parsed.parameters, params) });
     return runBound(statement, recordsOf);
 }
 

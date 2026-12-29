@@ -2,7 +2,7 @@
 // tests/engine/fixtures.test.mjs
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-28
-// Last Modified: 2026-12-28
+// Last Modified: 2026-12-29
 // Summary: Runs every fixture file under tests/fixtures against the engine and compares the results with the expected values of the file.
 // Notes: See README file for documentation and full license information.
 //
@@ -74,6 +74,10 @@ function runCase(database, entry, place) {
         assert.fail(`${place} did not fail, and the file expects the error ${entry.expectedError}.`);
     }
     const result = database.querySync(entry.sql);
+    // A statement that changes the session has no rows, and its case can say how many rows it stored.
+    if (entry.storedRows !== undefined) {
+        assert.equal(result.change?.rowCount, entry.storedRows, `${place} stored another number of rows.`);
+    }
     assert.deepEqual(result.columns.map((column) => column.name), entry.columns, `${place} returned other columns.`);
     const rows = result.toRows().map((row) => entry.columns.map((/** @type {string} */ column) => row[column]));
     assert.equal(rows.length, entry.expected.length, `${place} returned ${rows.length} rows, and the file expects ${entry.expected.length}.`);

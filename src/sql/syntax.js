@@ -375,7 +375,29 @@
  */
 
 /**
- * @typedef {QueryExpression|ShowStatement|DescribeStatement|ExplainStatement} Statement
+ * CREATE TABLE or CREATE VIEW with AS and a query.
+ * @typedef {object} CreateStatement
+ * @property {'create'} kind
+ * @property {'table'|'view'} object
+ * @property {boolean} orReplace True for CREATE OR REPLACE.
+ * @property {Array<Identifier>} path The name, with a schema name before it when one was written.
+ * @property {QueryExpression} query
+ * @property {string} queryText The query as the person wrote it.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * DROP TABLE or DROP VIEW.
+ * @typedef {object} DropStatement
+ * @property {'drop'} kind
+ * @property {'table'|'view'} object
+ * @property {boolean} ifExists True when a missing object is no error.
+ * @property {Array<Identifier>} path The name, with a schema name before it when one was written.
+ * @property {SourcePosition} position
+ */
+
+/**
+ * @typedef {QueryExpression|ShowStatement|DescribeStatement|ExplainStatement|CreateStatement|DropStatement} Statement
  */
 
 /**
@@ -383,6 +405,7 @@
  * @typedef {object} ParsedStatement
  * @property {Statement} statement
  * @property {ParameterList} parameters
+ * @property {number} nesting How deep the parts of the statement nest, as MAX_EXPRESSION_DEPTH of the parser counts them.
  */
 
 export {};
