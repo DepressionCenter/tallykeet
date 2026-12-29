@@ -88,7 +88,8 @@ async function checkEngine(engine) {
  * @returns {string} The header without the end of its comment.
  */
 function expectedHeader(output) {
-    const rules = readFileSync(join(REPOSITORY_ROOT, 'AGENTS.md'), 'utf8');
+    // A checkout on Windows can give this file Windows line ends. A built file never has them.
+    const rules = readFileSync(join(REPOSITORY_ROOT, 'AGENTS.md'), 'utf8').replaceAll('\r\n', '\n');
     const start = rules.indexOf('    This file is part of Tallykeet');
     const lastLine = '    limitations under the License.';
     const standard = rules.slice(start, rules.indexOf(lastLine, start) + lastLine.length).replace(/^ {4}/gm, '');
