@@ -2,7 +2,7 @@
 // src/core/sources.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-29
 // Summary: Describes a data source: anything that can give the engine batches of columns, on the calling thread or asynchronously.
 // Notes: See README file for documentation and full license information.
 //
@@ -95,4 +95,29 @@ export const FILTER_OPERATORS = Object.freeze({
  * @property {() => Promise<SourceDescription>} describe States the schema and what else is known.
  * @property {(request: ScanRequest) => Promise<{applied: AppliedRequest, batches: AsyncIterable<import('./columns.js').Batch>}>} scan Returns the data in batches.
  * @property {() => Promise<void>} [close] Releases connections and timers.
+ */
+
+/**
+ * An asynchronous source as the catalog holds it. The engine makes it from an AsyncSource and
+ * checks every answer, so the rest of the engine can use what it returns.
+ * @typedef {object} CheckedSource
+ * @property {true} asynchronous Tells this kind of source from a Source.
+ * @property {() => SourceDescription} describe Returns what the source said when it was registered. It does not ask the source again.
+ * @property {(request: CheckedScanRequest) => CheckedScan} scan Prepares a scan. The source is not called before the first call of next.
+ * @property {() => (() => void)} hold Keeps the source open for a statement, also while no scan of it runs. It returns the function that ends this. Calling that one twice is harmless.
+ * @property {() => void} retire Says that no new scan will start. A source of the host is closed as soon as no scan uses it.
+ */
+
+/**
+ * @typedef {object} CheckedScanRequest
+ * @property {ReadonlyArray<import('./columns.js').ColumnSchema>} columns The columns to read.
+ * @property {(bytes: number) => void} reserve Counts storage that the source keeps for the whole scan.
+ * @property {(bytes: number) => void} hold Counts the memory of the batch that next returns.
+ */
+
+/**
+ * @typedef {object} CheckedScan
+ * @property {() => Promise<import('./columns.js').Batch|null>} next Returns the next batch, or null after the last one. The engine owns
+ *     every array in a batch. A batch can have more rows than BATCH_ROWS. Call it again only after its last promise was kept.
+ * @property {() => void} end Ends the scan and tells the source to stop when it has not given its last batch. It waits for nothing. Calling it twice is harmless.
  */

@@ -94,8 +94,8 @@ test('an add-in is checked before it is installed, and a refused add-in leaves n
         [addinWith('Bad Name', open), ERROR_CODES.ADDIN_REJECTED, /supplied an importer that the engine cannot use/],
         [addinWith('jsonl', open), ERROR_CODES.ADDIN_REJECTED, /an importer with that name is installed already/],
         [addinWith('a', open, { install: () => { throw new Error(SECRET); } }), ERROR_CODES.ADDIN_REJECTED, /The add-in "test-a" failed while it was installed/],
-        [addinWith('a', open, { install: (registry) => registry.exporter(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install an exporter/],
-        [addinWith('a', open, { install: (registry) => registry.connector(/** @type {any} */ ({})) }), ERROR_CODES.NOT_IMPLEMENTED, /install a connector/],
+        [addinWith('a', open, { install: (registry) => registry.exporter(/** @type {any} */ ({})) }), ERROR_CODES.ADDIN_REJECTED, /supplied an exporter that the engine cannot use/],
+        [addinWith('a', open, { install: (registry) => registry.connector(/** @type {any} */ (null)) }), ERROR_CODES.ADDIN_REJECTED, /supplied a connector that the engine cannot use/],
         [addinWith('a', open, { install: (registry) => registry.function(/** @type {any} */ ({})) }), ERROR_CODES.ADDIN_REJECTED, /supplied a function that does not say its kind/],
         [addinWith('a', open, { install: /** @type {any} */ (async () => { throw new Error(SECRET); }) }), ERROR_CODES.ADDIN_REJECTED, /has an install function that works asynchronously/],
         // A property of an add-in can be a getter that throws.
@@ -433,6 +433,16 @@ test('an importer that returns something other than its schema says is an error 
         assert.match(error.message, new RegExp(`^The importer "${format}" of the add-in "test-${format}" `));
     }
     await failure(() => database.querySync('SELECT 1 AS one FROM t'), ERROR_CODES.UNKNOWN_RELATION);
+});
+
+test('an import that fails in the middle ends the batches of the importer and then closes its source', async () => {
+    /** @type {Array<string>} */
+    const steps = [];
+    const batches = { [Symbol.asyncIterator]: () => ({ next: async () => { steps.push('next'); return { done: false, value: null }; }, return: async () => { steps.push('return'); throw new Error(SECRET); } }) };
+    const database = new Database();
+    database.use(addinWith('a', () => ({ describe: async () => ({ schema: [{ name: 'n', type: { name: 'INTEGER' }, nullable: false }] }), scan: async () => ({ batches }), close: async () => { steps.push('close'); } })));
+    await failure(() => database.import('t', '', { format: 'a' }), ERROR_CODES.SOURCE_FAILED, /does not have a row count/);
+    assert.deepEqual(steps, ['next', 'return', 'close']);
 });
 
 test('the engine keeps its own copy of imported columns, splits a large batch, and closes the source', async () => {

@@ -30,10 +30,12 @@ import { ERROR_CODES, notImplemented, TallykeetError } from '../core/errors.js';
 import { MAX_EXACT_BIGINT, storageOf, typeNamed } from '../core/type-rules.js';
 import { SQL_TYPES } from '../core/types.js';
 import { describeStorage } from '../exec/storage.js';
-import { allocateValues, BATCH_ROWS, createValidity, isValid, makeVector, sliceVector, vectorBytes } from '../exec/vectors.js';
+import { allocateValues, BATCH_ROWS, createValidity, isValid, makeVector, sliceBatch, sliceVector, vectorBytes } from '../exec/vectors.js';
+import { createBoundary, limitWork } from './foreign-code.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/columns.js').ColumnSchema} ColumnSchema */
+/** @typedef {import('./foreign-code.js').Boundary} Boundary */
 /** @typedef {import('./registry.js').InstalledImporter} InstalledImporter */
 
 /**
@@ -43,14 +45,6 @@ import { allocateValues, BATCH_ROWS, createValidity, isValid, makeVector, sliceV
  * @property {Array<Batch>} batches The rows, in batches of at most BATCH_ROWS rows. The engine owns every array in them.
  * @property {number} rowCount The number of rows.
  */
-
-const platform = /** @type {import('../core/platform.js').PlatformGlobals} */ (/** @type {unknown} */ (globalThis));
-
-// How long an import works before it lets other work of the page run, in milliseconds.
-const PAUSE_INTERVAL_MS = 16;
-
-// The longest single wait of the timer that watches the time limit, in milliseconds.
-const MAX_TIMER_WAIT_MS = 3600000;
 
 // The most columns that an imported table may have.
 const MAX_COLUMNS = 10000;
@@ -72,70 +66,12 @@ const BATCH_OVERHEAD_BYTES = 64;
  *     that does not fit its own schema, RESOURCE_LIMIT when a limit is passed, and CANCELLED.
  */
 export async function runImporter(installed, input, options, context) {
-    const label = `The importer "${installed.name}" of the add-in "${installed.addinName}"`;
-    // The errors that this function creates itself. Each one may pass through the code of the importer unchanged.
-    /** @type {WeakSet<object>} */
-    const ownErrors = new WeakSet();
-    const failed = (/** @type {string} */ what, /** @type {unknown} */ cause) => {
-        const error = new TallykeetError(ERROR_CODES.SOURCE_FAILED, `${label} ${what}`, { cause });
-        ownErrors.add(error);
-        return error;
-    };
-    const own = (/** @type {{code: string, category: string}} */ definition, /** @type {string} */ message, /** @type {string|undefined} */ suggestion = undefined, /** @type {unknown} */ cause = undefined) => {
-        const error = new TallykeetError(definition, message, { suggestion, cause });
-        ownErrors.add(error);
-        return error;
-    };
-    let heldBytes = 0;
-    const hold = (/** @type {number} */ bytes) => {
-        heldBytes += bytes;
-        if (heldBytes > context.limits.memoryBytes) {
-            throw own(ERROR_CODES.RESOURCE_LIMIT, `The import needs more memory than the limit of ${context.limits.memoryBytes} bytes.`,
-                'Import a smaller input, or raise limits.memoryBytes in the options of the Database.');
-        }
-    };
-    const check = () => {
-        if (context.signal !== undefined && context.signal.aborted) {
-            throw own(ERROR_CODES.CANCELLED, 'The import was cancelled before it finished.');
-        }
-        if (context.elapsedMs() > context.limits.timeMs) {
-            throw own(ERROR_CODES.RESOURCE_LIMIT, `The import ran longer than the time limit of ${context.limits.timeMs} milliseconds.`,
-                'Import a smaller input, or raise limits.timeMs in the options of the Database.');
-        }
-    };
-
-    /**
-     * Runs a step of the importer. An error that this function created passes, and so does an error of a
-     * built-in importer, because its message is written for a person. Any other error can hold a value from
-     * the input in its message, so it is kept as the cause and a safe message is shown. The class of an
-     * error proves nothing here, because the code of a host can create a TallykeetError too. An error of
-     * the host's stream never reaches a built-in importer as it is: countInput replaces it first.
-     * @template T
-     * @param {string} step What the importer was doing, for the message.
-     * @param {() => T|Promise<T>} work
-     * @returns {Promise<T>}
-     */
-    const guarded = async (step, work) => {
-        try {
-            return await work();
-        } catch (error) {
-            if (error instanceof TallykeetError && (installed.builtIn || ownErrors.has(error))) {
-                throw error;
-            }
-            throw failed(`failed while it ${step}.`, error);
-        }
-    };
-
-    // The importer works for a while and then lets other work of the page run, as the driver of a statement does.
-    let lastPause = context.elapsedMs();
-    const pause = async () => {
-        const setTimer = platform.setTimeout;
-        if (setTimer !== undefined && context.elapsedMs() - lastPause >= PAUSE_INTERVAL_MS) {
-            await new Promise((resolve) => { setTimer(() => resolve(undefined), 0); });
-            lastPause = context.elapsedMs();
-        }
-        check();
-    };
+    const boundary = createBoundary(`The importer "${installed.name}" of the add-in "${installed.addinName}"`, installed.builtIn);
+    const { failed, guarded } = boundary;
+    // The name stands in backquotes, because the check for forbidden constructs takes this word in front of a quote for an import of another package.
+    const { hold, check, pause, addinContext, run } = limitWork(boundary, context, `The import`, 'Import a smaller input');
+    const own = (/** @type {{code: string, category: string}} */ definition, /** @type {string} */ message, /** @type {string|undefined} */ suggestion = undefined, /** @type {unknown} */ cause = undefined) =>
+        boundary.own(new TallykeetError(definition, message, { suggestion, cause }));
 
     // The source that the importer opened, and whether its close function was called. The import calls close once,
     // also when it ends while the importer still waits for something.
@@ -156,95 +92,120 @@ export async function runImporter(installed, input, options, context) {
     let releaseInput = () => {};
 
     const work = async () => {
-        check();
         const { value: counted, release } = countInput(input, hold, pause, own);
         releaseInput = release;
-        // An importer can count what it holds in between and can ask whether to go on. A count that is not a number of bytes is refused.
-        /** @type {import('../core/addins.js').ImportContext} */
-        const importContext = Object.freeze({
-            reserve(bytes) {
-                if (typeof bytes !== 'number' || !(bytes >= 0) || bytes === Infinity) {
-                    throw failed('counted an amount of memory that is not a number of bytes.', undefined);
-                }
-                hold(bytes);
-            },
-            check,
-            pause
-        });
-        const source = await guarded('opened its input', () => installed.open.call(installed.importer, /** @type {any} */ (counted), options, importContext));
+        const source = await guarded('opened its input', () => installed.open.call(installed.importer, /** @type {any} */ (counted), options, addinContext));
         if (source === null || typeof source !== 'object' || typeof source.describe !== 'function' || typeof source.scan !== 'function') {
             throw failed('returned no source. Its open function must return an object with the functions describe and scan.', undefined);
         }
         opened = source;
         try {
-            const description = await guarded('described its columns', () => source.describe());
-            const schema = checkSchema(description, failed);
+            const { schema } = await describeSource(source, boundary);
             check();
-            const scan = await guarded('started to read', () => source.scan({ columns: schema.map((column) => column.name), signal: context.signal, reserve: importContext.reserve }));
-            if (scan === null || typeof scan !== 'object' || scan.batches === null || typeof scan.batches !== 'object') {
-                throw failed('returned no batches from its scan function.', undefined);
-            }
+            const rows = await startReading(source, schema, { columns: schema.map((column) => column.name), signal: context.signal, reserve: addinContext.reserve }, boundary);
             /** @type {Array<Batch>} */
             const batches = [];
             let rowCount = 0;
-            await guarded('read its input', async () => {
-                for await (const batch of scan.batches) {
-                    await pause();
-                    const copy = copyBatch(batch, schema, failed, hold);
-                    hold(BATCH_OVERHEAD_BYTES * Math.ceil(copy.length / BATCH_ROWS));
-                    for (let start = 0; start < copy.length; start += BATCH_ROWS) {
-                        const end = Math.min(start + BATCH_ROWS, copy.length);
-                        batches.push(copy.length <= BATCH_ROWS ? copy : { length: end - start, columns: copy.columns.map((column) => sliceVector(column, start, end)) });
+            try {
+                for (let batch = await rows.next(hold); batch !== null; batch = await rows.next(hold)) {
+                    hold(BATCH_OVERHEAD_BYTES * Math.ceil(batch.length / BATCH_ROWS));
+                    for (let start = 0; start < batch.length; start += BATCH_ROWS) {
+                        batches.push(batch.length <= BATCH_ROWS ? batch : sliceBatch(batch, start, Math.min(start + BATCH_ROWS, batch.length)));
                     }
-                    rowCount += copy.length;
+                    rowCount += batch.length;
+                    await pause();
                 }
-            });
+            } finally {
+                await rows.end();
+            }
             check();
             return { schema, batches, rowCount };
         } finally {
             await closeSource();
         }
     };
-    // A stream or an importer can wait without end. The import then still ends when it is cancelled or when
-    // its time is up, because the work races against this promise, which only ever fails.
-    /** @type {(error: TallykeetError) => void} */
-    let interrupt = () => undefined;
-    const interrupted = new Promise((_, reject) => { interrupt = reject; });
-    interrupted.catch(() => undefined);
-    const onAbort = () => interrupt(own(ERROR_CODES.CANCELLED, 'The import was cancelled before it finished.'));
-    // A platform timer cannot wait longer than about 24 days, so a long time limit is watched in shorter waits.
-    /** @type {unknown} */
-    let timer;
-    const watchTime = () => {
-        const remaining = context.limits.timeMs - context.elapsedMs();
-        if (remaining < 0) {
-            interrupt(own(ERROR_CODES.RESOURCE_LIMIT, `The import ran longer than the time limit of ${context.limits.timeMs} milliseconds.`,
-                'Import a smaller input, or raise limits.timeMs in the options of the Database.'));
-        } else if (platform.setTimeout !== undefined) {
-            timer = platform.setTimeout(watchTime, Math.min(remaining + 1, MAX_TIMER_WAIT_MS));
-        }
-    };
-    watchTime();
-    if (context.signal !== undefined) {
-        context.signal.addEventListener('abort', onAbort);
-    }
     try {
-        // Every reading of an object of the importer happens inside this boundary. A property of such an object can
-        // be a getter that throws, so a check outside a guarded step can fail with a foreign error as well.
-        return await guarded('worked', () => Promise.race([work(), /** @type {Promise<never>} */ (interrupted)]));
+        // A stream or an importer can wait without end. The import then still ends when it is cancelled or when its time is up.
+        return await run(work);
     } finally {
-        if (context.signal !== undefined) {
-            context.signal.removeEventListener('abort', onAbort);
-        }
-        if (timer !== undefined && platform.clearTimeout !== undefined) {
-            platform.clearTimeout(timer);
-        }
         // When the import ended while the importer still waited, the work never reached its own call of close.
         // The import does not wait for the answer, which may never come. A stream whose next piece never came is
         // told the same way that nobody reads on.
         closeSource();
         releaseInput();
     }
+}
+
+/**
+ * Asks a source for its columns and checks the answer.
+ * @param {{describe: () => unknown}} source
+ * @param {Boundary} boundary The boundary around the code of the source.
+ * @returns {Promise<{schema: Array<ColumnSchema>, description: import('../core/sources.js').SourceDescription}>} A checked copy of the
+ *     columns, and the whole answer. Nothing but the columns is checked.
+ */
+export async function describeSource(source, boundary) {
+    const description = /** @type {any} */ (await boundary.guarded('described its columns', () => source.describe()));
+    return { schema: checkSchema(description, boundary.failed), description };
+}
+
+/**
+ * The rows of one scan of a foreign source.
+ * @typedef {object} ForeignRows
+ * @property {(hold: (bytes: number) => void) => Promise<Batch|null>} next Reads one batch, checks it, and copies it. The function hold
+ *     counts the memory of the copy. The answer is null after the last batch. A batch can hold more than BATCH_ROWS rows.
+ * @property {() => Promise<void>} end Tells the source that nobody reads on. It does nothing after the last batch or a second time.
+ *     The promise never fails, and it can stay open forever when the source still waits for something.
+ */
+
+/**
+ * Starts one scan of a foreign source.
+ * @param {{scan: (request: import('../core/sources.js').ScanRequest) => unknown}} source
+ * @param {ReadonlyArray<ColumnSchema>} schema The columns that the request names, in the same order.
+ * @param {import('../core/sources.js').ScanRequest} request
+ * @param {Boundary} boundary The boundary around the code of the source.
+ * @returns {Promise<ForeignRows>}
+ * @throws {TallykeetError} With the code SOURCE_FAILED when the source fails or returns no batches.
+ */
+export async function startReading(source, schema, request, boundary) {
+    const scan = /** @type {any} */ (await boundary.guarded('started to read', () => source.scan(request)));
+    const step = 'read its input';
+    const batches = await boundary.guarded(step, () => (scan === null || typeof scan !== 'object' ? undefined : scan.batches));
+    if (batches === null || typeof batches !== 'object') {
+        throw boundary.failed('returned no batches from its scan function.');
+    }
+    // The iterator comes back inside an object, because a promise would call a function named then on the iterator itself.
+    const { iterator } = await boundary.guarded(step, () => ({ iterator: /** @type {AsyncIterator<unknown>} */ ((batches[Symbol.asyncIterator] ?? batches[Symbol.iterator]).call(batches)) }));
+    let ended = false;
+    return {
+        next: (hold) => boundary.guarded(step, async () => {
+            if (ended) {
+                return null;
+            }
+            /** @type {unknown} */
+            let given;
+            try {
+                const answer = await iterator.next();
+                // The reader can call end while the source still works on this answer. The answer is then dropped.
+                ended = ended || answer.done === true;
+                given = ended ? null : answer.value;
+            } catch (error) {
+                // An iterator that failed has ended, as the rules of JavaScript say.
+                ended = true;
+                throw error;
+            }
+            return ended ? null : copyBatch(given, schema, boundary.failed, hold);
+        }),
+        end: async () => {
+            if (!ended) {
+                ended = true;
+                try {
+                    await iterator.return?.();
+                } catch (error) {
+                    // A source that fails while it stops changes nothing about the rows that it gave.
+                }
+            }
+        }
+    };
 }
 
 /**

@@ -20,6 +20,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { openRemoteRelation } from './addins/connector.js';
+import { runExporter } from './addins/export.js';
 import { runImporter } from './addins/import.js';
 import { jsonLinesAddin } from './addins/json-lines.js';
 import { createAddinStore } from './addins/registry.js';
@@ -37,6 +39,7 @@ import { BUILT_IN_FUNCTIONS } from './functions/builtins.js';
 import { createHostCode, createHostFunction } from './functions/host-functions.js';
 import { createFunctionRegistry } from './functions/registry.js';
 import { createColumnBatchSource } from './sources/column-batches.js';
+import { openHostSource } from './sources/host-source.js';
 import { createObjectRowsSource } from './sources/object-rows.js';
 import { planLines, prepareStatement, RESERVED_FUNCTION_NAMES } from './statement.js';
 
@@ -130,6 +133,14 @@ const DAYS_IN_MONTH = Object.freeze([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
  *     A TIMESTAMP WITH TIME ZONE is a JavaScript Date, and a DATE, a TIME, or a TIMESTAMP is text such as "2026-12-31 14:30:00".
  * @property {() => Record<string, unknown>} toColumns Returns the columns as arrays keyed by column label. A column of numbers
  *     with no NULL is a typed array. Every other column is a plain array in which each NULL is null. The arrays belong to the result.
+ * @property {(format: string, options?: Record<string, unknown>, settings?: ExportSettings) => Promise<string|Uint8Array>} export Writes the
+ *     rows in a format that an exporter knows, such as "jsonl", and returns text or bytes. The options are those of the exporter.
+ *     The limits of the Database apply. It throws a TallykeetError for an unknown format and for a value that the format cannot hold.
+ */
+
+/**
+ * @typedef {object} ExportSettings
+ * @property {import('./core/platform.js').CancelSignal} [signal] Stops the export early.
  */
 
 /* ### Option checks ### */
@@ -275,6 +286,31 @@ function withProfile(error, profile) {
     return error;
 }
 
+/**
+ * Closes the asynchronous source of a relation that leaves the catalog. A running statement can finish first.
+ * @param {import('./core/catalog.js').RelationEntry} [entry]
+ */
+function retire(entry) {
+    if (entry?.source !== undefined && 'asynchronous' in entry.source) {
+        entry.source.retire();
+    }
+}
+
+/**
+ * Reads the name of a connector from what registerSource was given.
+ * @param {unknown} source
+ * @returns {string|undefined} Undefined for a source of the host.
+ * @throws {TallykeetError} With the code SOURCE_FAILED when the object throws an error while it is read.
+ */
+function connectorNamed(source) {
+    try {
+        const name = source !== null && typeof source === 'object' ? /** @type {{connector?: unknown}} */ (source).connector : undefined;
+        return typeof name === 'string' ? name : undefined;
+    } catch (error) {
+        throw new TallykeetError(ERROR_CODES.SOURCE_FAILED, 'The source that registerSource was given failed while the engine read it.', { cause: error });
+    }
+}
+
 /* ### Database ### */
 
 /**
@@ -285,7 +321,8 @@ function withProfile(error, profile) {
  * values as parameters and never joins them into the text.
  *
  * A Database registers arrays of plain objects as tables, imports text or bytes through an
- * importer, and takes functions of the host. It runs queries over tables and views, SHOW, DESCRIBE, and
+ * importer, reads rows from an asynchronous source, exports a result through an exporter, and
+ * takes functions of the host. It runs queries over tables and views, SHOW, DESCRIBE, and
  * EXPLAIN, and the statements that create and drop tables and views. The method lineage has no
  * behavior yet, and it throws a TallykeetError with the code NOT_IMPLEMENTED.
  */
@@ -379,6 +416,60 @@ export class Database {
     }
 
     /**
+     * Makes rows available that the engine reads asynchronously, each time a statement needs them. The rows come from
+     * a source that the host wrote, or from a relation of an installed connector. The source states the columns, and
+     * the engine checks every batch against them. Only query can read such a table, and querySync refuses it.
+     *
+     * The engine closes a source of the host after unregister, replace, or close, as soon as no statement reads it, and also when
+     * the registration fails after the source was asked for its columns. A second call for a relation of a
+     * connector asks for its columns again and publishes a new revision.
+     * @param {string} name The table name. For a connector it is the name of the relation, and a statement reads it as "connector.name".
+     * @param {import('./core/sources.js').AsyncSource|{connector: string}} source The source, or the name of the connector that has the relation.
+     * @param {{signal?: import('./core/platform.js').CancelSignal}} [options] A signal that stops the registration early.
+     * @returns {Promise<{schema: Array<import('./core/columns.js').ColumnSchema>, revision: number}>} The columns and the revision of the table.
+     * @throws {TallykeetError} With the code INVALID_ARGUMENT for a name that is taken, an unknown connector, or a value that is no source,
+     *     CAPABILITY_NOT_GRANTED for a connector without the grant "network", SOURCE_FAILED for a source that fails, RESOURCE_LIMIT, and CANCELLED.
+     */
+    async registerSource(name, source, options) {
+        this.#checkOpen();
+        this.#checkTableName(name);
+        const { context } = createExecutionContext({ signal: options?.signal, clock: this.#clock, limits: this.#options.limits });
+        const connectorName = connectorNamed(source);
+        const connector = connectorName === undefined ? undefined : this.#addins.connector(connectorName);
+        if (connectorName !== undefined && connector === undefined) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'No installed add-in supplies a connector with the name that registerSource was given.',
+                { suggestion: 'Install the add-in with use, and pass the name of its connector, such as { connector: "warehouse" }.' });
+        }
+        if (connector === undefined) {
+            this.#checkNameIsFree(name, 'Call unregister first, or use another name.');
+        }
+        const opened = await (connector === undefined ? openHostSource(name, source, context) : openRemoteRelation(connector, name, context));
+        try {
+            // The source took its time, so the session is checked again before the table is added.
+            this.#checkOpen();
+            if (connector === undefined) {
+                this.#checkNameIsFree(name, 'Call unregister first, or use another name.');
+            }
+        } catch (error) {
+            opened.retire();
+            throw error;
+        }
+        const { schema } = opened.describe();
+        const schemaName = connector === undefined ? DEFAULT_SCHEMA : connector.name;
+        const revision = (this.#catalog.get(name, schemaName)?.revision ?? 0) + 1;
+        this.#catalog.put({
+            schema: schemaName,
+            name,
+            kind: connector === undefined ? RELATION_KINDS.TABLE : RELATION_KINDS.REMOTE,
+            columns: schema.map((column) => ({ ...column })),
+            revision,
+            hidden: false,
+            source: opened
+        });
+        return { schema, revision };
+    }
+
+    /**
      * Replaces the data of a registered table in one step, as a new revision.
      * A query that is running keeps the revision it started with.
      * @param {string} name The table name.
@@ -389,7 +480,9 @@ export class Database {
     replace(name, data) {
         this.#checkOpen();
         const existing = this.#existingTable(name);
-        return this.#store(existing.name, data, existing.revision + 1);
+        const stored = this.#store(existing.name, data, existing.revision + 1);
+        retire(existing);
+        return stored;
     }
 
     /**
@@ -403,6 +496,7 @@ export class Database {
         this.#checkTableName(name);
         this.#checkIsNoView(this.#catalog.get(name));
         this.#registeredData.delete(matchKey(name));
+        retire(this.#catalog.get(name));
         return this.#catalog.remove(name);
     }
 
@@ -418,7 +512,7 @@ export class Database {
         const existing = this.#existingTable(name);
         const data = this.#registeredData.get(matchKey(existing.name));
         if (data === undefined) {
-            // The engine holds the rows of an imported table itself, and the host cannot change them in place.
+            // The engine holds the rows of an imported table itself, and an asynchronous source is asked for its rows by every statement.
             this.#catalog.put({ ...existing, revision: existing.revision + 1 });
             return existing.revision + 1;
         }
@@ -439,7 +533,7 @@ export class Database {
         const profile = this.#profileOf(options);
         try {
             const statement = this.#prepare(sql, params, options, profile);
-            await runPlanAsync(asAsyncOperator(statement.prepared.root), statement.run.context, (batch) => statement.collector.add(batch));
+            await this.#runAsync(statement);
             return statement.collector.finish([...statement.prepared.diagnostics, ...statement.run.diagnostics]);
         } catch (error) {
             throw withProfile(error, profile);
@@ -459,6 +553,11 @@ export class Database {
         const profile = this.#profileOf(options);
         try {
             const statement = this.#prepare(sql, params, options, profile);
+            if (statement.prepared.asynchronous.length > 0) {
+                throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT,
+                    `querySync cannot read the table "${statement.prepared.asynchronous[0]}", because its source answers asynchronously.`,
+                    { suggestion: 'Run the statement with query, which waits for the source.' });
+            }
             runPlan(statement.prepared.root, statement.run.context, (batch) => statement.collector.add(batch));
             return statement.collector.finish([...statement.prepared.diagnostics, ...statement.run.diagnostics]);
         } catch (error) {
@@ -657,6 +756,30 @@ export class Database {
     }
 
     /**
+     * Writes the rows of a result in the format of an exporter.
+     * @param {import('./addins/export.js').ResultTable} table
+     * @param {string} format The name of the format.
+     * @param {Record<string, unknown>} [options] The options of the exporter.
+     * @param {ExportSettings} [settings]
+     * @returns {Promise<string|Uint8Array>}
+     * @throws {TallykeetError}
+     */
+    async #export(table, format, options, settings) {
+        const installed = typeof format === 'string' ? this.#addins.exporter(format) : undefined;
+        if (installed === undefined) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'An export needs the name of a format that an exporter writes.',
+                { suggestion: `The formats are: ${this.#addins.exportFormats().join(', ')}. For example, call result.export('jsonl').` });
+        }
+        const exporterOptions = options ?? {};
+        if (typeof exporterOptions !== 'object' || Array.isArray(exporterOptions)) {
+            throw new TallykeetError(ERROR_CODES.INVALID_ARGUMENT, 'The options of an export must be an object with the options of the exporter.');
+        }
+        const { context } = createExecutionContext({ signal: settings?.signal, clock: this.#clock, limits: this.#options.limits });
+        // An exporter gets its own copy of the options, so that it cannot change the object of the host.
+        return runExporter(installed, table, { ...exporterOptions }, context);
+    }
+
+    /**
      * @param {string} name The table name the caller gave.
      * @returns {import('./core/catalog.js').RelationEntry} The table.
      * @throws {TallykeetError} With the code UNKNOWN_RELATION when no table has the name.
@@ -754,10 +877,28 @@ export class Database {
             limits: this.#options.limits
         });
         const prepared = prepareStatement(sql, params, this.#environment(profile));
+        /** @type {import('./exec/result.js').ExportTable} */
+        const exportRows = (...args) => this.#export(...args);
         const collector = prepared.change === null
-            ? createResultCollector(prepared.columns, run.context, maxRows)
-            : createChangeCollector(prepared.change, run.context, () => this.#checkOpen());
+            ? createResultCollector(prepared.columns, run.context, maxRows, exportRows)
+            : createChangeCollector(prepared.change, run.context, () => this.#checkOpen(), exportRows);
         return { prepared, run, collector };
+    }
+
+    /**
+     * Runs a prepared statement with pauses. A source stays open until the statement has ended, also when its table is removed before the
+     * statement reads it.
+     * @param {{prepared: import('./statement.js').PreparedStatement, run: ReturnType<typeof createExecutionContext>, collector: {add: (batch: import('./core/columns.js').Batch) => void}}} statement
+     * @returns {Promise<void>}
+     */
+    async #runAsync({ prepared, run, collector }) {
+        // Nothing pauses between the lookup of the sources and this line, so no source can be closed in between.
+        const releases = prepared.sources.map((source) => source.hold());
+        try {
+            await runPlanAsync(asAsyncOperator(prepared.root), run.context, (batch) => collector.add(batch));
+        } finally {
+            releases.forEach((release) => release());
+        }
     }
 
     /**
@@ -815,8 +956,10 @@ export class Database {
     close() {
         this.#checkIsNoCallback();
         this.#closed = true;
+        this.#catalog.list({ includeHidden: true }).forEach(retire);
         this.#catalog = createCatalog();
         this.#functions = createFunctionRegistry(BUILT_IN_FUNCTIONS, RESERVED_FUNCTION_NAMES);
+        this.#addins.close();
         this.#registeredData.clear();
     }
 }

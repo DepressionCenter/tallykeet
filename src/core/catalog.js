@@ -60,6 +60,15 @@ export function relationKey(name, schema = DEFAULT_SCHEMA) {
 }
 
 /**
+ * Writes the name of a relation for a person.
+ * @param {{schema: string, name: string}} relation
+ * @returns {string} The name, with its schema in front unless that is the default schema.
+ */
+export function shownName({ schema, name }) {
+    return schema === DEFAULT_SCHEMA ? name : `${schema}.${name}`;
+}
+
+/**
  * A column of a relation, as the catalog records it.
  * @typedef {object} ColumnDefinition
  * @property {string} name The name as written when the column was defined. Names are matched without regard to letter case.
@@ -94,7 +103,7 @@ export function relationKey(name, schema = DEFAULT_SCHEMA) {
  * @property {string} [profile] The dialect profile the definition was written under.
  * @property {string} [state] For a saved query: one of SAVED_QUERY_STATES.
  * @property {string} [stateReason] For a broken saved query: a sentence that names the missing object.
- * @property {import('./sources.js').Source|import('./sources.js').AsyncSource} [source] For a table: the source of its rows at this revision.
+ * @property {import('./sources.js').Source|import('./sources.js').CheckedSource} [source] For a table or a remote relation: the source of its rows at this revision.
  */
 
 /**

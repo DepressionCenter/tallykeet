@@ -2,7 +2,7 @@
 // src/exec/driver.js
 // Author(s): Gabriel Mongefranco.
 // Created: 2026-12-27
-// Last Modified: 2026-12-27
+// Last Modified: 2026-12-29
 // Summary: Runs a plan to its end, on the calling thread or with pauses, and enforces cancellation and the limits of a statement.
 // Notes: See README file for documentation and full license information.
 //
@@ -23,6 +23,7 @@
 
 import { ERROR_CODES, TallykeetError } from '../core/errors.js';
 import { NOT_READY } from '../core/operators.js';
+import { waitWithin } from './waiting.js';
 
 /** @typedef {import('../core/columns.js').Batch} Batch */
 /** @typedef {import('../core/diagnostics.js').Diagnostic} Diagnostic */
@@ -57,6 +58,8 @@ export function createExecutionContext(options) {
     let reservedBytes = 0;
     // The part of reservedBytes that is counted only until the current step of the driver ends.
     let temporaryBytes = 0;
+    /** @type {Promise<void>|null} */
+    let waitedFor = null;
     /** @type {Array<Diagnostic>} */
     const diagnostics = [];
     /** @type {ExecutionContext} */
@@ -91,6 +94,14 @@ export function createExecutionContext(options) {
         releaseTemporary() {
             context.release(temporaryBytes);
             temporaryBytes = 0;
+        },
+        waitFor(work) {
+            waitedFor = work;
+        },
+        takeWait() {
+            const work = waitedFor;
+            waitedFor = null;
+            return work;
         }
     };
     return { context, diagnostics };
@@ -188,6 +199,11 @@ export async function runPlanAsync(root, context, onBatch) {
             }
             if (batch !== NOT_READY) {
                 await onBatch(batch);
+            } else {
+                const work = context.takeWait();
+                if (work !== null) {
+                    await waitWithin(context, () => work, () => checkStatement(context));
+                }
             }
             context.releaseTemporary();
             if (context.elapsedMs() - lastPause >= PAUSE_INTERVAL_MS) {

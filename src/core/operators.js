@@ -40,6 +40,10 @@ export const NOT_READY = Symbol('not ready');
  *     expression reads before it is known. Only a trial has this function, whose results nobody uses.
  * @property {() => void} releaseTemporary Gives back everything that reserveTemporary counted. The driver
  *     calls it after each step. An operator that keeps such memory for longer reserves it with reserve.
+ * @property {(work: Promise<void>) => void} waitFor Tells the asynchronous driver what an operator waits for, before the operator
+ *     returns NOT_READY. The driver calls next again when the promise is kept. The promise must never fail, so the operator
+ *     keeps an error and throws it from its next call of next. Only a plan that reads a CheckedSource calls this function.
+ * @property {() => Promise<void>|null} takeWait Returns what waitFor was given since the last call, or null. Only the driver calls it.
  */
 
 /**
@@ -54,6 +58,11 @@ export const NOT_READY = Symbol('not ready');
  * that has to read all of its input before it can answer, such as a sort, returns
  * NOT_READY after each piece of work. The driver then checks for cancellation and the
  * time limit, lets other work run, and calls next again.
+ *
+ * An operator that reads an asynchronous source also returns NOT_READY while it waits, after it
+ * called waitFor of its context. Every operator passes NOT_READY on, so the operators
+ * above such a scan are the same ones as above any other scan. The driver on the calling
+ * thread cannot wait, so querySync refuses such a plan before it opens it.
  *
  * @typedef {object} Operator
  * @property {string} name Stable name shown by EXPLAIN, such as "hash join".
@@ -80,7 +89,7 @@ export const NOT_READY = Symbol('not ready');
  * Runs a plan on the calling thread and hands each batch to a function.
  * The driver checks the signal and the time limit after it opens the plan and after every call
  * of next, also the call that reports the end of the rows. After each step it gives back the
- * memory that was counted for that step only. It always closes the plan.
+ * memory that was counted for that step only. It always closes the plan. It cannot wait for a source.
  * @callback RunPlan
  * @param {Operator} root The top operator of the plan.
  * @param {ExecutionContext} context The context of the statement.
@@ -90,7 +99,8 @@ export const NOT_READY = Symbol('not ready');
 
 /**
  * Runs a plan asynchronously. It follows the same rules as RunPlan, and it lets the
- * platform handle other work between batches.
+ * platform handle other work between batches. When an operator called waitFor, the driver waits for that
+ * promise, and it stops waiting when the statement is cancelled or its time is up.
  * @callback RunPlanAsync
  * @param {AsyncOperator} root The top operator of the plan.
  * @param {ExecutionContext} context The context of the statement.

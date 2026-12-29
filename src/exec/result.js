@@ -22,7 +22,7 @@
 
 
 import { hostConverterOf } from '../core/conversions.js';
-import { ERROR_CODES, TallykeetError } from '../core/errors.js';
+import { ERROR_CODES, internalError, TallykeetError } from '../core/errors.js';
 import { SQL_TYPES } from '../core/types.js';
 import { checkStatement } from './driver.js';
 import { concatVectors, isValid, slotBytes, valueAt, vectorBytes } from './vectors.js';
@@ -80,14 +80,26 @@ function hasNull(vector) {
 }
 
 /**
+ * Runs an exporter over the rows of a result.
+ * @callback ExportTable
+ * @param {import('../addins/export.js').ResultTable} table
+ * @param {string} format
+ * @param {Record<string, unknown>} [options]
+ * @param {import('../database.js').ExportSettings} [settings]
+ * @returns {Promise<string|Uint8Array>}
+ */
+
+/**
  * Creates the object that gathers the batches of one statement.
  * @param {Array<import('../database.js').ResultColumn>} columns The columns of the result.
  * @param {import('../core/operators.js').ExecutionContext} context The context of the statement, for its limits.
- * @param {number} [maxRows] The most rows the result may hold.
+ * @param {number|undefined} maxRows The most rows the result may hold.
+ * @param {ExportTable} [exportTable]
+ *     Runs an exporter over the rows of the result.
  * @returns {{add: (batch: Batch) => void, finish: (diagnostics: Array<import('../core/diagnostics.js').Diagnostic>) => import('../database.js').QueryResult}}
  *     add takes the next batch, and finish returns the result.
  */
-export function createResultCollector(columns, context, maxRows) {
+export function createResultCollector(columns, context, maxRows, exportTable = async () => { throw internalError('A result was made without a way to export it.'); }) {
     /** @type {Array<Batch>} */
     const batches = [];
     let rowCount = 0;
@@ -121,6 +133,7 @@ export function createResultCollector(columns, context, maxRows) {
                 rowCount,
                 diagnostics,
                 change: null,
+                export: (format, options, settings) => exportTable({ schema: columns, vectors, rowCount }, format, options, settings),
                 toRows() {
                     /** @type {Array<Record<string, unknown>>} */
                     const rows = new Array(rowCount);
